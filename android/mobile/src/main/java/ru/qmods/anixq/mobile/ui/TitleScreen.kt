@@ -234,7 +234,8 @@ fun TitleScreen(nav: Nav, route: TitleRoute) {
     }
 
     val eps = episodes.orEmpty()
-    val idx = remember(version, episodes) { nextIndex(title, eps) }
+    val historyRevision by PlaybackHistory.revision.collectAsState()
+    val idx = remember(version, historyRevision, title, episodes) { nextIndex(title, eps) }
     val bookmark = remember(version) { Store.bookmark(start.slug) }
     val team = teams.firstOrNull { it.team.id == teamId }
     val list = rememberLazyListState()

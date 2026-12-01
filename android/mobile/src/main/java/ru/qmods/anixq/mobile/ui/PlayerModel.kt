@@ -225,6 +225,14 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     fun say(s: String) { toast = s; toastAt = System.currentTimeMillis() }
 
     fun start() {
+        scope.launch {
+            var allowed = PlaybackHistory.canRecord(title)
+            PlaybackHistory.revision.collect {
+                val current = PlaybackHistory.canRecord(title)
+                if (current && !allowed) saveProgress(force = true)
+                allowed = current
+            }
+        }
         scope.launch { PlaybackHistory.classify(title) }
         scope.launch {
             try {
@@ -567,7 +575,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         // Every 5 s while playing: the live channel carries it to the TV at once (the gist is written rarely).
         if (force || (playing && now - lastSaved > 5_000)) {
             lastSaved = now
-            Store.updateProgress(title, ep, p.team, pos, dur, p)
+            Store.updateProgress(title, ep, p.team, pos, dur, p, persistImmediately = force)
         }
         if (force || (playing && now - lastRemote > 30_000)) {
             lastRemote = now

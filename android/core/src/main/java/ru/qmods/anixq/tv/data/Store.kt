@@ -423,13 +423,16 @@ object Store {
         return players.firstOrNull { it.source == x.optString("source") && it.balancer.orEmpty() == x.optString("balancer") && PlaybackChoices.sameDub(it.team.name, x.optString("dub")) }
     }
 
-    fun updateProgress(title: Title, ep: Episode, team: Team, pos: Double, dur: Double, player: Player? = null) {
+    fun updateProgress(
+        title: Title, ep: Episode, team: Team, pos: Double, dur: Double,
+        player: Player? = null, persistImmediately: Boolean = false,
+    ) {
         val t = now()
         positions[ep.id] = Pos(pos, dur, t)
         if (SourceIds.shikiId(title) != null) putEpisodeReference(ep.id, title, ep.number)
         history.removeAll { it.title.id == title.id }
         history.add(0, WatchEntry(title, ep.id, ep.number, ep.name ?: "", team.id, team.name, pos, dur, t, player?.source ?: "animelib", player?.balancer))
-        changed()
+        changed(persistImmediately)
         live(title.id)
     }
 
@@ -499,15 +502,17 @@ object Store {
     /** Local changes not yet pushed to the gist (true at start so the first sync pushes once). */
     @Volatile var dirty = true
 
-    private fun changed() {
+    private fun changed(persistImmediately: Boolean = false) {
         bump()
         dirty = true
         saveJob?.cancel()
-        saveJob = scope.launch {
+        // Lifecycle saves must queue the write before the app leaves the foreground.
+        saveJob = if (persistImmediately) {
+            prefs.edit().putString("library", exportSync().toString()).apply()
+            null
+        } else scope.launch(Dispatchers.Main) {
             delay(1500)
-            // Build on the main thread (where the data changes), write on IO: no concurrent-modification crashes.
-            val text = kotlinx.coroutines.withContext(Dispatchers.Main) { exportSync().toString() }
-            prefs.edit().putString("library", text).apply()
+            prefs.edit().putString("library", exportSync().toString()).apply()
         }
         Sync.changed()
     }

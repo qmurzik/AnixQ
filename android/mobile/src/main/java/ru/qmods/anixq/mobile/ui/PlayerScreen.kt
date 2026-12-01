@@ -203,6 +203,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
         }
     }
     DisposableEffect(m, minimized) {
+        if (minimized) m.saveProgress(force = true)
         if (!Pip.videoOnly) {
             orientation(when {
                 minimized -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT

@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var onboarded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(getSharedPreferences("looks", MODE_PRIVATE).getBoolean("onboarded", false) || Sync.isOn || Store.libToken != null) }
                 Root(n)
+                ru.qmods.anixq.mobile.ui.WindowsPairApproval()
                 if (!onboarded) ru.qmods.anixq.mobile.ui.Onboarding(n) { onboarded = true; getSharedPreferences("looks", MODE_PRIVATE).edit().putBoolean("onboarded", true).apply() }
                 // App lock: the content stays composed (player state), the lock screen covers it.
                 if (ru.qmods.anixq.mobile.ui.AppLock.appLocked(this@MainActivity) && !ru.qmods.anixq.mobile.ui.AppLock.unlocked) ru.qmods.anixq.mobile.ui.LockScreen()

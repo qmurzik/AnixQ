@@ -18,6 +18,7 @@ import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Sync
 import ru.qmods.anixq.tv.data.int
 import ru.qmods.anixq.tv.data.str
+import ru.qmods.anixq.tv.data.sources.AnimeSources
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -29,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec
  * ask for the TV's logins; the TV shows who asks and the person allows it on the TV.
  */
 object PairSender {
-    data class Target(val channel: String, val key: ByteArray)
+    data class Target(val channel: String, val key: ByteArray, val windows: Boolean = false)
 
     /** anixq://pair/<channel>?k=<key>  or the site page …/tv/#c=<channel>&k=<key>. */
     fun parse(text: String): Target? = runCatching {
@@ -43,18 +44,29 @@ object PairSender {
             else -> return null
         }
         val key = Base64.decode(k, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-        if (ch.isEmpty() || key.size != 32) null else Target(ch, key)
+        if (!ch.matches(Regex("[a-z0-9]{16}")) || key.size != 32) return null
+        val windows = u.scheme == "anixq" && u.host == "pair" &&
+            u.getQueryParameter("device") == "windows" && u.getQueryParameter("v") == "2"
+        Target(ch, key, windows)
     }.getOrNull()
 
     /** Result for the UI. */
     sealed interface Outcome {
         data object Sent : Outcome
         data class Received(val what: List<String>) : Outcome
+        data class WindowsReceived(val what: List<String>, val yummyRejected: Boolean) : Outcome
     }
 
-    suspend fun exchange(target: Target, onWaiting: () -> Unit): Outcome {
-        val want = Store.githubToken == null || Store.libToken == null
+    internal fun addWindowsSession(message: JSONObject, target: Target, allowed: Boolean, token: String?, appKey: String?) {
+        if (target.windows && allowed && !token.isNullOrBlank() && !appKey.isNullOrBlank()) {
+            message.put("yummy", JSONObject().put("token", token).put("application", appKey))
+        }
+    }
+
+    suspend fun exchange(target: Target, includeYummy: Boolean = false, onWaiting: () -> Unit): Outcome {
+        val want = target.windows || Store.githubToken == null || Store.libToken == null
         val message = Pairing.credentials("Android (${android.os.Build.MODEL})").put("want", want)
+        addWindowsSession(message, target, includeYummy, AnimeSources.yummy.userToken, AnimeSources.yummy.applicationToken)
         val topic = "anixq/pair/${target.channel}"
         val sent = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<JSONObject>()
@@ -91,7 +103,12 @@ object PairSender {
             if (!want) { kotlinx.coroutines.delay(800); return Outcome.Sent }
             onWaiting()
             val r = try { withTimeout(120_000) { reply.await() } }
-                catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw Exception("телевизор не ответил — нажмите «Разрешить» на ТВ") }
+                catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    throw Exception(if (target.windows) "AnixQ на ПК не подтвердил подключение" else "телевизор не ответил — нажмите «Разрешить» на ТВ")
+                }
+            if (target.windows) return Outcome.WindowsReceived(r.optJSONArray("received")?.let { values ->
+                (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }
+            }.orEmpty(), r.optBoolean("yummyRejected"))
             return Outcome.Received(apply(r))
         } finally { ws.close(1000, null) }
     }

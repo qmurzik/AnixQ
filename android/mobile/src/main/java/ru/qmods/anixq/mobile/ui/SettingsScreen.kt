@@ -98,8 +98,14 @@ import ru.qmods.anixq.tv.data.Updater
 object PairFlow {
     var message by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
-    /** Link opened from the phone's camera app; handled by the visible screen. */
-    var pending by mutableStateOf<String?>(null)
+    var windowsApproval by mutableStateOf<PairSender.Target?>(null)
+        private set
+
+    fun approveWindows(scope: CoroutineScope, approved: Boolean) {
+        val target = windowsApproval ?: return
+        windowsApproval = null
+        if (approved) start(target, scope)
+    }
 
     fun scan(context: Context, scope: CoroutineScope) {
         val opts = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
@@ -110,18 +116,50 @@ object PairFlow {
     }
 
     fun run(text: String, scope: CoroutineScope) {
-        val t = PairSender.parse(text) ?: run { message = "Это не QR-код AnixQ с телевизора"; return }
-        busy = true; message = "Связываемся с телевизором…"
+        if (busy) return
+        val t = PairSender.parse(text) ?: run { message = "Это не QR-код AnixQ"; return }
+        if (t.windows) { windowsApproval = t; return }
+        start(t, scope)
+    }
+
+    private fun start(t: PairSender.Target, scope: CoroutineScope) {
+        busy = true
+        message = if (t.windows) "Связываемся с AnixQ на ПК…" else "Связываемся с телевизором…"
         scope.launch {
             message = try {
-                when (val r = PairSender.exchange(t) { message = "На телевизоре нажмите «Разрешить»" }) {
+                when (val r = PairSender.exchange(t, includeYummy = t.windows) {
+                    message = if (t.windows) "Ждём подтверждение от ПК…" else "На телевизоре нажмите «Разрешить»"
+                }) {
                     PairSender.Outcome.Sent -> "Готово: телевизор получил ваши входы"
+                    is PairSender.Outcome.WindowsReceived -> when {
+                        r.yummyRejected -> "ПК не подтвердил сессию YummyAnime. Проверьте вход на телефоне."
+                        r.what.isEmpty() -> "ПК подключён. Войдите в аккаунты в AnixQ на телефоне и отсканируйте новый QR."
+                        else -> "ПК получил входы: ${r.what.joinToString(", ")}"
+                    }
                     is PairSender.Outcome.Received -> if (r.what.isEmpty()) "Готово: телевизор подключён" else "Готово: получено с ТВ — ${r.what.joinToString(", ")}"
                 }
-            } catch (e: Exception) { "Не получилось: ${e.message}" }
-            busy = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Не получилось: ${e.message}"
+            } finally {
+                busy = false
+            }
         }
     }
+}
+
+@Composable
+internal fun WindowsPairApproval() {
+    val scope = rememberCoroutineScope()
+    if (PairFlow.windowsApproval == null) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { PairFlow.approveWindows(scope, false) },
+        title = { Text("Подключить AnixQ на ПК?") },
+        text = { Text("Подключённые аккаунты, включая YummyAnime, будут переданы на компьютер с этого QR. Подтверждайте только код на своём ПК.") },
+        confirmButton = { androidx.compose.material3.TextButton({ PairFlow.approveWindows(scope, true) }) { Text("Подключить") } },
+        dismissButton = { androidx.compose.material3.TextButton({ PairFlow.approveWindows(scope, false) }) { Text("Отмена") } },
+    )
 }
 
 @Composable
@@ -219,7 +257,7 @@ fun SettingsScreen(nav: Nav) {
         Group("Телевизор", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
             GroupRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
                 Icons.Default.SettingsRemote, Pal.pink, chevron = Store.remoteChannel.isNotEmpty()) { if (Store.remoteChannel.isNotEmpty()) nav.push(RemoteRoute) }
-            GroupRow("Подключить ТВ по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
+            GroupRow("Подключить ТВ или ПК по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
                 trailing = { if (PairFlow.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Pal.pink, strokeWidth = 2.dp) }) { PairFlow.scan(context, scope) }
             NearTvRows()
         }

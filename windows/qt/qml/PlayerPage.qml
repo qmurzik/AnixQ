@@ -57,6 +57,9 @@ Item {
         values.forEach(item => { if (!unique.has(item[key])) unique.set(item[key], item) })
         return Array.from(unique.values())
     }
+    function defaultChoice() {
+        return choices.find(c => c.direct) || choices.find(c => c.balancer === "Aksor") || choices[0]
+    }
     function setInitialVolume(value) { engine.setVolume(value === undefined ? 80 : value) }
     function setControls() {
         controlsVisible = true
@@ -64,6 +67,7 @@ Item {
     }
     function openTitle(details,index) {
         save(false)
+        engine.stop()
         localFile = false
         playback = details
         qualityWanted = host.library.quality || 0
@@ -99,7 +103,7 @@ Item {
             message = data.issue || ""
             const existing = preferred && choices.find(c=>c.source===preferred.source && c.balancer===preferred.balancer && c.dub===preferred.dub)
             const saved = choices.find(c=>c.dub===episode.dub)
-            if (existing || saved || choices.length) choose(existing || saved || choices[0],resumePosition,resumePaused)
+            if (existing || saved || choices.length) choose(existing || saved || defaultChoice(),resumePosition,resumePaused)
         })
     }
     function serviceEvent(data) {
@@ -108,7 +112,7 @@ Item {
             if (!group) incomingChoices = incomingChoices.concat(data.data)
             else {
                 choices = choices.concat(data.data)
-                if (!selected && !resolving && choices.length) choose(choices[0],resumePosition,resumePaused)
+                if (!selected && !resolving && choices.length) choose(defaultChoice(),resumePosition,resumePaused)
             }
         }
         if (data.event === "choicesDone") {
@@ -212,7 +216,10 @@ Item {
             if (!options.length) options=choices
             return options.map(c=>({value:c,title:c.dub,extra:c.provider+" · "+c.balancer,checked:c.index===selected?.index}))
         case "Качество":
-            return (streamSet?.qualities || []).map(q=>({value:q.value,title:q.label,checked:q.value===activeQuality}))
+            options = streamSet?.qualities || []
+            if (options.length > 1 && !options.some(q => q.value === 0))
+                options = [{value:0,label:"Авто · наивысшее доступное"}].concat(options)
+            return options.map(q=>({value:q.value,title:q.label,checked:q.value===qualityWanted}))
         case "Скорость":
             return [.5,.75,1,1.25,1.5,1.75,2].map(n=>({value:n,title:n+"×",checked:n===engine.speed}))
         case "Субтитры":
@@ -338,11 +345,18 @@ Item {
                     }
                     onEnded: {
                         save(true)
-                        if (episodeIndex+1 < (playback?.episodes.length || 0)) adjacent(1)
-                        else {message="Серия просмотрена";setControls()}
+                        if (episodeIndex+1 < (playback?.episodes.length || 0)) {
+                            engine.stop()
+                            adjacent(1)
+                        }
+                        else if (!localFile) {message="Серия просмотрена";setControls()}
                     }
                     onPlaybackChanged: {
-                        if(ready) loadDeadline.stop()
+                        if (ready) {
+                            loadDeadline.stop()
+                            if (position > 1) resumePosition = position
+                            resumePaused = paused
+                        }
                         if(paused && screen.visible) controlsVisible=true
                     }
                 }
@@ -405,6 +419,7 @@ Item {
                             anchors.horizontalCenter:parent.horizontalCenter;spacing:8;visible:!!message && !localFile
                             FilmButton {text:"Повторить";onClicked:retry()}
                             FilmButton {text:"Другая озвучка";visible:choices.length>0;onClicked:pick("Озвучка")}
+                            FilmButton {text:"Другой источник";visible:sets(choices,"source").length > 1;onClicked:pick("Источник")}
                         }
                     }
                     ColumnLayout {

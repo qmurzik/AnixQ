@@ -90,6 +90,7 @@ ApplicationWindow {
     }
     function loadBrowse(reset) {
         if (tab === "library") {
+            busy = false; browseError = ""
             rpc("library", {}, (v,e) => { if (!e && v) library = v })
             return
         }

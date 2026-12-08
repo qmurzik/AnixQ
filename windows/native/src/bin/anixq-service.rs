@@ -2,20 +2,20 @@
 use anixq::pairing::Pairing;
 use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
-    library::{self, now, Bookmark, Library, Progress},
-    playback::{rank_mirrors, select_quality, Choice, Quality},
+    library::{self, Bookmark, Library, Progress, now},
+    playback::{Choice, Quality, rank_mirrors, select_quality},
     sync,
 };
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 #[cfg(windows)]
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 type Output = Mutex<std::io::Stdout>;
 struct EpisodeChoices {
@@ -61,7 +61,7 @@ fn visible_title(title: &Title) -> Value {
 fn public_choice(choice: &Choice, index: usize) -> Value {
     json!({ "index": index, "id": choice.id, "source": choice.source.wire(),
         "provider": choice.source.label(), "balancer": choice.balancer, "dub": choice.dub,
-        "syncTeam": choice.sync_team })
+        "syncTeam": choice.sync_team, "direct": !choice.groups.is_empty() })
 }
 
 #[cfg(windows)]
@@ -397,7 +397,20 @@ impl State {
                             .clone(),
                     )
                 };
-                let resolved = services.resolve(&choice, &episode, &title)?;
+                let resolved = services
+                    .resolve(&choice, &episode, &title)
+                    .map_err(|error| {
+                        let Some(network) = error.downcast_ref::<reqwest::Error>() else {
+                            return error;
+                        };
+                        if let Some(status) = network.status() {
+                            anyhow::anyhow!("{} ответил HTTP {}.", choice.balancer, status.as_u16())
+                        } else if network.is_timeout() {
+                            anyhow::anyhow!("{} не ответил вовремя.", choice.balancer)
+                        } else {
+                            anyhow::anyhow!("Не удалось подключиться к {}.", choice.balancer)
+                        }
+                    })?;
                 let preferred = if quality == 0 && !resolved.groups.contains_key(&Quality::AUTO) {
                     resolved
                         .groups
@@ -467,12 +480,14 @@ fn main() -> Result<()> {
     for _ in 0..4 {
         let state = Arc::clone(&state);
         let queue = Arc::clone(&queue);
-        std::thread::spawn(move || loop {
-            let next = queue.lock().unwrap().recv();
-            let Ok(command) = next else {
-                break;
-            };
-            respond(&state, &command);
+        std::thread::spawn(move || {
+            loop {
+                let next = queue.lock().unwrap().recv();
+                let Ok(command) = next else {
+                    break;
+                };
+                respond(&state, &command);
+            }
         });
     }
     for line in std::io::stdin().lock().lines() {

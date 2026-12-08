@@ -298,6 +298,7 @@ ApplicationWindow {
                         id: searchInput
                         x: 48; width: parent.width - 62; height: parent.height
                         placeholderText: "Название аниме"
+                        placeholderTextColor: muted
                         color: ink; font.pixelSize: 16; selectByMouse: true
                         text: query
                         background: Item {}

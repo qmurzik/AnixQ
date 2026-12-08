@@ -100,7 +100,7 @@ public:
         if (context) {
             auto *frame = framebufferObject();
             mpv_opengl_fbo gpu{int(frame->handle()), frame->width(), frame->height(), 0};
-            int flip = 1;
+            int flip = 0;
             mpv_render_param parameters[] = {
                 {MPV_RENDER_PARAM_OPENGL_FBO, &gpu}, {MPV_RENDER_PARAM_FLIP_Y, &flip},
                 {MPV_RENDER_PARAM_INVALID, nullptr}

@@ -1,0 +1,1719 @@
+use crate::playback::{Choice, Quality, Segment, Stream};
+use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
+use reqwest::blocking::{Client, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use url::Url;
+
+const EDGE: &str = "https://anixq-edge.qmurzik7.workers.dev";
+const ANIME: &str = "https://anilib.me";
+const LIBRIA: &str = "https://anilibria.top/api/v1";
+const SHIKI: &str = "https://shikimori.io";
+const YUMMY: &str = "https://api.yani.tv";
+const CVH: &str = "https://plapi.cdnvideohub.com/api/v1/player/sv";
+const MIRRORS: [&str; 3] = [
+    "https://video1.cdnlibs.org/.аs/",
+    "https://video2.cdnlibs.org/",
+    "https://video1.imglib.info/",
+];
+const ANIME_GO: &str = "https://anime-go.org";
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 AnixQ";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    AnimeLib,
+    Yummy,
+    Shiki,
+    Libria,
+    AnimeGo,
+}
+impl Source {
+    pub const ALL: [Self; 4] = [Self::AnimeLib, Self::Yummy, Self::Shiki, Self::Libria];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AnimeLib => "AnimeLib",
+            Self::Yummy => "YummyAnime",
+            Self::Shiki => "Шикимори",
+            Self::Libria => "AniLibria",
+            Self::AnimeGo => "AnimeGO",
+        }
+    }
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::AnimeLib => "animelib",
+            Self::Yummy => "yummy",
+            Self::Shiki => "shiki",
+            Self::Libria => "libria",
+            Self::AnimeGo => "animego",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum CatalogSort {
+    #[default]
+    Popular,
+    Rating,
+    Updated,
+    Newest,
+}
+
+impl CatalogSort {
+    pub const ALL: [Self; 4] = [Self::Popular, Self::Rating, Self::Updated, Self::Newest];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Popular => "Популярные",
+            Self::Rating => "По рейтингу",
+            Self::Updated => "Новые серии",
+            Self::Newest => "Новинки",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct CatalogOptions {
+    pub sort: CatalogSort,
+    pub status: Option<u8>,
+    pub kind: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Title {
+    pub source: Source,
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+    pub original: String,
+    pub cover: Option<String>,
+    pub shiki: Option<i64>,
+    pub year: Option<i64>,
+    pub kind: String,
+    pub age: String,
+    pub rating: Option<f64>,
+    pub genres: Vec<String>,
+    pub synopsis: String,
+}
+impl Title {
+    pub fn key(&self) -> String {
+        if let Some(id) = self.shiki {
+            return format!("shiki:{id}");
+        }
+        format!("{}:{}", self.source.wire(), self.id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Episode {
+    pub id: String,
+    pub number: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Detail {
+    pub title: Title,
+    pub episodes: Vec<Episode>,
+    pub issue: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Accounts {
+    pub github: Option<Github>,
+    pub animelib: Option<AnimeLib>,
+    pub shiki: Option<Shiki>,
+    pub yummy: Option<Yummy>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Github {
+    pub token: String,
+    pub gist: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AnimeLib {
+    pub token: String,
+    pub refresh: Option<String>,
+    pub username: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Shiki {
+    pub token: Option<String>,
+    pub cookies: Option<String>,
+    pub csrf: Option<String>,
+    #[serde(rename = "userId")]
+    pub user_id: Option<i64>,
+    pub nickname: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Yummy {
+    pub token: String,
+    pub application: String,
+}
+impl Accounts {
+    pub fn merge(&mut self, incoming: Accounts) -> Vec<String> {
+        let mut received = Vec::new();
+        if let Some(value) = incoming.github.filter(|x| {
+            valid_secret(&x.token)
+                && x.gist
+                    .as_ref()
+                    .is_none_or(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            self.github = Some(value);
+            received.push("GitHub".into());
+        }
+        if let Some(value) = incoming.animelib.filter(|x| valid_secret(&x.token)) {
+            self.animelib = Some(value);
+            received.push("AnimeLib".into());
+        }
+        if let Some(value) = incoming.shiki.filter(|x| {
+            x.user_id.is_some_and(|id| id > 0)
+                && (x.token.as_deref().is_some_and(valid_secret)
+                    || x.cookies.as_deref().is_some_and(valid_secret))
+        }) {
+            self.shiki = Some(value);
+            received.push("Шикимори".into());
+        }
+        if let Some(value) = incoming
+            .yummy
+            .filter(|x| valid_secret(&x.token) && valid_secret(&x.application))
+        {
+            self.yummy = Some(value);
+            received.push("YummyAnime".into());
+        }
+        received
+    }
+}
+fn valid_secret(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 16_384 && !value.contains(['\n', '\r'])
+}
+
+type Cache = Arc<Mutex<HashMap<String, (Instant, Value)>>>;
+#[derive(Clone)]
+pub struct Services {
+    client: Client,
+    accounts: Accounts,
+    cache: Cache,
+}
+impl Services {
+    pub fn new(accounts: Accounts) -> Result<Self> {
+        let client = Client::builder()
+            .user_agent(UA)
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(7))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            client,
+            accounts,
+            cache: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+    fn cached(&self, key: String, call: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        if let Some((at, cached)) = self.cache.lock().unwrap().get(&key) {
+            if at.elapsed() < Duration::from_secs(40) {
+                return Ok(cached.clone());
+            }
+        }
+        let value = call()?;
+        let mut cache = self.cache.lock().unwrap();
+        if cache.len() >= 80 {
+            cache.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(40));
+        }
+        if cache.len() >= 80 {
+            cache.clear();
+        }
+        cache.insert(key, (Instant::now(), value.clone()));
+        Ok(value)
+    }
+    fn request(&self, address: &str, headers: &[(&str, &str)]) -> Result<Response> {
+        let mut req = self
+            .client
+            .get(address)
+            .header("Accept", "application/json");
+        for (key, value) in headers {
+            req = req.header(*key, *value);
+        }
+        Ok(req.send()?.error_for_status()?)
+    }
+    fn raw(&self, address: &str, headers: &[(&str, &str)]) -> Result<Value> {
+        Ok(self.request(address, headers)?.json()?)
+    }
+    fn al(&self, path: &str, params: &[(&str, String)]) -> Result<Value> {
+        let suffix = query(path, params);
+        self.cached(suffix.clone(), || {
+            let mut hosts = vec!["https://api.cdnlibs.org", "https://api.lib.social"];
+            let credential = self
+                .accounts
+                .animelib
+                .as_ref()
+                .map(|a| format!("Bearer {}", a.token));
+            let public_headers = [("Site-Id", "5"), ("Referer", ANIME), ("Origin", ANIME)];
+            if credential.is_none() {
+                hosts.push(EDGE);
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            for host in hosts {
+                let svc = self.clone();
+                let tx = tx.clone();
+                let url = format!("{host}/api{suffix}");
+                let credential = credential.clone();
+                std::thread::spawn(move || {
+                    let mut headers = public_headers.to_vec();
+                    if let Some(token) = &credential {
+                        headers.push(("Authorization", token));
+                    }
+                    let answer = svc
+                        .raw(&url, &headers)
+                        .ok()
+                        .filter(|data| data.get("data").is_some());
+                    let _ = tx.send(answer);
+                });
+            }
+            drop(tx);
+            if let Some(answer) = rx.into_iter().flatten().next() {
+                return Ok(answer);
+            }
+            if credential.is_some() {
+                let answer = self.raw(&format!("{EDGE}/api{suffix}"), &public_headers)?;
+                if answer.get("data").is_some() {
+                    return Ok(answer);
+                }
+            }
+            bail!("AnimeLib: серверы каталога не ответили")
+        })
+    }
+    fn external(&self, source: Source, path: &str, params: &[(&str, String)]) -> Result<Value> {
+        let suffix = query(path, params);
+        let host = match source {
+            Source::Yummy => YUMMY,
+            Source::Shiki => SHIKI,
+            Source::Libria => LIBRIA,
+            _ => unreachable!(),
+        };
+        self.cached(format!("{host}{suffix}"), || {
+            let mut headers = vec![];
+            let auth = self
+                .accounts
+                .yummy
+                .as_ref()
+                .map(|section| format!("Bearer {}", section.token));
+            if source == Source::Yummy {
+                headers.push(("Lang", "ru"));
+                if let (Some(session), Some(token)) = (&self.accounts.yummy, &auth) {
+                    headers.push(("Authorization", token));
+                    headers.push(("X-Application", &session.application));
+                }
+            }
+            let value = self
+                .raw(&format!("{host}{suffix}"), &headers)
+                .with_context(|| format!("{}: запрос не выполнен", source.label()))?;
+            if source == Source::Yummy {
+                return Ok(value
+                    .get("response")
+                    .context("YummyAnime: отсутствует ответ API")?
+                    .clone());
+            }
+            Ok(value)
+        })
+    }
+    pub fn catalog(&self, source: Source, search: &str, page: usize) -> Result<Vec<Title>> {
+        let options = CatalogOptions {
+            sort: match source {
+                Source::AnimeLib => CatalogSort::Updated,
+                _ => CatalogSort::Popular,
+            },
+            ..CatalogOptions::default()
+        };
+        self.browse(source, search, page, options)
+    }
+
+    pub fn browse(
+        &self,
+        source: Source,
+        search: &str,
+        page: usize,
+        options: CatalogOptions,
+    ) -> Result<Vec<Title>> {
+        let searching = !search.trim().is_empty();
+        let data = match source {
+            Source::AnimeGo => bail!("AnimeGO доступен в списке источников серии"),
+            Source::AnimeLib => {
+                let mut args = vec![("site_id[]", "5".into()), ("page", page.to_string())];
+                if searching {
+                    args.push(("q", search.into()));
+                } else {
+                    args.extend([
+                        (
+                            "sort_by",
+                            match options.sort {
+                                CatalogSort::Popular => "views",
+                                CatalogSort::Rating => "rating_score",
+                                CatalogSort::Updated => "last_episode_at",
+                                CatalogSort::Newest => "created_at",
+                            }
+                            .into(),
+                        ),
+                        ("sort_type", "desc".into()),
+                    ]);
+                }
+                if let Some(status) = options.status {
+                    args.push(("status[]", status.to_string()));
+                }
+                if let Some(kind) = options.kind {
+                    args.push(("types[]", kind.to_string()));
+                }
+                self.al("/anime", &args)?["data"].clone()
+            }
+            Source::Shiki => {
+                let mut args = vec![
+                    ("limit", "30".into()),
+                    ("page", page.to_string()),
+                    ("censored", "true".into()),
+                ];
+                args.push(if searching {
+                    ("search", search.into())
+                } else {
+                    (
+                        "order",
+                        match options.sort {
+                            CatalogSort::Popular => "popularity",
+                            CatalogSort::Rating => "ranked",
+                            CatalogSort::Updated => "updated_at_desc",
+                            CatalogSort::Newest => "aired_on",
+                        }
+                        .into(),
+                    )
+                });
+                if let Some(status) = options.status.and_then(|n| match n {
+                    1 => Some("ongoing"),
+                    2 => Some("released"),
+                    3 => Some("anons"),
+                    _ => None,
+                }) {
+                    args.push(("status", status.into()));
+                }
+                if let Some(kind) = options.kind.and_then(|n| match n {
+                    16 => Some("tv"),
+                    17 => Some("movie"),
+                    19 => Some("special"),
+                    20 => Some("ova"),
+                    21 => Some("ona"),
+                    _ => None,
+                }) {
+                    args.push(("kind", kind.into()));
+                }
+                self.external(source, "/api/animes", &args)?
+            }
+            Source::Yummy => {
+                let mut args = vec![
+                    ("limit", "30".into()),
+                    ("offset", ((page - 1) * 30).to_string()),
+                ];
+                args.push(if searching {
+                    ("q", search.into())
+                } else {
+                    (
+                        "sort",
+                        match options.sort {
+                            CatalogSort::Popular => "views",
+                            CatalogSort::Rating => "rating",
+                            CatalogSort::Updated => "year",
+                            CatalogSort::Newest => "id",
+                        }
+                        .into(),
+                    )
+                });
+                args.push(("sort_forward", "false".into()));
+                if let Some(status) = options.status.and_then(|n| match n {
+                    1 => Some("1"),
+                    2 => Some("0"),
+                    3 => Some("2"),
+                    _ => None,
+                }) {
+                    args.push(("status", status.into()));
+                }
+                if let Some(kind) = options.kind.and_then(|n| match n {
+                    16 => Some("tv"),
+                    17 => Some("movie"),
+                    19 => Some("special"),
+                    20 => Some("ova"),
+                    21 => Some("ona"),
+                    _ => None,
+                }) {
+                    args.push(("types", kind.into()));
+                }
+                self.external(source, "/anime", &args)?
+            }
+            Source::Libria => {
+                if searching {
+                    if page > 1 {
+                        return Ok(vec![]);
+                    }
+                    self.external(source, "/app/search/releases", &[("query", search.into())])?
+                } else {
+                    self.external(
+                        source,
+                        "/anime/catalog/releases",
+                        &[("page", page.to_string()), ("limit", "30".into())],
+                    )?["data"]
+                        .clone()
+                }
+            }
+        };
+        Ok(rows(&data)
+            .filter_map(|row| title_of(source, row))
+            .collect())
+    }
+
+    fn detail_row(&self, title: &Title) -> Result<Value> {
+        match title.source {
+            Source::AnimeGo => bail!("AnimeGO доступен в списке источников серии"),
+            Source::AnimeLib => Ok(self.al(
+                &format!("/anime/{}", title.slug),
+                &[
+                    ("fields[]", "summary".into()),
+                    ("fields[]", "genres".into()),
+                    ("fields[]", "releaseDate".into()),
+                ],
+            )?["data"]
+                .clone()),
+            Source::Shiki => self.external(title.source, &format!("/api/animes/{}", title.id), &[]),
+            Source::Libria => {
+                self.external(title.source, &format!("/anime/releases/{}", title.id), &[])
+            }
+            Source::Yummy => self.external(title.source, &format!("/anime/{}", title.id), &[]),
+        }
+    }
+    fn shiki_playlist(&self, id: i64) -> Result<Value> {
+        let url = format!("{CVH}/playlist?pub=3058&id={id}&aggr=mali");
+        self.cached(url.clone(), || {
+            self.raw(&url, &[("Referer", SHIKI), ("Origin", SHIKI)])
+        })
+    }
+    fn yummy_episodes(&self, id: i64) -> Result<Value> {
+        let result = self.external(Source::Yummy, &format!("/anime/{id}/videos"), &[])?;
+        if self.accounts.yummy.is_some() {
+            return Ok(result);
+        }
+        let choices: Vec<_> = rows(&result)
+            .filter(|row| provider(&string(&row["iframe_url"])) == Some("Aksor"))
+            .cloned()
+            .collect();
+        if choices.is_empty() && rows(&result).next().is_some() {
+            bail!("Для этих озвучек войдите в YummyAnime через QR");
+        }
+        Ok(Value::Array(choices))
+    }
+    pub fn detail(&self, seed: Title) -> Result<Detail> {
+        ensure!(
+            seed.source != Source::AnimeLib || valid_slug(&seed.slug),
+            "Некорректный адрес тайтла"
+        );
+        ensure!(seed.id > 0, "Некорректный ID");
+        let row = self.detail_row(&seed)?;
+        let title = title_of(seed.source, &row).unwrap_or(seed);
+        let result = match title.source {
+            Source::AnimeGo => unreachable!("AnimeGO is a playback source"),
+            Source::AnimeLib => self
+                .al("/episodes", &[("anime_id", title.slug.clone())])
+                .map(|v| v["data"].clone()),
+            Source::Libria => Ok(row["episodes"].clone()),
+            Source::Shiki => self.shiki_playlist(title.id),
+            Source::Yummy => self.yummy_episodes(title.id),
+        };
+        let (episodes, issue) = match result {
+            Ok(data) => (episodes_of(&title, &data), None),
+            Err(err) => (vec![], Some(err.to_string())),
+        };
+        Ok(Detail {
+            title,
+            episodes,
+            issue,
+        })
+    }
+    pub fn choices(&self, title: &Title, episode: &Episode) -> Result<Vec<Choice>> {
+        Ok(match title.source {
+            Source::AnimeGo => self.anime_go_choices(title, episode)?,
+            Source::AnimeLib => {
+                ensure!(
+                    episode.id.bytes().all(|x| x.is_ascii_digit()),
+                    "Некорректный ID эпизода"
+                );
+                let doc = self.al(&format!("/episodes/{}", episode.id), &[])?;
+                let constants = self
+                    .al("/constants", &[("fields[]", "videoServers".into())])
+                    .ok();
+                let mut mirrors: Vec<_> = constants
+                    .as_ref()
+                    .map(|v| {
+                        rows(&v["data"]["videoServers"])
+                            .filter_map(|entry| {
+                                https(&string(&entry["url"]), ANIME).map(|url| url.to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if mirrors.is_empty() {
+                    mirrors = MIRRORS.map(str::to_string).to_vec();
+                }
+                rows(&doc["data"]["players"])
+                    .enumerate()
+                    .filter_map(|(i, row)| {
+                        let name = string(&row["team"]["name"]);
+                        let dub = if name.is_empty() {
+                            "AnimeLib".into()
+                        } else {
+                            name
+                        };
+                        let groups = rows(&row["video"]["quality"])
+                            .filter_map(|part| {
+                                let href = string(&part["href"]);
+                                let quality = number(&part["quality"])
+                                    .map(|n| Quality(n as u16))
+                                    .unwrap_or(Quality::AUTO);
+                                if href.is_empty() {
+                                    return None;
+                                }
+                                let urls = if href.starts_with("https://") || href.starts_with("//")
+                                {
+                                    https(&href, ANIME)
+                                        .into_iter()
+                                        .map(|u| Stream::new(u, Some(ANIME)))
+                                        .collect()
+                                } else {
+                                    mirrors
+                                        .iter()
+                                        .filter_map(|base| {
+                                            https(
+                                                &format!(
+                                                    "{}/{}",
+                                                    base.trim_end_matches('/'),
+                                                    href.trim_start_matches('/')
+                                                ),
+                                                ANIME,
+                                            )
+                                        })
+                                        .map(|u| Stream::new(u, Some(ANIME)))
+                                        .collect()
+                                };
+                                Some((quality, urls))
+                            })
+                            .collect::<BTreeMap<_, Vec<_>>>();
+                        let resolver = https(&string(&row["src"]), ANIME)
+                            .filter(|url| provider(url.as_str()) == Some("Kodik"));
+                        if groups.is_empty() && resolver.is_none() {
+                            return None;
+                        }
+                        Some(Choice {
+                            id: format!("al:{}", number(&row["id"]).unwrap_or(i as i64)),
+                            source: title.source,
+                            balancer: if groups.is_empty() {
+                                "Kodik".into()
+                            } else {
+                                "AnimeLib".into()
+                            },
+                            dub,
+                            sync_team: number(&row["team"]["id"]),
+                            groups,
+                            resolver,
+                            origin_id: None,
+                            segments: animelib_segments(&row["timecode"]),
+                            subtitles: rows(&row["subtitles"])
+                                .filter_map(|sub| {
+                                    let url = https(
+                                        &first(string(&sub["src"]), string(&sub["url"])),
+                                        ANIME,
+                                    )?;
+                                    let name = first(string(&sub["name"]), string(&sub["label"]));
+                                    Some((name, url))
+                                })
+                                .collect(),
+                        })
+                    })
+                    .collect()
+            }
+            Source::Libria => {
+                let row = self.detail_row(title)?;
+                ensure!(
+                    row["is_blocked_by_geo"] != true && row["is_blocked_by_copyrights"] != true,
+                    "AniLibria ограничивает доступ к видео"
+                );
+                rows(&row["episodes"])
+                    .find(|item| string(&item["id"]) == episode.id)
+                    .map(|item| {
+                        let groups = [480, 720, 1080]
+                            .into_iter()
+                            .filter_map(|height| {
+                                https(&string(&item[format!("hls_{height}")]), LIBRIA)
+                                    .map(|u| (Quality(height), vec![Stream::new(u, None)]))
+                            })
+                            .collect();
+                        let segments = markers(item);
+                        vec![Choice {
+                            id: "libria".into(),
+                            source: title.source,
+                            balancer: "AniLibria".into(),
+                            dub: "AniLibria".into(),
+                            sync_team: None,
+                            groups,
+                            resolver: None,
+                            origin_id: None,
+                            segments,
+                            subtitles: vec![],
+                        }]
+                    })
+                    .unwrap_or_default()
+            }
+            Source::Shiki => {
+                let playlist = self.shiki_playlist(title.id)?;
+                let serial = playlist["isSerial"].as_bool().unwrap_or(true);
+                rows(&playlist["items"])
+                    .filter(|row| {
+                        same_number(
+                            &episode.number,
+                            &if serial {
+                                string(&row["episode"])
+                            } else {
+                                "1".into()
+                            },
+                        )
+                    })
+                    .filter_map(|row| {
+                        let id = string(&row["vkId"]);
+                        if !valid_slug(&id) {
+                            return None;
+                        }
+                        let label = format!(
+                            "{} {}",
+                            string(&row["voiceType"]),
+                            string(&row["voiceStudio"])
+                        );
+                        Some(Choice::deferred(
+                            title.source,
+                            format!("cvh:{id}"),
+                            "CVH",
+                            if label.trim().is_empty() {
+                                "CVH".into()
+                            } else {
+                                label.trim().into()
+                            },
+                            Url::parse(&format!("{CVH}/video/{id}")).ok()?,
+                            vec![],
+                        ))
+                    })
+                    .collect()
+            }
+            Source::Yummy => rows(&self.yummy_episodes(title.id)?)
+                .filter(|row| same_number(&episode.number, &string(&row["number"])))
+                .filter_map(|row| {
+                    let url = https(&string(&row["iframe_url"]), YUMMY)?;
+                    let label = provider(url.as_str())?;
+                    let mut name = string(&row["data"]["dubbing"]);
+                    if name.is_empty() {
+                        name = "Оригинал".into();
+                    }
+                    let mut choice = Choice::deferred(
+                        title.source,
+                        format!("yummy:{}", number(&row["video_id"])?),
+                        label,
+                        name,
+                        url,
+                        markers(&row["skips"]),
+                    );
+                    choice.sync_team = number(&row["video_id"]).map(|id| -id);
+                    Some(choice)
+                })
+                .collect(),
+        })
+    }
+    pub fn other_choices(
+        &self,
+        title: &Title,
+        episode: &Episode,
+        mut on_choices: impl FnMut(Vec<Choice>),
+    ) {
+        let Some(id) = title.shiki else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let tx = tx.clone();
+            let svc = self.clone();
+            let title = title.clone();
+            let episode = episode.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(svc.anime_go_choices(&title, &episode).unwrap_or_default());
+            });
+        }
+        for source in Source::ALL
+            .into_iter()
+            .filter(|source| *source != title.source)
+        {
+            let svc = self.clone();
+            let title = title.clone();
+            let number = episode.number.clone();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let load = || -> Result<Vec<Choice>> {
+                    let candidates: Vec<Title> = match source {
+                        Source::Shiki => vec![
+                            title_of(
+                                source,
+                                &svc.external(source, &format!("/api/animes/{id}"), &[])?,
+                            )
+                            .context("Тайтл не найден")?,
+                        ],
+                        Source::Yummy => rows(&svc.external(
+                            source,
+                            "/anime",
+                            &[("shikimori_ids", id.to_string()), ("limit", "30".into())],
+                        )?)
+                        .filter_map(|v| title_of(source, v))
+                        .collect(),
+                        _ => svc.catalog(source, &title.name, 1)?,
+                    }
+                    .into_iter()
+                    .filter(|candidate| same_title(&title, candidate))
+                    .collect();
+                    if candidates.len() != 1 {
+                        return Ok(vec![]);
+                    }
+                    let detail = svc.detail(candidates[0].clone())?;
+                    let Some(ep) = detail
+                        .episodes
+                        .iter()
+                        .find(|ep| same_number(&number, &ep.number))
+                    else {
+                        return Ok(vec![]);
+                    };
+                    svc.choices(&detail.title, ep).map(|mut list| {
+                        if source == Source::Yummy {
+                            for choice in &mut list {
+                                choice.origin_id = Some(detail.title.id);
+                            }
+                        }
+                        list
+                    })
+                };
+                let _ = tx.send(load().unwrap_or_default());
+            });
+        }
+        drop(tx);
+        for choices in rx {
+            if !choices.is_empty() {
+                on_choices(choices);
+            }
+        }
+    }
+    fn anime_go_choices(&self, title: &Title, episode: &Episode) -> Result<Vec<Choice>> {
+        let Some(external_id) = title.shiki else {
+            return Ok(vec![]);
+        };
+        let key = format!("animego:match:{external_id}:{}", title.name);
+        let path = self.cached(key, || {
+            let query = query("/search", &[("q", title.name.clone())]);
+            let html = self
+                .request(&format!("{ANIME_GO}{query}"), &[("Accept", "text/html")])?
+                .text()?;
+            let regex = Regex::new(r#"(?i)href\s*=\s*["'](/anime/[a-z0-9-]+-\d+)["']"#)?;
+            let mut paths: Vec<_> = regex
+                .captures_iter(&html)
+                .map(|cap| cap[1].to_owned())
+                .collect();
+            paths.sort_unstable();
+            paths.dedup();
+            let mut matched = Vec::new();
+            for batch in paths.into_iter().take(24).collect::<Vec<_>>().chunks(4) {
+                std::thread::scope(|scope| {
+                    let workers: Vec<_> = batch
+                        .iter()
+                        .map(|path| {
+                            scope.spawn(move || {
+                                let (_, id) = path.rsplit_once('-')?;
+                                let response = self
+                                    .client
+                                    .get(format!("{ANIME_GO}/go/mal/{id}"))
+                                    .send()
+                                    .ok()?;
+                                if !response.status().is_redirection() {
+                                    return None;
+                                }
+                                let location = response.headers().get("Location")?.to_str().ok()?;
+                                let url = https(location, ANIME_GO)?;
+                                let mut parts = url.path_segments()?;
+                                if !matches!(
+                                    url.host_str(),
+                                    Some("myanimelist.net" | "www.myanimelist.net")
+                                ) || parts.next() != Some("anime")
+                                    || parts.next()?.parse::<i64>().ok()? != external_id
+                                {
+                                    return None;
+                                }
+                                Some(path.clone())
+                            })
+                        })
+                        .collect();
+                    matched.extend(
+                        workers
+                            .into_iter()
+                            .filter_map(|worker| worker.join().ok().flatten()),
+                    );
+                });
+                if matched.len() > 1 {
+                    return Ok(Value::Null);
+                }
+            }
+            Ok(matched.pop().map(Value::String).unwrap_or(Value::Null))
+        })?;
+        let Some(path) = path.as_str() else {
+            return Ok(vec![]);
+        };
+        let (_, id) = path.rsplit_once('-').context("AnimeGO: неверный ID")?;
+        let doc = self.cached(format!("animego:videos:{id}"), || {
+            let doc: Value = self
+                .client
+                .post(format!("{ANIME_GO}/api/player"))
+                .header("Referer", format!("{ANIME_GO}{path}"))
+                .header("Accept", "application/json")
+                .form(&[("id", id)])
+                .send()?
+                .error_for_status()?
+                .json()?;
+            ensure!(doc["sources"].is_array(), "AnimeGO: неверный ответ плеера");
+            Ok(doc)
+        })?;
+        let mut variants = Vec::new();
+        let mut seasons = std::collections::BTreeSet::new();
+        for row in rows(&doc["sources"]).filter(|row| row["kind"] == "iframe") {
+            let balancer = match row["key"].as_str() {
+                Some("aksor") => "Aksor",
+                Some("kodik") => "Kodik",
+                _ => continue,
+            };
+            for voice in rows(&row["translations"]) {
+                let key = string(&voice["id"]);
+                let name = string(&voice["name"]);
+                if key.is_empty() || name.is_empty() {
+                    continue;
+                }
+                for entry in rows(&voice["episodes"]) {
+                    let Some(season) = number(&entry["season"]).filter(|n| *n >= 0) else {
+                        continue;
+                    };
+                    let Some(url) = https(&string(&entry["link"]), ANIME_GO)
+                        .filter(|url| provider(url.as_str()) == Some(balancer))
+                    else {
+                        continue;
+                    };
+                    if season > 0 {
+                        seasons.insert(season);
+                    }
+                    if same_number(&episode.number, &string(&entry["num"])) {
+                        variants.push((
+                            season,
+                            format!("animego:{id}:{balancer}:{key}"),
+                            balancer,
+                            name.clone(),
+                            url,
+                        ));
+                    }
+                }
+            }
+        }
+        let season = match seasons.len() {
+            1 => *seasons.first().unwrap(),
+            0 if matches!(
+                title.kind.to_lowercase().as_str(),
+                "movie" | "фильм" | "ova" | "special" | "спецвыпуск"
+            ) =>
+            {
+                0
+            }
+            _ => return Ok(vec![]),
+        };
+        let mut dedup = BTreeMap::<_, Option<Choice>>::new();
+        for (_, id, balancer, name, url) in variants.into_iter().filter(|v| v.0 == season) {
+            dedup
+                .entry(id.clone())
+                .and_modify(|previous| {
+                    if previous
+                        .as_ref()
+                        .and_then(|choice| choice.resolver.as_ref())
+                        != Some(&url)
+                    {
+                        *previous = None;
+                    }
+                })
+                .or_insert_with(|| {
+                    Some(Choice::deferred(
+                        Source::AnimeGo,
+                        id,
+                        balancer,
+                        name,
+                        url.clone(),
+                        vec![],
+                    ))
+                });
+        }
+        Ok(dedup.into_values().flatten().collect())
+    }
+
+    pub fn validate_yummy(&self, session: &Yummy) -> Result<()> {
+        ensure!(
+            valid_secret(&session.application) && valid_secret(&session.token),
+            "Некорректные данные YummyAnime"
+        );
+        let bearer = format!("Bearer {}", session.token);
+        let response = self.raw(
+            &format!("{YUMMY}/profile"),
+            &[
+                ("Lang", "ru"),
+                ("X-Application", &session.application),
+                ("Authorization", &bearer),
+            ],
+        )?;
+        ensure!(
+            number(&response["response"]["id"]).is_some_and(|n| n > 0),
+            "YummyAnime не подтвердил сессию"
+        );
+        Ok(())
+    }
+    pub fn resolve(&self, choice: &Choice, episode: &Episode, title: &Title) -> Result<Choice> {
+        let Some(url) = &choice.resolver else {
+            return Ok(choice.clone());
+        };
+        let mut output = choice.clone();
+        let referer = url.as_str();
+        let parts = || {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .unwrap_or_default()
+        };
+        output.groups = match provider(url.as_str()) {
+            Some("Aksor") => {
+                let hash = parts();
+                ensure!(valid_slug(hash), "Aksor: неверная ссылка");
+                let api = self.raw(
+                    &format!("https://player.aksor.tv/api/video/{hash}"),
+                    &[("Referer", referer)],
+                );
+                if let Ok(doc) = api {
+                    ensure!(
+                        doc["id"].as_str().is_none_or(|id| id == hash)
+                            && doc.get("episode").is_none_or(
+                                |ep| ep.is_null() || same_number(&episode.number, &string(ep))
+                            )
+                            && (choice.source == Source::AnimeGo
+                                || number(&doc["anime_id"])
+                                    .is_none_or(|id| id == choice.origin_id.unwrap_or(title.id))),
+                        "Aksor вернул другую серию"
+                    );
+                    let keys = [
+                        ("q360", 360),
+                        ("q480", 480),
+                        ("q720", 720),
+                        ("q1080", 1080),
+                        ("q2k", 1440),
+                        ("q4k", 2160),
+                    ];
+                    let found = quality_map(&doc["qualities"], &keys, Some(referer), url.as_str());
+                    if found.is_empty() {
+                        self.aksor_fallback(url)?
+                    } else {
+                        found
+                    }
+                } else {
+                    self.aksor_fallback(url)?
+                }
+            }
+            Some("CVH") => {
+                let sdk = url.host_str() == Some("plapi.cdnvideohub.com");
+                let referrer = if sdk {
+                    SHIKI
+                } else {
+                    "https://ru.yummyani.me/"
+                };
+                let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
+                let id = if sdk {
+                    parts().to_string()
+                } else {
+                    let anime = params
+                        .get("anime_id")
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .context("CVH: отсутствует идентификатор тайтла")?;
+                    let doc = self.raw(
+                        &format!("{CVH}/playlist?pub=745&id={anime}&aggr=mali"),
+                        &[("Referer", referrer)],
+                    )?;
+                    select_cvh(&doc, &episode.number, &params)
+                        .context("CVH: выбранная озвучка отсутствует или неоднозначна")?
+                };
+                ensure!(valid_slug(&id), "CVH: неверный ID видео");
+                let doc = self.raw(
+                    &format!("{CVH}/video/{id}"),
+                    &[
+                        ("Referer", referrer),
+                        ("Origin", if sdk { SHIKI } else { "https://ru.yummyani.me" }),
+                    ],
+                )?;
+                let keys = [
+                    ("mpegLowestUrl", 240),
+                    ("mpegLowUrl", 360),
+                    ("mpegMediumUrl", 480),
+                    ("mpegHighUrl", 720),
+                    ("mpegFullHdUrl", 1080),
+                    ("mpegQhdUrl", 1440),
+                    ("mpeg2kUrl", 1440),
+                    ("mpeg4kUrl", 2160),
+                    ("hlsUrl", 0),
+                    ("dashUrl", 0),
+                ];
+                let mut map = BTreeMap::new();
+                for (field, height) in keys {
+                    let mut link = https(&string(&doc["sources"][field]), CVH);
+                    if let Some(link) = link.as_mut() {
+                        if link
+                            .host_str()
+                            .is_some_and(|host| host.parse::<std::net::IpAddr>().is_ok())
+                        {
+                            let host = string(&doc["failoverHost"]);
+                            if !host.is_empty() {
+                                let _ = link.set_host(Some(&host));
+                            }
+                        }
+                        if permitted_stream(link) {
+                            map.entry(Quality(height))
+                                .or_insert_with(|| vec![Stream::new(link.clone(), None)]);
+                        }
+                    }
+                }
+                map
+            }
+            Some("Kodik") => self.kodik(
+                url,
+                if title.source == Source::AnimeLib {
+                    ANIME
+                } else {
+                    YUMMY
+                },
+            )?,
+            Some("Rutube") => {
+                let id = Regex::new(r"(?i)[a-f0-9]{32}")?
+                    .find(url.path())
+                    .context("Rutube: ID видео не найден")?
+                    .as_str();
+                let doc = self.raw(
+                    &format!("https://rutube.ru/api/play/options/{id}/?no_404=true"),
+                    &[("Referer", referer)],
+                )?;
+                quality_map(
+                    &doc["video_balancer"],
+                    &[("m3u8", 0), ("default", 0)],
+                    Some(referer),
+                    url.as_str(),
+                )
+            }
+            Some("VK Видео") | Some("Sibnet") => {
+                let page = self
+                    .request(url.as_str(), &[("Referer", "https://yani.tv/")])?
+                    .text()?
+                    .replace("\\/", "/")
+                    .replace("&amp;", "&");
+                let pattern = Regex::new(
+                    r#"(?i)["']((?:https:)?//[^"'\s]+\.(?:mp4|m3u8|mpd)(?:\?[^"']*)?)["']"#,
+                )?;
+                let link = pattern
+                    .captures(&page)
+                    .and_then(|m| https(&m[1], url.as_str()))
+                    .filter(permitted_stream)
+                    .context("Балансер не предоставил прямой поток")?;
+                BTreeMap::from([(Quality::AUTO, vec![Stream::new(link, Some(referer))])])
+            }
+            _ => bail!("Этот балансер не предоставляет поддерживаемый поток"),
+        };
+        ensure!(
+            !output.groups.is_empty(),
+            "{} не вернул доступных качеств. Выберите другой сервер или озвучку.",
+            choice.balancer
+        );
+        Ok(output)
+    }
+    fn aksor_fallback(&self, url: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+        let page = self
+            .request(url.as_str(), &[("Referer", "https://yani.tv/")])?
+            .text()?;
+        let match_url =
+            Regex::new(r#"(?i)<meta\b[^>]*name=["']video_url["'][^>]*content=["']([^"']+)"#)?
+                .captures(&page)
+                .and_then(|m| https(&m[1].replace("&amp;", "&"), url.as_str()))
+                .filter(permitted_stream);
+        Ok(match_url
+            .map(|u| BTreeMap::from([(Quality::AUTO, vec![Stream::new(u, Some(url.as_str()))])]))
+            .unwrap_or_default())
+    }
+    fn kodik(&self, url: &Url, parent: &str) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+        use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+        let response = self.request(url.as_str(), &[("Referer", parent)])?;
+        let cookies = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .filter_map(|value| value.split(';').next())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let page = response.text()?;
+        let field = |pattern: &str| {
+            Regex::new(pattern)
+                .ok()?
+                .captures(&page)?
+                .get(1)
+                .map(|m| m.as_str().to_string())
+        };
+        let params: Value =
+            serde_json::from_str(&field(r#"\burlParams\s*=\s*'([^']+)'"#).unwrap_or_default())
+                .context("Kodik изменил формат страницы")?;
+        let mut data = vec![
+            ("info", "{}".to_string()),
+            ("bad_user", "true".into()),
+            ("cdn_is_working", "true".into()),
+        ];
+        for key in ["type", "hash", "id"] {
+            let pattern = format!(r#"\b(?:videoInfo|vInfo)\.{key}\s*=\s*'([^']+)'"#);
+            data.push((
+                key,
+                field(&pattern).context("Kodik: параметры эпизода отсутствуют")?,
+            ));
+        }
+        for key in ["d", "d_sign", "pd", "pd_sign", "ref_sign", "ref"] {
+            data.push((key, string(&params[key])));
+        }
+        let mut path = "/ftor".to_string();
+        if let Some(script) = field(r#"src=["']([^"']*/assets/js/app\.player_single[^"']+)["']"#)
+            .and_then(|script| url.join(&script).ok())
+            .filter(|script| script.origin() == url.origin())
+        {
+            if let Ok(response) = self.request(script.as_str(), &[("Referer", url.as_str())]) {
+                let text = response.text().unwrap_or_default();
+                let pattern = Regex::new(r#"atob\(["']([A-Za-z0-9+/=]+)["']\)"#)?;
+                if let Some(found) = pattern
+                    .captures_iter(&text)
+                    .filter_map(|m| STANDARD_NO_PAD.decode(m[1].trim_end_matches('=')).ok())
+                    .filter_map(|data| String::from_utf8(data).ok())
+                    .find(|s| s.strip_prefix('/').is_some_and(valid_slug) && s.len() <= 10)
+                {
+                    path = found;
+                }
+            }
+        }
+        let reply: Value = self
+            .client
+            .post(url.join(&path)?)
+            .header("Referer", url.as_str())
+            .header("Cookie", cookies)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .form(&data)
+            .send()?
+            .error_for_status()?
+            .json()?;
+        let mut links = BTreeMap::new();
+        for (height, values) in reply["links"].as_object().into_iter().flatten() {
+            let Ok(height) = height.parse::<u16>() else {
+                continue;
+            };
+            let raw = string(&values[0]["src"]);
+            let decoded = if raw.contains("//") {
+                raw
+            } else {
+                let rotation: Vec<_> = raw
+                    .trim_end_matches('=')
+                    .bytes()
+                    .map(|c| match c {
+                        b'A'..=b'Z' => b'A' + (c - b'A' + 18) % 26,
+                        b'a'..=b'z' => b'a' + (c - b'a' + 18) % 26,
+                        _ => c,
+                    })
+                    .collect();
+                STANDARD_NO_PAD
+                    .decode(rotation)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .unwrap_or_default()
+            };
+            if let Some(link) = https(&decoded, url.as_str()).filter(permitted_stream) {
+                links.insert(Quality(height), vec![Stream::new(link, None)]);
+            }
+        }
+        Ok(links)
+    }
+}
+
+fn query(path: &str, params: &[(&str, String)]) -> String {
+    if params.is_empty() {
+        return path.to_string();
+    }
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(params.iter().map(|(k, v)| (*k, v.as_str())))
+        .finish();
+    format!("{path}?{encoded}")
+}
+fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+fn string(value: &Value) -> String {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.as_number().map(ToString::to_string))
+        .unwrap_or_default()
+}
+fn number(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
+fn decimal(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|n: &f64| n.is_finite())
+}
+fn first(a: String, b: String) -> String {
+    if a.is_empty() { b } else { a }
+}
+fn valid_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() < 220
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+pub fn same_number(a: &str, b: &str) -> bool {
+    a == b
+        || a.parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .is_some_and(|n| b.parse::<f64>() == Ok(n))
+}
+fn https(raw: &str, base: &str) -> Option<Url> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let url = Url::parse(raw.trim())
+        .ok()
+        .or_else(|| Url::parse(base).ok()?.join(raw.trim()).ok())?;
+    if url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+    {
+        Some(url)
+    } else {
+        None
+    }
+}
+fn inside(host: &str, suffix: &str) -> bool {
+    host == suffix || host.strip_suffix(suffix).is_some_and(|p| p.ends_with('.'))
+}
+fn permitted_stream(url: &Url) -> bool {
+    let domains = [
+        "cdnlibs.org",
+        "mangalib.me",
+        "imglib.info",
+        "lib.social",
+        "libria.fun",
+        "anilibria.top",
+        "anilibria.tv",
+        "aksor.tv",
+        "aksorcdn.net",
+        "tut-video.net",
+        "cdnvideohub.com",
+        "videohubcdn.com",
+        "kodikplayer.com",
+        "kodik-cdn.com",
+        "kodik.info",
+        "kodik.biz",
+        "kodik.cc",
+        "aniqit.com",
+        "rutube.ru",
+        "rutube.video",
+        "rtvideo.ru",
+        "sibnet.ru",
+        "vk.com",
+        "vkvideo.ru",
+        "vkvideo.com",
+        "vk.ru",
+        "vkuser.net",
+        "userapi.com",
+        "mycdn.me",
+        "okcdn.ru",
+    ];
+    url.host_str()
+        .is_some_and(|host| domains.into_iter().any(|d| inside(host, d)))
+}
+fn provider(link: &str) -> Option<&'static str> {
+    let url = https(link, YUMMY)?;
+    let host = url.host_str()?;
+    if inside(host, "aksor.tv") {
+        return Some("Aksor");
+    }
+    if host == "plapi.cdnvideohub.com"
+        || (inside(host, "yummyani.me") && url.path().to_ascii_lowercase().contains("iframecvh"))
+    {
+        return Some("CVH");
+    }
+    if [
+        "kodikplayer.com",
+        "kodik.info",
+        "kodik.cc",
+        "kodik.biz",
+        "kodik.online",
+    ]
+    .into_iter()
+    .any(|d| inside(host, d))
+    {
+        return Some("Kodik");
+    }
+    if inside(host, "rutube.ru") {
+        return Some("Rutube");
+    }
+    if host == "video.sibnet.ru" {
+        return Some("Sibnet");
+    }
+    if ["vk.com", "vkvideo.ru", "vkvideo.com", "vk.ru"]
+        .into_iter()
+        .any(|d| inside(host, d))
+    {
+        return Some("VK Видео");
+    }
+    None
+}
+fn flat(value: &Value) -> String {
+    match value {
+        Value::Array(values) => values.iter().map(flat).collect::<Vec<_>>().join(" "),
+        Value::Object(_) => flat(
+            value
+                .get("content")
+                .or_else(|| value.get("text"))
+                .unwrap_or(&Value::Null),
+        ),
+        Value::String(value) => value.clone(),
+        _ => String::new(),
+    }
+}
+fn title_of(source: Source, row: &Value) -> Option<Title> {
+    let id = number(
+        &row[if source == Source::Yummy {
+            "anime_id"
+        } else {
+            "id"
+        }],
+    )
+    .filter(|id| *id > 0 && *id < 1_000_000_000)?;
+    let shiki = match source {
+        Source::AnimeGo => return None,
+        Source::AnimeLib => Regex::new(r"/animes/[a-zA-Z]?(\d+)")
+            .ok()?
+            .captures(row["shikimori_href"].as_str().unwrap_or_default())
+            .and_then(|hit| hit[1].parse().ok()),
+        Source::Shiki => Some(id),
+        Source::Yummy => {
+            let a = number(&row["remote_ids"]["shikimori_id"]).filter(|id| *id > 0);
+            let b = number(&row["remote_ids"]["myanimelist_id"]).filter(|id| *id > 0);
+            if a.zip(b).is_some_and(|(x, y)| x != y) {
+                None
+            } else {
+                a.or(b)
+            }
+        }
+        Source::Libria => number(&row["shikimori"]["id"])
+            .filter(|id| *id > 0 && number(&row["mal"]["id"]).is_none_or(|second| second == *id)),
+    };
+    let (name, original, cover, year, kind, rating, age, synopsis) = match source {
+        Source::AnimeGo => return None,
+        Source::AnimeLib => (
+            first(string(&row["rus_name"]), string(&row["name"])),
+            string(&row["name"]),
+            first(
+                string(&row["cover"]["default"]),
+                string(&row["cover"]["thumbnail"]),
+            ),
+            row["releaseDateString"].as_str().and_then(|s| {
+                s.split_ascii_whitespace()
+                    .find_map(|x| x.parse::<i64>().ok().filter(|n| (1900..=2100).contains(n)))
+            }),
+            string(&row["type"]["label"]),
+            decimal(&row["rating"]["average"]),
+            string(&row["ageRestriction"]["label"]),
+            flat(&row["summary"]),
+        ),
+        Source::Shiki => (
+            first(string(&row["russian"]), string(&row["name"])),
+            string(&row["name"]),
+            first(
+                string(&row["image"]["original"]),
+                string(&row["image"]["preview"]),
+            ),
+            row["aired_on"]
+                .as_str()
+                .and_then(|s| s.get(..4)?.parse().ok()),
+            string(&row["kind"]),
+            decimal(&row["score"]),
+            string(&row["rating"]),
+            string(&row["description"]),
+        ),
+        Source::Yummy => (
+            string(&row["title"]),
+            string(&row["original_title"]),
+            first(
+                string(&row["poster"]["big"]),
+                first(
+                    string(&row["poster"]["fullsize"]),
+                    string(&row["poster"]["small"]),
+                ),
+            ),
+            number(&row["year"]),
+            string(&row["type"]["shortname"]),
+            decimal(&row["rating"]["average"]),
+            string(&row["min_age"]["title"]),
+            string(&row["description"]),
+        ),
+        Source::Libria => (
+            string(&row["name"]["main"]),
+            string(&row["name"]["english"]),
+            string(&row["poster"]["src"]),
+            number(&row["year"]),
+            string(&row["type"]["description"]),
+            decimal(&row["shikimori"]["rating"]),
+            string(&row["age_rating"]["label"]),
+            string(&row["description"]),
+        ),
+    };
+    let slug = if source == Source::AnimeLib {
+        string(&row["slug_url"])
+    } else {
+        id.to_string()
+    };
+    if !valid_slug(&slug) || name.trim().is_empty() {
+        return None;
+    }
+    let cover = https(
+        &cover,
+        match source {
+            Source::Libria => "https://anilibria.top",
+            Source::Shiki => SHIKI,
+            Source::AnimeLib => ANIME,
+            Source::Yummy => YUMMY,
+            Source::AnimeGo => return None,
+        },
+    )
+    .map(|u| u.to_string());
+    let genres = rows(&row["genres"])
+        .map(|v| {
+            first(
+                string(&v["title"]),
+                first(string(&v["russian"]), string(&v["name"])),
+            )
+        })
+        .filter(|v| !v.is_empty())
+        .collect();
+    Some(Title {
+        source,
+        id,
+        slug,
+        name,
+        original,
+        cover,
+        shiki,
+        year: year.filter(|date| *date > 0),
+        kind,
+        age,
+        rating: rating.filter(|score| *score > 0.0),
+        genres,
+        synopsis,
+    })
+}
+fn episodes_of(title: &Title, data: &Value) -> Vec<Episode> {
+    let column = match title.source {
+        Source::Shiki => &data["items"],
+        _ => data,
+    };
+    let mut list = Vec::<Episode>::new();
+    for row in rows(column) {
+        let (id, number) = match title.source {
+            Source::AnimeGo => continue,
+            Source::AnimeLib => (string(&row["id"]), string(&row["number"])),
+            Source::Libria => (string(&row["id"]), string(&row["ordinal"])),
+            Source::Shiki => {
+                if row["vkId"].as_str().is_none() {
+                    continue;
+                }
+                let n = if data["isSerial"] == false {
+                    1
+                } else {
+                    decimal(&row["episode"]).unwrap_or_default() as i64
+                };
+                if !(1..1024).contains(&n) {
+                    continue;
+                }
+                (
+                    (-1_002_000_000 - title.id * 1024 - n).to_string(),
+                    n.to_string(),
+                )
+            }
+            Source::Yummy => (
+                number(&row["video_id"])
+                    .map(|n| (-n).to_string())
+                    .unwrap_or_default(),
+                string(&row["number"]),
+            ),
+        };
+        if id.is_empty() || number.is_empty() {
+            continue;
+        }
+        if let Some(previous) = list.iter_mut().find(|ep| same_number(&ep.number, &number)) {
+            if title.source == Source::Yummy
+                && id.parse::<i64>().ok() > previous.id.parse::<i64>().ok()
+            {
+                previous.id = id;
+            }
+        } else {
+            list.push(Episode {
+                id,
+                number,
+                name: string(&row["name"]),
+            });
+        }
+    }
+    list.sort_by(|a, b| {
+        a.number
+            .parse::<f64>()
+            .unwrap_or(f64::MAX)
+            .total_cmp(&b.number.parse().unwrap_or(f64::MAX))
+    });
+    list
+}
+fn select_cvh(doc: &Value, number: &str, params: &HashMap<String, String>) -> Option<String> {
+    let serial = doc["isSerial"].as_bool().unwrap_or(true);
+    let list: Vec<_> = rows(&doc["items"])
+        .filter(|row| {
+            (if serial {
+                same_number(number, &string(&row["episode"]))
+            } else {
+                same_number(number, "1")
+            }) && params
+                .get("season")
+                .is_none_or(|season| *season == string(&row["season"]))
+        })
+        .collect();
+    let code = params.get("dubbing_code").filter(|s| !s.trim().is_empty());
+    let label = params
+        .get("dubbing")
+        .map(|s| s.trim_start_matches("Озвучка ").trim().to_lowercase());
+    let studio = |row: &Value| string(&row["voiceStudio"]).to_lowercase();
+    let mut matches: Vec<_> = list
+        .iter()
+        .copied()
+        .filter(|row| code.is_some_and(|code| studio(row) == code.to_lowercase()))
+        .collect();
+    if matches.is_empty() {
+        matches = list
+            .into_iter()
+            .filter(|row| {
+                if let Some(label) = &label {
+                    studio(row) == *label
+                        || format!("{} {}", string(&row["voiceType"]), studio(row)).to_lowercase()
+                            == *label
+                } else {
+                    code.is_none()
+                }
+            })
+            .collect();
+    }
+    (matches.len() == 1)
+        .then(|| string(&matches[0]["vkId"]))
+        .filter(|s| !s.is_empty())
+}
+fn quality_map(
+    doc: &Value,
+    keys: &[(&str, u16)],
+    referer: Option<&str>,
+    base: &str,
+) -> BTreeMap<Quality, Vec<Stream>> {
+    let mut result = BTreeMap::new();
+    for (field, height) in keys {
+        if let Some(url) = https(&string(&doc[*field]), base).filter(permitted_stream) {
+            result
+                .entry(Quality(*height))
+                .or_insert_with(|| vec![Stream::new(url, referer)]);
+        }
+    }
+    result
+}
+fn animelib_segments(doc: &Value) -> Vec<Segment> {
+    fn seconds(value: &Value) -> Option<f64> {
+        decimal(value).or_else(|| {
+            value.as_str()?.split(':').try_fold(0.0, |time, value| {
+                Some(time * 60.0 + value.parse::<f64>().ok()?)
+            })
+        })
+    }
+    let segment = |name: &str, doc: &Value| {
+        let from = seconds(&doc["from"]).or_else(|| seconds(&doc["start"]))?;
+        let to = seconds(&doc["to"]).or_else(|| seconds(&doc["end"]))?;
+        let opening = match name.to_ascii_lowercase().as_str() {
+            "opening" | "op" | "intro" => true,
+            "ending" | "ed" | "outro" => false,
+            _ => return None,
+        };
+        (from >= 0.0 && to > from && to.is_finite()).then_some(Segment { opening, from, to })
+    };
+    if let Some(fields) = doc.as_object() {
+        fields
+            .iter()
+            .filter_map(|(name, row)| segment(name, row))
+            .collect()
+    } else {
+        rows(doc)
+            .filter_map(|row| segment(row["type"].as_str().or(row["name"].as_str())?, row))
+            .collect()
+    }
+}
+fn markers(doc: &Value) -> Vec<Segment> {
+    ["opening", "ending"]
+        .into_iter()
+        .filter_map(|name| {
+            let row = &doc[name];
+            let from = decimal(&row["start"])
+                .or_else(|| decimal(&row["time"]))
+                .or_else(|| decimal(&row[0]))?;
+            let to = decimal(&row["stop"])
+                .or_else(|| decimal(&row["length"]).map(|n| n + from))
+                .or_else(|| decimal(&row[1]))?;
+            (from >= 0.0 && to > from).then_some(Segment {
+                opening: name == "opening",
+                from,
+                to,
+            })
+        })
+        .collect()
+}
+pub fn same_title(a: &Title, b: &Title) -> bool {
+    if a.shiki.is_none() || a.shiki != b.shiki || a.year.zip(b.year).is_some_and(|(a, b)| a != b) {
+        return false;
+    }
+    let norm = |s: &str| match s.to_lowercase().as_str() {
+        "тв" | "tv" | "tv сериал" | "сериал" => "tv",
+        "movie" | "фильм" => "movie",
+        "ova" => "ova",
+        "ona" => "ona",
+        "спешл" | "special" | "tv_special" => "special",
+        _ => "",
+    };
+    let x = norm(&a.kind);
+    let y = norm(&b.kind);
+    x.is_empty() || y.is_empty() || x == y
+}

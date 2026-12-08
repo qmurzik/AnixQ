@@ -1,0 +1,359 @@
+use crate::catalog::{Episode, Github, Source, Title};
+use crate::library::{Bookmark, Library, Progress, now};
+use anyhow::{Context, Result, ensure};
+use reqwest::blocking::Client;
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+const API: &str = "https://api.github.com";
+const FILE: &str = "anixq-sync.json";
+
+fn wire_title(title: &Title) -> Option<(i64, String, Value)> {
+    let (id, slug) = match title.source {
+        Source::AnimeLib => (title.id, title.slug.clone()),
+        Source::AnimeGo => return None,
+        Source::Yummy => (-title.id, format!("yummy:{}", title.id)),
+        Source::Shiki => (-1_000_000_000 - title.id, format!("shiki:{}", title.id)),
+        Source::Libria => {
+            let shiki = title.shiki?;
+            (-1_000_000_000 - shiki, format!("shiki:{shiki}"))
+        }
+    };
+    Some((
+        id,
+        slug.clone(),
+        json!({
+            "id":id,"slugURL":slug,"rusName":title.name,"name":title.original,"cover":title.cover,
+            "coverThumb":title.cover,"shikiId":title.shiki,"year":title.year,"typeLabel":title.kind,"age":title.age
+        }),
+    ))
+}
+fn from_title(value: &Value) -> Option<Title> {
+    let id = value["id"].as_i64()?;
+    let slug = value["slugURL"].as_str()?;
+    let (source, id, slug) = if let Some(source) = slug.strip_prefix("yummy:") {
+        (Source::Yummy, source.parse().ok()?, source)
+    } else if let Some(source) = slug.strip_prefix("shiki:") {
+        (Source::Shiki, source.parse().ok()?, source)
+    } else {
+        (Source::AnimeLib, id, slug)
+    };
+    if id <= 0
+        || slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(Title {
+        source,
+        id,
+        slug: slug.into(),
+        name: value["rusName"]
+            .as_str()
+            .or(value["name"].as_str())
+            .unwrap_or("Без названия")
+            .into(),
+        original: text(&value["name"]),
+        cover: value["cover"]
+            .as_str()
+            .or(value["coverThumb"].as_str())
+            .map(str::to_string),
+        shiki: value["shikiId"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .or((source == Source::Shiki).then_some(id)),
+        year: value["year"].as_i64(),
+        kind: text(&value["typeLabel"]),
+        age: text(&value["age"]),
+        rating: value["rating"].as_f64(),
+        genres: vec![],
+        synopsis: String::new(),
+    })
+}
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().into()
+}
+fn at(value: &Value) -> f64 {
+    value["at"]
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+}
+
+fn section(doc: &Value, name: &str) -> Map<String, Value> {
+    doc.get(name)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn export(library: &Library) -> Value {
+    let mut titles = Map::new();
+    let mut progress = Map::new();
+    let mut bookmarks = Map::new();
+    let mut watched = Map::new();
+    let mut latest = std::collections::BTreeMap::<i64, f64>::new();
+    for row in library.progress.values() {
+        if let Some((id, _, _)) = wire_title(&row.title) {
+            latest
+                .entry(id)
+                .and_modify(|at| *at = at.max(row.at))
+                .or_insert(row.at);
+        }
+    }
+    for row in library.progress.values() {
+        let Some((id, _, item)) = wire_title(&row.title) else {
+            continue;
+        };
+        let episode = if row.title.source == Source::Libria {
+            let Some(number) = row
+                .episode
+                .number
+                .parse::<i64>()
+                .ok()
+                .filter(|n| (1..1024).contains(n))
+            else {
+                continue;
+            };
+            -1_002_000_000 - row.title.shiki.unwrap_or_default() * 1024 - number
+        } else {
+            let Ok(episode) = row.episode.id.parse::<i64>() else {
+                continue;
+            };
+            episode
+        };
+        titles.insert(id.to_string(), item);
+        let mut item = json!({"at":row.at,"pos":row.seconds,"dur":row.duration,
+            "refTitle":id,"refEpisode":row.episode.number});
+        if latest.get(&id) == Some(&row.at) {
+            item["title"] = json!(id);
+            item["ep"] = json!(row.episode.number);
+            item["epName"] = json!(row.episode.name);
+            item["team"] = json!(row.team_id.unwrap_or(0));
+            item["teamName"] = json!(row.dub);
+            item["playbackSource"] = json!(row.title.source.wire());
+        }
+        progress.insert(episode.to_string(), item);
+        if row.completed {
+            let item = watched
+                .entry(id.to_string())
+                .or_insert_with(|| json!({"at":0.0,"eps":[]}));
+            item["at"] = json!(at(item).max(row.at));
+            if let Some(episodes) = item["eps"].as_array_mut() {
+                if !episodes.contains(&json!(row.episode.number)) {
+                    episodes.push(json!(row.episode.number));
+                }
+            }
+        }
+    }
+    for bookmark in library.bookmarks.values() {
+        if let Some((id, slug, item)) = wire_title(&bookmark.title) {
+            titles.insert(id.to_string(), item);
+            bookmarks.insert(
+                slug,
+                json!({"title":id,"status":bookmark.status,"at":bookmark.at}),
+            );
+        }
+    }
+    json!({"v":1,"titles":titles,"progress":progress,"bookmarks":bookmarks,"watched":watched})
+}
+pub fn import(doc: &Value, library: &mut Library) {
+    for (episode, row) in section(doc, "progress") {
+        let Some(id) = row["title"].as_i64().or(row["refTitle"].as_i64()) else {
+            continue;
+        };
+        let Some(title) = from_title(&doc["titles"][id.to_string()]) else {
+            continue;
+        };
+        let Some(number) = row["ep"].as_str().or(row["refEpisode"].as_str()) else {
+            continue;
+        };
+        let (Some(seconds), Some(duration)) = (row["pos"].as_f64(), row["dur"].as_f64()) else {
+            continue;
+        };
+        let complete = doc["watched"][id.to_string()]["eps"]
+            .as_array()
+            .is_some_and(|eps| eps.contains(&json!(number)))
+            || duration > 0.0 && seconds / duration > 0.92;
+        let hidden = doc["hidden"][id.to_string()].as_f64().unwrap_or(0.0);
+        if hidden > 0.0 {
+            library
+                .hidden
+                .entry(title.key())
+                .and_modify(|at| *at = at.max(hidden))
+                .or_insert(hidden);
+        }
+        library.save_position(Progress {
+            title,
+            episode: Episode {
+                id: episode,
+                number: number.into(),
+                name: text(&row["epName"]),
+            },
+            seconds,
+            duration,
+            at: at(&row),
+            team_id: row["team"].as_i64(),
+            dub: text(&row["teamName"]),
+            completed: complete,
+        });
+    }
+    for (slug, row) in section(doc, "bookmarks") {
+        let title = row["title"]
+            .as_i64()
+            .and_then(|id| from_title(&doc["titles"][id.to_string()]))
+            .or_else(|| {
+                library
+                    .bookmarks
+                    .values()
+                    .find(|bookmark| {
+                        wire_title(&bookmark.title).is_some_and(|(_, key, _)| key == slug)
+                    })
+                    .map(|bookmark| bookmark.title.clone())
+            });
+        let Some(title) = title else {
+            continue;
+        };
+        let key = title.key();
+        if library
+            .bookmarks
+            .get(&key)
+            .is_some_and(|mark| mark.at > at(&row))
+        {
+            continue;
+        }
+        library.bookmarks.insert(
+            key,
+            Bookmark {
+                title,
+                status: row["status"].as_i64(),
+                at: at(&row),
+            },
+        );
+    }
+}
+pub fn merge(remote: &Value, local: &Value) -> Value {
+    let mut output = remote.clone();
+    if !output.is_object() {
+        output = json!({"v":1});
+    }
+    for key in ["titles", "progress", "bookmarks", "watched"] {
+        let mut result = section(remote, key);
+        for (id, entry) in section(local, key) {
+            if key == "watched" {
+                let mut eps = result
+                    .get(&id)
+                    .and_then(|v| v["eps"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                for ep in entry["eps"].as_array().into_iter().flatten() {
+                    if !eps.contains(ep) {
+                        eps.push(ep.clone());
+                    }
+                }
+                let time = result.get(&id).map(at).unwrap_or_default().max(at(&entry));
+                result.insert(id, json!({"eps":eps,"at":time}));
+            } else if key == "titles" {
+                result.entry(id).or_insert(entry);
+            } else if result.get(&id).is_none_or(|old| at(old) < at(&entry)) {
+                result.insert(id, entry);
+            }
+        }
+        if !result.is_empty() || remote.get(key).is_some() {
+            output[key] = Value::Object(result);
+        }
+    }
+    output
+}
+
+/// Fetch before every write and preserve fields owned by the other clients.
+pub fn exchange(github: &Github, library: &Library) -> Result<(Github, Value)> {
+    let client = Client::builder()
+        .user_agent("AnixQ-Windows")
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let api = |method: reqwest::Method, path: &str| {
+        client
+            .request(method, format!("{API}{path}"))
+            .bearer_auth(&github.token)
+            .header("Accept", "application/vnd.github+json")
+    };
+    let mut account = github.clone();
+    if account.gist.is_none() {
+        let list: Value = api(reqwest::Method::GET, "/gists?per_page=100")
+            .send()?
+            .error_for_status()?
+            .json()?;
+        account.gist = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|g| {
+                g["public"] == false
+                    && g["description"] == "AnixQ sync"
+                    && g["files"].get(FILE).is_some()
+            })
+            .and_then(|g| g["id"].as_str().map(str::to_string));
+        if account.gist.is_none() {
+            let body = json!({"description":"AnixQ sync","public":false,"files":{(FILE):{"content":export(library).to_string()}}});
+            let created: Value = api(reqwest::Method::POST, "/gists")
+                .json(&body)
+                .send()?
+                .error_for_status()?
+                .json()?;
+            account.gist = created["id"].as_str().map(str::to_string);
+        }
+    }
+    let gist = account
+        .gist
+        .as_ref()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("GitHub не вернул ID приватного Gist")?;
+    let path = format!("/gists/{gist}");
+    let response = api(reqwest::Method::GET, &path)
+        .send()?
+        .error_for_status()?;
+    let etag = response.headers().get("etag").cloned();
+    let wrapper: Value = response.json()?;
+    ensure!(
+        wrapper["public"] == false,
+        "Для синхронизации нужен приватный Gist"
+    );
+    let file = &wrapper["files"][FILE];
+    let content = if file["truncated"] == true {
+        let url = url::Url::parse(
+            file["raw_url"]
+                .as_str()
+                .context("GitHub не вернул полный файл")?,
+        )?;
+        ensure!(
+            url.scheme() == "https" && url.host_str() == Some("gist.githubusercontent.com"),
+            "Неверный адрес файла GitHub"
+        );
+        client.get(url).send()?.error_for_status()?.text()?
+    } else {
+        file["content"]
+            .as_str()
+            .context("Приватный Gist не содержит файла AnixQ")?
+            .to_owned()
+    };
+    let remote: Value = serde_json::from_str(&content)?;
+    ensure!(remote["v"] == 1, "Неизвестный формат синхронизации AnixQ");
+    let mut doc = merge(&remote, &export(library));
+    if remote != doc {
+        doc["device"] = json!("Windows");
+        doc["updated"] = json!(now());
+        let mut request = api(reqwest::Method::PATCH, &path);
+        if let Some(etag) = etag {
+            request = request.header("If-Match", etag);
+        }
+        request
+            .json(&json!({"files":{(FILE):{"content":doc.to_string()}}}))
+            .send()?
+            .error_for_status()?;
+    }
+    Ok((account, doc))
+}

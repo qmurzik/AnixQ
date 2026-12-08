@@ -1,0 +1,502 @@
+#[cfg(windows)]
+use anixq::pairing::Pairing;
+use anixq::{
+    catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
+    library::{self, now, Bookmark, Library, Progress},
+    playback::{rank_mirrors, select_quality, Choice, Quality},
+    sync,
+};
+use anyhow::{bail, ensure, Context, Result};
+#[cfg(windows)]
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+
+type Output = Mutex<std::io::Stdout>;
+struct EpisodeChoices {
+    title: Title,
+    episode: Episode,
+    choices: Vec<Choice>,
+}
+
+struct State {
+    accounts: Mutex<Accounts>,
+    library: Mutex<Library>,
+    services: Mutex<Services>,
+    choices: Mutex<BTreeMap<u64, EpisodeChoices>>,
+    pair: Mutex<Option<Arc<AtomicBool>>>,
+    output: Output,
+    directory: PathBuf,
+    syncing: AtomicBool,
+}
+
+fn emit(output: &Output, message: Value) {
+    let mut output = output.lock().unwrap();
+    let _ = serde_json::to_writer(&mut *output, &message);
+    let _ = output.write_all(b"\n");
+    let _ = output.flush();
+}
+
+fn field<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T> {
+    serde_json::from_value(args[key].clone()).with_context(|| format!("Некорректное поле {key}"))
+}
+
+fn cover_url(title: &Title) -> Option<&str> {
+    title.cover.as_deref()
+}
+
+fn visible_title(title: &Title) -> Value {
+    let mut value = serde_json::to_value(title).expect("serializable title");
+    value["key"] = json!(title.key());
+    value["provider"] = json!(title.source.label());
+    value["cover"] = json!(cover_url(title));
+    value
+}
+
+fn public_choice(choice: &Choice, index: usize) -> Value {
+    json!({ "index": index, "id": choice.id, "source": choice.source.wire(),
+        "provider": choice.source.label(), "balancer": choice.balancer, "dub": choice.dub,
+        "syncTeam": choice.sync_team })
+}
+
+#[cfg(windows)]
+fn qr_png(uri: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(uri.as_bytes())?;
+    let scale = 6;
+    let width = (code.width() + 8) * scale;
+    let mut pixels = vec![255; width * width];
+    for y in 0..code.width() {
+        for x in 0..code.width() {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let left = (x + 4) * scale;
+                for line in (y + 4) * scale..(y + 5) * scale {
+                    pixels[line * width + left..line * width + left + scale].fill(0);
+                }
+            }
+        }
+    }
+    let mut image = Vec::new();
+    let mut encoder = png::Encoder::new(&mut image, width as u32, width as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(image)))
+}
+
+impl State {
+    fn new(directory: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&directory)?;
+        let accounts = library::load_accounts(&directory.join("accounts.dpapi"))?;
+        let services = Services::new(accounts.clone())?;
+        let library = Library::load(&directory.join("library.json"));
+        Ok(Self {
+            accounts: Mutex::new(accounts),
+            library: Mutex::new(library),
+            services: Mutex::new(services),
+            choices: Mutex::new(BTreeMap::new()),
+            pair: Mutex::new(None),
+            output: Mutex::new(std::io::stdout()),
+            directory,
+            syncing: AtomicBool::new(false),
+        })
+    }
+
+    fn snapshot(&self) -> Value {
+        let library = self.library.lock().unwrap();
+        let recent: Vec<_> = library
+            .recent()
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "title": visible_title(&p.title), "episode": p.episode, "position": p.seconds,
+                    "duration": p.duration, "finished": p.completed
+                })
+            })
+            .collect();
+        let bookmarks: Vec<_> = library
+            .bookmarks
+            .values()
+            .filter(|b| b.status.is_some())
+            .map(|b| json!({"title": visible_title(&b.title), "status": b.status}))
+            .collect();
+        json!({"recent":recent,"bookmarks":bookmarks,
+            "volume":library.volume.unwrap_or(80.0),"quality":library.quality.unwrap_or(0),
+            "source":library.source.wire()})
+    }
+
+    fn accounts_status(&self) -> Value {
+        let accounts = self.accounts.lock().unwrap();
+        json!({"github":accounts.github.is_some(),"animelib":accounts.animelib.is_some(),
+            "shiki":accounts.shiki.is_some(),"yummy":accounts.yummy.is_some()})
+    }
+
+    fn settings_pair(state: &Arc<Self>) -> Result<Value> {
+        #[cfg(not(windows))]
+        {
+            let _ = state;
+            bail!("Сопряжение по QR доступно в сборке Windows.");
+        }
+        #[cfg(windows)]
+        {
+            let pair = Pairing::new()?;
+            let qr = qr_png(&pair.uri)?;
+            {
+                let mut active = state.pair.lock().unwrap();
+                if let Some(old) = active.replace(pair.cancelled.clone()) {
+                    old.store(true, Ordering::Relaxed);
+                }
+            }
+            let state = Arc::clone(state);
+            std::thread::spawn(move || {
+                let old = state.accounts.lock().unwrap().clone();
+                let result = pair.receive(old, &state.directory.join("accounts.dpapi"), |status| {
+                    if !pair.cancelled.load(Ordering::Relaxed) {
+                        emit(&state.output, json!({"event":"pair","message":status}));
+                    }
+                });
+                if pair.cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                match result {
+                    Ok(accounts) => {
+                        if let Ok(services) = Services::new(accounts.clone()) {
+                            *state.services.lock().unwrap() = services;
+                            *state.accounts.lock().unwrap() = accounts;
+                            emit(
+                                &state.output,
+                                json!({"event":"accounts","data": state.accounts_status()}),
+                            );
+                        }
+                    }
+                    Err(error) => emit(
+                        &state.output,
+                        json!({"event":"pair","message":error.to_string()}),
+                    ),
+                }
+            });
+            Ok(json!({"image": qr}))
+        }
+    }
+
+    fn request(state: &Arc<Self>, id: u64, method: &str, args: &Value) -> Result<Value> {
+        match method {
+            "init" => {
+                return Ok(json!({"library":state.snapshot(), "accounts":state.accounts_status()}));
+            }
+            "library" => return Ok(state.snapshot()),
+            "pair" => return Self::settings_pair(state),
+            "cancelPair" => {
+                if let Some(pair) = state.pair.lock().unwrap().take() {
+                    pair.store(true, Ordering::Relaxed);
+                }
+                return Ok(Value::Null);
+            }
+            "source" => {
+                let mut library = state.library.lock().unwrap();
+                library.source = field(args, "source")?;
+                library.save(&state.directory.join("library.json"))?;
+                return Ok(Value::Null);
+            }
+            "record" | "bookmark" => {
+                let title: Title = field(args, "title")?;
+                let mut library = state.library.lock().unwrap();
+                if method == "record" {
+                    library.save_position(Progress {
+                        title,
+                        episode: field(args, "episode")?,
+                        seconds: field(args, "seconds")?,
+                        duration: field(args, "duration")?,
+                        dub: field(args, "dub")?,
+                        team_id: field(args, "team")?,
+                        completed: field(args, "completed")?,
+                        at: now(),
+                    });
+                    if let Some(volume) = args["volume"].as_f64() {
+                        library.volume = Some(volume.clamp(0.0, 100.0));
+                    }
+                    if let Some(quality) = args["quality"].as_u64() {
+                        library.quality = u16::try_from(quality).ok();
+                    }
+                } else {
+                    let status = field(args, "status")?;
+                    library.bookmarks.insert(
+                        title.key(),
+                        Bookmark {
+                            title,
+                            status,
+                            at: now(),
+                        },
+                    );
+                }
+                library.save(&state.directory.join("library.json"))?;
+                drop(library);
+                return Ok(if method == "bookmark" {
+                    state.snapshot()
+                } else {
+                    Value::Null
+                });
+            }
+            "sync" => {
+                if state.syncing.swap(true, Ordering::AcqRel) {
+                    return Ok(Value::Null);
+                }
+                struct Reset<'a>(&'a AtomicBool);
+                impl Drop for Reset<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = Reset(&state.syncing);
+                let Some(account) = state.accounts.lock().unwrap().github.clone() else {
+                    return Ok(Value::Null);
+                };
+                let library = state.library.lock().unwrap().clone();
+                let (account, document) = sync::exchange(&account, &library)?;
+                {
+                    let mut accounts = state.accounts.lock().unwrap();
+                    if !accounts
+                        .github
+                        .as_ref()
+                        .is_some_and(|active| active.token == account.token)
+                    {
+                        return Ok(Value::Null);
+                    }
+                    accounts.github = Some(account);
+                    library::save_accounts(&state.directory.join("accounts.dpapi"), &accounts)?;
+                }
+                let mut library = state.library.lock().unwrap();
+                sync::import(&document, &mut library);
+                library.save(&state.directory.join("library.json"))?;
+                drop(library);
+                return Ok(state.snapshot());
+            }
+            _ => {}
+        }
+
+        let services = state.services.lock().unwrap().clone();
+        match method {
+            "catalog" => {
+                let source: Source = field(args, "source")?;
+                let search = args["search"].as_str().unwrap_or("").trim();
+                ensure!(search.chars().count() <= 150, "Слишком длинный запрос.");
+                let page = args["page"].as_u64().unwrap_or(1).clamp(1, 1000) as usize;
+                let sort = match args["sort"].as_str().unwrap_or("") {
+                    "rating" => CatalogSort::Rating,
+                    "new" => CatalogSort::Newest,
+                    "updates" => CatalogSort::Updated,
+                    _ => CatalogSort::Popular,
+                };
+                let status = args["status"]
+                    .as_u64()
+                    .filter(|n| (1..=3).contains(n))
+                    .map(|n| n as u8);
+                let kind = args["kind"]
+                    .as_u64()
+                    .filter(|n| (16..=21).contains(n))
+                    .map(|n| n as u8);
+                let titles =
+                    services.browse(source, search, page, CatalogOptions { sort, status, kind })?;
+                Ok(json!(titles.iter().map(visible_title).collect::<Vec<_>>()))
+            }
+            "detail" => {
+                let title = services.detail(field(args, "title")?)?;
+                let library = state.library.lock().unwrap();
+                let progress: Vec<_> = title
+                    .episodes
+                    .iter()
+                    .map(|e| {
+                        let saved = library.position(&title.title, e);
+                        json!({"id":e.id,"name":e.name,"number":e.number,
+                        "position":saved.map(|p| p.seconds).unwrap_or_default(),
+                        "duration":saved.map(|p| p.duration).unwrap_or_default(),
+                        "finished":saved.is_some_and(|p|p.completed),
+                        "dub":saved.map(|p|p.dub.as_str()).unwrap_or_default()})
+                    })
+                    .collect();
+                let bookmark = library
+                    .bookmarks
+                    .get(&title.title.key())
+                    .and_then(|b| b.status);
+                Ok(
+                    json!({"title":visible_title(&title.title),"episodes":progress,"issue":title.issue,"bookmark":bookmark}),
+                )
+            }
+            "choices" => {
+                let title: Title = field(args, "title")?;
+                let episode: Episode = field(args, "episode")?;
+                let primary = services.choices(&title, &episode);
+                let issue = primary.as_ref().err().map(|e| e.to_string());
+                let choices = primary.unwrap_or_default();
+                let entries: Vec<_> = choices
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| public_choice(c, i))
+                    .collect();
+                {
+                    let mut cache = state.choices.lock().unwrap();
+                    if cache.len() >= 16 {
+                        cache.pop_first();
+                    }
+                    cache.insert(
+                        id,
+                        EpisodeChoices {
+                            title: title.clone(),
+                            episode: episode.clone(),
+                            choices,
+                        },
+                    );
+                }
+                // Recent requests remain resolvable while the supplement searches other catalogs.
+                let state = Arc::clone(state);
+                std::thread::spawn(move || {
+                    services.other_choices(&title, &episode, |additional| {
+                        let mut cache = state.choices.lock().unwrap();
+                        let Some(current) = cache.get_mut(&id) else {
+                            return;
+                        };
+                        let mut changes = Vec::new();
+                        for choice in additional {
+                            if !current
+                                .choices
+                                .iter()
+                                .any(|old| old.id == choice.id && old.source == choice.source)
+                            {
+                                changes.push(public_choice(&choice, current.choices.len()));
+                                current.choices.push(choice);
+                            }
+                        }
+                        if !changes.is_empty() {
+                            emit(
+                                &state.output,
+                                json!({"event":"choices","group":id,"data":changes}),
+                            );
+                        }
+                    });
+                    emit(&state.output, json!({"event":"choicesDone","group":id}));
+                });
+                Ok(json!({"group":id,"items": entries,"issue":issue}))
+            }
+            "resolve" => {
+                let group: u64 = field(args, "group")?;
+                let index: usize = field(args, "index")?;
+                let quality: u16 = field(args, "quality")?;
+                let (title, episode, choice) = {
+                    let choices = state.choices.lock().unwrap();
+                    let entry = choices.get(&group).context("Список источников устарел")?;
+                    (
+                        entry.title.clone(),
+                        entry.episode.clone(),
+                        entry
+                            .choices
+                            .get(index)
+                            .context("Озвучка недоступна")?
+                            .clone(),
+                    )
+                };
+                let resolved = services.resolve(&choice, &episode, &title)?;
+                let preferred = if quality == 0 && !resolved.groups.contains_key(&Quality::AUTO) {
+                    resolved
+                        .groups
+                        .keys()
+                        .next_back()
+                        .copied()
+                        .unwrap_or_default()
+                } else {
+                    Quality(quality)
+                };
+                let selected =
+                    select_quality(preferred, &resolved.groups).context("Видеопоток недоступен")?;
+                let mirrors = rank_mirrors(resolved.groups[&selected].clone());
+                let streams: Vec<_> = mirrors
+                    .iter()
+                    .map(|s| json!({"url":s.url.as_str(),"host":s.label(),"referer":s.referer}))
+                    .collect();
+                let qualities: Vec<_> = resolved
+                    .groups
+                    .keys()
+                    .map(|q| json!({"value":q.0,"label":q.to_string()}))
+                    .collect();
+                let subtitles: Vec<_> = resolved
+                    .subtitles
+                    .iter()
+                    .map(|(name, url)| json!({"name":name,"url":url.as_str()}))
+                    .collect();
+                let segments: Vec<_> = resolved
+                    .segments
+                    .iter()
+                    .map(|s| json!({"opening":s.opening,"from":s.from,"to":s.to}))
+                    .collect();
+                Ok(
+                    json!({"mirrors":streams,"selected":selected.0,"qualities":qualities,"subtitles":subtitles,"segments":segments}),
+                )
+            }
+            _ => bail!("Неизвестная команда"),
+        }
+    }
+}
+
+fn respond(state: &Arc<State>, command: &Value) {
+    let id = command["id"].as_u64().unwrap_or_default();
+    let method = command["method"].as_str().unwrap_or("");
+    let response = State::request(state, id, method, &command["args"]);
+    emit(
+        &state.output,
+        match response {
+            Ok(data) => json!({"id": id, "data": data}),
+            Err(error) => json!({"id": id, "error": error.to_string()}),
+        },
+    );
+}
+
+fn main() -> Result<()> {
+    let directory = if cfg!(windows) {
+        library::data_dir()?
+    } else {
+        std::env::args_os()
+            .nth(1)
+            .map(PathBuf::from)
+            .context("Укажите рабочий каталог")?
+    };
+    let state = Arc::new(State::new(directory)?);
+    let (writer, queue) = mpsc::sync_channel::<Value>(24);
+    let queue = Arc::new(Mutex::new(queue));
+    for _ in 0..4 {
+        let state = Arc::clone(&state);
+        let queue = Arc::clone(&queue);
+        std::thread::spawn(move || loop {
+            let next = queue.lock().unwrap().recv();
+            let Ok(command) = next else {
+                break;
+            };
+            respond(&state, &command);
+        });
+    }
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        if line.len() > 262_144 {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let id = value["id"].as_u64().unwrap_or_default();
+        if matches!(
+            value["method"].as_str(),
+            Some("record" | "source" | "bookmark")
+        ) {
+            respond(&state, &value);
+            continue;
+        }
+        if writer.try_send(value).is_err() {
+            emit(
+                &state.output,
+                json!({"id":id,"error":"Слишком много запросов. Повторите ещё раз."}),
+            );
+        }
+    }
+    Ok(())
+}

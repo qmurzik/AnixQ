@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AnixQDesktop VERSION 1.1.0 LANGUAGES CXX)
+project(AnixQDesktop VERSION 1.1.1 LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 OpenGL Network)
 qt_standard_project_setup(REQUIRES 6.8)

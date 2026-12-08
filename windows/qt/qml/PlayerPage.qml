@@ -52,9 +52,7 @@ Item {
     readonly property var activeMirror: streamSet?.mirrors[mirror] || null
     readonly property int activeQuality: streamSet?.selected || 0
     readonly property var officialMarkers: streamSet?.segments || []
-    readonly property var markers: officialMarkers.concat(communityMarkers.filter(s =>
-        !officialMarkers.some(p => p.opening === s.opening) && s.to < engine.duration &&
-        (!s.duration || Math.abs(s.duration - engine.duration) <= 8)))
+    readonly property var markers: officialMarkers.concat(fittedMarkers())
     readonly property var marker: markers.find(s=>engine.ready && engine.position >= s.from && engine.position < s.to - 1) || null
     readonly property bool cursorHidden: screen.visible && !docked && !controlsVisible &&
         engine.ready && !engine.paused && !engine.waiting && !chooser.opened && !message
@@ -80,6 +78,18 @@ Item {
         return choice && preference && choice.source === preference.source &&
             choice.balancer === preference.balancer && choice.dub === preference.dub
     }
+    function fittedMarkers() {
+        const duration = engine.duration
+        if (!duration) return []
+        return communityMarkers.filter(s => !officialMarkers.some(p => p.opening === s.opening))
+            .map(s => {
+                const difference = s.duration ? duration-s.duration : 0
+                if (Math.abs(difference) > 180) return null
+                const shift = s.opening ? 0 : difference
+                const from = s.from+shift, to = s.to+shift
+                return from >= 0 && to < duration ? {opening:s.opening,from:from,to:to,duration:s.duration} : null
+            }).filter(s => s !== null)
+    }
     function collectMarkers() {
         const generation = episodeGeneration
         host.rpc("skipTimes", {title:playback.title,episode:episode}, (data,error) => {
@@ -94,7 +104,8 @@ Item {
     }
     function checkOpening() {
         if (openingSkipped || !host.library.autoSkipOpening || !marker?.opening || engine.paused || engine.waiting) return
-        const safe = officialMarkers.includes(marker) || (marker.duration && Math.abs(marker.duration-engine.duration) <= 8)
+        const own = officialMarkers.some(s => s.opening && s.from === marker.from && s.to === marker.to)
+        const safe = own || (marker.duration && Math.abs(marker.duration-engine.duration) <= 8)
         if (safe) {
             openingSkipped=true
             engine.seek(marker.to)
@@ -494,6 +505,7 @@ Item {
                             }
                             if (position > 1) resumePosition = position
                             resumePaused = paused
+                            checkOpening()
                         }
                         if(paused && screen.visible) controlsVisible=true
                     }

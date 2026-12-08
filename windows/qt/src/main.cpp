@@ -1,5 +1,6 @@
 #include "player.hpp"
 #include "service.hpp"
+#include "updater.hpp"
 
 #include <QGuiApplication>
 #include <QFileInfo>
@@ -20,7 +21,7 @@ int main(int argc, char **argv) {
     app.setApplicationName("AnixQ");
     app.setWindowIcon(QIcon(":/anixq.png"));
     app.setOrganizationName("QMods");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion(ANIXQ_VERSION);
     QPalette palette;
     palette.setColor(QPalette::Window, QColor("#18181b"));
     palette.setColor(QPalette::Base, QColor("#18181b"));
@@ -37,10 +38,12 @@ int main(int argc, char **argv) {
     cli.addPositionalArgument("video", "Открыть локальный видеофайл.", "[video]");
     cli.process(app);
     Service service;
+    Updater updater;
     CoverNetwork covers;
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&covers);
     engine.rootContext()->setContextProperty("nativeService", &service);
+    engine.rootContext()->setContextProperty("appUpdater", &updater);
     if (!cli.positionalArguments().isEmpty()) {
         engine.setInitialProperties({{"initialVideo", QUrl::fromLocalFile(QFileInfo(cli.positionalArguments().first()).absoluteFilePath())}});
     }

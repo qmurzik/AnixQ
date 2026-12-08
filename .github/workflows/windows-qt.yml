@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/qt-desktop]
+    tags: ['windows-qt-v*']
     paths:
       - windows/qt/**
       - windows/native/**
@@ -11,6 +12,8 @@ on:
 jobs:
   package:
     runs-on: windows-2022
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
@@ -19,7 +22,7 @@ jobs:
           arch: win64_msvc2022_64
       - uses: dtolnay/rust-toolchain@stable
       - name: Test Rust backend
-        run: cargo test --locked --manifest-path windows/native/Cargo.toml --lib --test desktop
+        run: cargo test --locked --manifest-path windows/native/Cargo.toml --lib --bin anixq-service --test desktop
       - name: Build Windows package
         run: ./windows/qt/packaging/windows.ps1 -Output dist
       - uses: actions/upload-artifact@v4
@@ -27,3 +30,15 @@ jobs:
           name: AnixQ-Qt-Windows-x64
           path: dist/AnixQ-Qt-Windows-x64.zip
           if-no-files-found: error
+      - name: Publish Windows update
+        if: startsWith(github.ref, 'refs/tags/windows-qt-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^windows-qt-v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+              !(Select-String -Quiet -SimpleMatch "VERSION $version LANGUAGES" windows/qt/CMakeLists.txt)) {
+            throw 'Windows release tag must match the application version.'
+          }
+          gh release create $env:GITHUB_REF_NAME dist/AnixQ-Qt-Windows-x64.zip --verify-tag --latest=false --title "AnixQ для Windows $version" --notes "Windows x64. Распакуйте архив и запустите AnixQ.exe. Обновления доступны в настройках приложения."
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release publication failed.' }

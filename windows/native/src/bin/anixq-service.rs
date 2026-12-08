@@ -2,7 +2,7 @@
 use anixq::pairing::Pairing;
 use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
-    library::{self, Bookmark, Library, Progress, now},
+    library::{self, Bookmark, Library, PlaybackPreference, Progress, now},
     playback::{Choice, Quality, rank_mirrors, select_quality},
     sync,
 };
@@ -125,7 +125,7 @@ impl State {
             .collect();
         json!({"recent":recent,"bookmarks":bookmarks,
             "volume":library.volume.unwrap_or(80.0),"quality":library.quality.unwrap_or(0),
-            "source":library.source.wire()})
+            "source":library.source.wire(),"autoSkipOpening":library.auto_skip_opening})
     }
 
     fn accounts_status(&self) -> Value {
@@ -198,6 +198,22 @@ impl State {
             "source" => {
                 let mut library = state.library.lock().unwrap();
                 library.source = field(args, "source")?;
+                library.save(&state.directory.join("library.json"))?;
+                return Ok(Value::Null);
+            }
+            "rememberPlayback" | "autoSkipOpening" => {
+                let mut library = state.library.lock().unwrap();
+                if method == "rememberPlayback" {
+                    let title: Title = field(args, "title")?;
+                    let entry: PlaybackPreference = field(args, "preference")?;
+                    let key = title.key();
+                    if library.playback_preferences.get(&key) == Some(&entry) {
+                        return Ok(Value::Null);
+                    }
+                    library.playback_preferences.insert(key, entry);
+                } else {
+                    library.auto_skip_opening = field(args, "enabled")?;
+                }
                 library.save(&state.directory.join("library.json"))?;
                 return Ok(Value::Null);
             }
@@ -325,9 +341,22 @@ impl State {
                     json!({"title":visible_title(&title.title),"episodes":progress,"issue":title.issue,"bookmark":bookmark}),
                 )
             }
+            "skipTimes" => {
+                let title: Title = field(args, "title")?;
+                let ep: Episode = field(args, "episode")?;
+                let document = services.skip_times(&title, &ep)?;
+                Ok(skip_markers(&document))
+            }
             "choices" => {
                 let title: Title = field(args, "title")?;
                 let episode: Episode = field(args, "episode")?;
+                let preference = state
+                    .library
+                    .lock()
+                    .unwrap()
+                    .playback_preferences
+                    .get(&title.key())
+                    .cloned();
                 let primary = services.choices(&title, &episode);
                 let issue = primary.as_ref().err().map(|e| e.to_string());
                 let choices = primary.unwrap_or_default();
@@ -378,7 +407,7 @@ impl State {
                     });
                     emit(&state.output, json!({"event":"choicesDone","group":id}));
                 });
-                Ok(json!({"group":id,"items": entries,"issue":issue}))
+                Ok(json!({"group":id,"items": entries,"issue":issue,"preference":preference}))
             }
             "resolve" => {
                 let group: u64 = field(args, "group")?;
@@ -452,6 +481,34 @@ impl State {
     }
 }
 
+fn skip_markers(document: &Value) -> Value {
+    let markers: Vec<_> = document["results"].as_array().into_iter().flatten().filter_map(|row| {
+        let opening = match row["skipType"].as_str()? { "op" => true, "ed" => false, _ => return None };
+        let from = row["interval"]["startTime"].as_f64()?;
+        let to = row["interval"]["endTime"].as_f64()?;
+        if from < 0.0 || !(5.0..=240.0).contains(&(to - from)) { return None; }
+        Some(json!({"opening": opening, "from": from, "to": to, "duration": row["episodeLength"].as_f64()}))
+    }).collect();
+    json!(markers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_valid_intro_and_ending_intervals_are_returned() {
+        let result = skip_markers(&json!({"results":[
+            {"skipType":"op","interval":{"startTime":12,"endTime":98},"episodeLength":1400},
+            {"skipType":"ed","interval":{"startTime":300,"endTime":20}},
+            {"skipType":"recap","interval":{"startTime":0,"endTime":80}}
+        ]}));
+        assert_eq!(
+            result,
+            json!([{"opening":true,"from":12.0,"to":98.0,"duration":1400.0}])
+        );
+    }
+}
+
 fn respond(state: &Arc<State>, command: &Value) {
     let id = command["id"].as_u64().unwrap_or_default();
     let method = command["method"].as_str().unwrap_or("");
@@ -501,7 +558,7 @@ fn main() -> Result<()> {
         let id = value["id"].as_u64().unwrap_or_default();
         if matches!(
             value["method"].as_str(),
-            Some("record" | "source" | "bookmark")
+            Some("record" | "source" | "bookmark" | "rememberPlayback" | "autoSkipOpening")
         ) {
             respond(&state, &value);
             continue;

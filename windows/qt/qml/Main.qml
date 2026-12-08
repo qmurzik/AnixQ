@@ -31,6 +31,10 @@ ApplicationWindow {
     property var home: []
     property var library: ({recent: [], bookmarks: [], volume: 80, quality: 0})
     property var accounts: ({})
+    property bool syncing: false
+    property string syncStatus: ""
+    property double lastWriteSync: 0
+    property bool syncScheduled: false
     property var detail: null
     property var seed: null
     property string detailError: ""
@@ -149,7 +153,28 @@ ApplicationWindow {
         return Math.max(0, Math.min(detail.episodes.length - 1, index + (last.finished ? 1 : 0)))
     }
     function playSuggested() { if (detail && detail.episodes.length) player.openTitle(detail,suggested()) }
-    function syncLibrary() { rpc("sync", {}, (data,error) => { if (error) toast(error); else if (data) library = data }) }
+    function syncLibrary(interactive) {
+        if (!accounts.github || syncing) return
+        syncScheduled=false
+        syncing=true
+        syncStatus="Синхронизация…"
+        rpc("sync", {}, (data,error) => {
+            syncing=false
+            syncStatus=error || "Синхронизировано"
+            if (error) {
+                if (interactive) toast(error)
+            } else if (data) {
+                lastWriteSync=Date.now()
+                library=data
+            }
+        })
+    }
+    function syncAfterPlayback() {
+        if (!accounts.github || syncScheduled) return
+        syncScheduled=true
+        writeSyncClock.interval=Math.max(1000,60000-(Date.now()-lastWriteSync))
+        writeSyncClock.start()
+    }
 
     Connections {
         target: nativeService
@@ -179,6 +204,7 @@ ApplicationWindow {
     onClosing: { player.save(false); nativeService.flush() }
     Timer { id: searchDelay; interval: 310; onTriggered: root.loadBrowse(true) }
     Timer { id: toastClock; interval: 4600; onTriggered: toastMessage = "" }
+    Timer { id:writeSyncClock; onTriggered:{syncScheduled=false;syncLibrary(false)} }
     Timer { interval: 120000; running: accounts.github === true; repeat: true; onTriggered: syncLibrary() }
     Timer {
         interval: 8000; repeat: true; running: tab === "home" && !seed && home.length > 1 && player.mode !== "window"
@@ -585,11 +611,28 @@ ApplicationWindow {
             Text {width:parent.width;text:pairStatus;color:muted;wrapMode:Text.Wrap;visible:!!text}
             Text {width:parent.width;color:ink;wrapMode:Text.Wrap
                 text:["GitHub","AnimeLib","YummyAnime","Шикимори"].filter((_,i)=>[accounts.github,accounts.animelib,accounts.yummy,accounts.shiki][i]).join(" · ")}
+            Text {width:parent.width;text:syncStatus;color:muted;wrapMode:Text.Wrap;visible:!!text}
+            Switch {
+                text:"Автоматически пропускать опенинг"
+                checked:!!library.autoSkipOpening
+                onToggled:{
+                    library=Object.assign({},library,{autoSkipOpening:checked})
+                    rpc("autoSkipOpening",{enabled:checked},(_,error)=>{if(error) toast(error)})
+                }
+            }
             Row {
                 spacing:8
-                FilmButton {text:"Синхронизировать";enabled:!!accounts.github;onClicked:syncLibrary()}
+                FilmButton {text:"Синхронизировать";enabled:!!accounts.github && !syncing;onClicked:syncLibrary(true)}
                 FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
             }
+            Row {
+                spacing:8; visible:appUpdater.supported
+                FilmButton {text:"Проверить обновления";enabled:!appUpdater.busy;onClicked:appUpdater.check()}
+                FilmButton {text:"Установить "+appUpdater.availableVersion;primary:true;visible:!!appUpdater.availableVersion
+                    enabled:!appUpdater.busy;onClicked:{player.save(false);appUpdater.install()}}
+            }
+            Text {width:parent.width;visible:!!text;text:appUpdater.status;color:muted;wrapMode:Text.Wrap}
+            ProgressBar {width:parent.width;visible:appUpdater.busy && appUpdater.progress>0;value:appUpdater.progress}
         }
     }
     FileDialog {id:filePicker;title:"Открыть видеофайл";nameFilters:["Видео (*.mp4 *.mkv *.webm *.mov *.ts)","Все файлы (*)"];onAccepted:player.openFile(selectedFile)}

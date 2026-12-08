@@ -30,6 +30,13 @@ pub enum Appearance {
     Cinema,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackPreference {
+    pub source: Source,
+    pub balancer: String,
+    pub dub: String,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Library {
@@ -40,6 +47,8 @@ pub struct Library {
     pub appearance: Appearance,
     pub volume: Option<f64>,
     pub quality: Option<u16>,
+    pub playback_preferences: BTreeMap<String, PlaybackPreference>,
+    pub auto_skip_opening: bool,
 }
 impl Library {
     pub fn load(path: &Path) -> Self {

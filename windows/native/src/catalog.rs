@@ -243,6 +243,21 @@ impl Services {
     fn raw(&self, address: &str, headers: &[(&str, &str)]) -> Result<Value> {
         Ok(self.request(address, headers)?.json()?)
     }
+    pub fn skip_times(&self, title: &Title, episode: &Episode) -> Result<Value> {
+        let mal = title
+            .shiki
+            .filter(|id| *id > 0)
+            .context("Не найден ID MyAnimeList")?;
+        let ep: u32 = episode
+            .number
+            .parse()
+            .context("У серии нет целого номера")?;
+        ensure!(ep > 0, "Некорректный номер серии");
+        let address = format!(
+            "https://api.aniskip.com/v2/skip-times/{mal}/{ep}?types%5B%5D=op&types%5B%5D=ed&episodeLength=0"
+        );
+        self.cached(address.clone(), || self.raw(&address, &[]))
+    }
     fn al(&self, path: &str, params: &[(&str, String)]) -> Result<Value> {
         let suffix = query(path, params);
         self.cached(suffix.clone(), || {

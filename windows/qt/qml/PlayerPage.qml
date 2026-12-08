@@ -22,6 +22,19 @@ Item {
     property bool supplementsDone: false
     property var choices: []
     property var selected: null
+    property var pinned: null
+    property var preferred: null
+    property bool automatic: true
+    property var attempted: []
+    property var resolved: []
+    property int inFlight: 0
+    property bool confirmed: false
+    property bool resumeForAttempt: false
+    property real attemptStart: 0
+    property string lastFailure: ""
+    property var communityMarkers: []
+    property bool openingSkipped: false
+    property int episodeGeneration: 0
     property var streamSet: null
     property int mirror: 0
     property int requestToken: 0
@@ -38,7 +51,13 @@ Item {
     readonly property string titleLabel: localFile ? localName : playback?.title.name || ""
     readonly property var activeMirror: streamSet?.mirrors[mirror] || null
     readonly property int activeQuality: streamSet?.selected || 0
-    readonly property var marker: streamSet?.segments.find(s=>engine.position >= s.from && engine.position < s.to - 1) || null
+    readonly property var officialMarkers: streamSet?.segments || []
+    readonly property var markers: officialMarkers.concat(communityMarkers.filter(s =>
+        !officialMarkers.some(p => p.opening === s.opening) && s.to < engine.duration &&
+        (!s.duration || Math.abs(s.duration - engine.duration) <= 8)))
+    readonly property var marker: markers.find(s=>engine.ready && engine.position >= s.from && engine.position < s.to - 1) || null
+    readonly property bool cursorHidden: screen.visible && !docked && !controlsVisible &&
+        engine.ready && !engine.paused && !engine.waiting && !chooser.opened && !message
     readonly property bool docked: mode === "mini"
     readonly property bool side: !docked && !full && width >= 980 && !!playback
     readonly property string propsText: engine.duration > 0 ? host.time(engine.position) + " / " + host.time(engine.duration) : ""
@@ -57,9 +76,31 @@ Item {
         values.forEach(item => { if (!unique.has(item[key])) unique.set(item[key], item) })
         return Array.from(unique.values())
     }
-    function defaultChoice() {
-        return choices.find(c => c.direct) || choices.find(c => c.balancer === "Aksor") || choices[0]
+    function matches(choice, preference) {
+        return choice && preference && choice.source === preference.source &&
+            choice.balancer === preference.balancer && choice.dub === preference.dub
     }
+    function collectMarkers() {
+        const generation = episodeGeneration
+        host.rpc("skipTimes", {title:playback.title,episode:episode}, (data,error) => {
+            if (generation === episodeGeneration && !error) communityMarkers = data || []
+        })
+    }
+    function skipMarker() {
+        if (!marker) return
+        if (marker.opening) openingSkipped = true
+        engine.seek(marker.to)
+        setControls()
+    }
+    function checkOpening() {
+        if (openingSkipped || !host.library.autoSkipOpening || !marker?.opening || engine.paused || engine.waiting) return
+        const safe = officialMarkers.includes(marker) || (marker.duration && Math.abs(marker.duration-engine.duration) <= 8)
+        if (safe) {
+            openingSkipped=true
+            engine.seek(marker.to)
+        }
+    }
+    onMarkerChanged: checkOpening()
     function setInitialVolume(value) { engine.setVolume(value === undefined ? 80 : value) }
     function setControls() {
         controlsVisible = true
@@ -68,6 +109,7 @@ Item {
     function openTitle(details,index) {
         save(false)
         engine.stop()
+        if (playback?.title.key !== details.title.key) pinned = null
         localFile = false
         playback = details
         qualityWanted = host.library.quality || 0
@@ -75,7 +117,8 @@ Item {
         openEpisode(index, details.episodes[index].position, false)
     }
     function openFile(filename) {
-        save(false); ++requestToken; pendingGroup=0; group=0
+        save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
+        raceDelay.stop(); loadDeadline.stop(); communityMarkers=[]; pinned=null
         mode = "window"; localFile = true; playback = null
         localName = decodeURIComponent(filename.toString().split("/").pop())
         selected = null; streamSet = null; resolving = false
@@ -84,11 +127,13 @@ Item {
     }
     function openEpisode(index, start, paused) {
         if (!playback || index < 0 || index >= playback.episodes.length) return
-        const preferred = selected
         save(false)
         const token = ++requestToken
+        ++episodeGeneration
+        communityMarkers=[]; openingSkipped=false; preferred=null
         episodeIndex=index; group=0; pendingGroup=0; incomingChoices=[]
         selected=null; choices=[]; streamSet=null; supplementsDone=false
+        resetRace(!pinned)
         resumePosition = episode.finished ? 0 : (start || 0)
         resumePaused = !!paused
         engine.stop()
@@ -100,41 +145,102 @@ Item {
             group=data.group
             choices=(data.items || []).concat(incomingChoices)
             incomingChoices=[]
-            message = data.issue || ""
-            const existing = preferred && choices.find(c=>c.source===preferred.source && c.balancer===preferred.balancer && c.dub===preferred.dub)
-            const saved = choices.find(c=>c.dub===episode.dub)
-            if (existing || saved || choices.length) choose(existing || saved || defaultChoice(),resumePosition,resumePaused)
+            preferred=data.preference || null
+            lastFailure=data.issue || ""
+            startAvailable()
+            collectMarkers()
         })
     }
     function serviceEvent(data) {
         if (!pendingGroup || data.group !== pendingGroup) return
         if (data.event === "choices") {
             if (!group) incomingChoices = incomingChoices.concat(data.data)
-            else {
-                choices = choices.concat(data.data)
-                if (!selected && !resolving && choices.length) choose(defaultChoice(),resumePosition,resumePaused)
+            else choices = choices.concat(data.data)
+        }
+        if (data.event === "choicesDone") supplementsDone = true
+        if (group && !selected && (!pinned || !inFlight)) startAvailable()
+    }
+    function startAvailable() {
+        if (pinned) {
+            const match = choices.find(c => matches(c,pinned))
+            if (match) { choose(match,resumePosition,resumePaused); return }
+            if (!supplementsDone) return
+            const otherDub=choices.find(c => c.source === pinned.source && c.balancer === pinned.balancer)
+            if (otherDub) { choose(otherDub,resumePosition,resumePaused); return }
+            pinned=null
+            automatic=true
+        }
+        if (!attempted.length) {
+            const remembered = choices.find(c => matches(c,preferred))
+            if (remembered) {
+                resolveCandidate(remembered,requestToken)
+                raceDelay.restart()
+                return
             }
         }
-        if (data.event === "choicesDone") {
-            supplementsDone = true
-            if (!choices.length && !resolving && group) message = message || "Для этой серии нет доступного видео"
+        if (!raceDelay.running) fillRace()
+    }
+    function resetRace(auto) {
+        raceDelay.stop(); loadDeadline.stop()
+        automatic=auto; attempted=[]; resolved=[]; inFlight=0
+        confirmed=false; lastFailure=""; resumeForAttempt=false
+    }
+    function fillRace() {
+        if (!automatic || confirmed || !group) return
+        const ordered = choices.slice().sort((a,b) => rank(b)-rank(a))
+        for (const candidate of ordered) {
+            if (attempted.length >= 3) break
+            if (!attempted.some(c => c.source === candidate.source && c.balancer === candidate.balancer))
+                resolveCandidate(candidate,requestToken)
+        }
+        advanceRace()
+    }
+    function rank(choice) {
+        return (matches(choice,preferred) ? 16 : 0) +
+            (choice.dub === episode?.dub ? 8 : 0) +
+            (choice.direct ? 4 : 0) + (choice.balancer === "Aksor" ? 2 : 0)
+    }
+    function resolveCandidate(choice, token) {
+        attempted=attempted.concat([choice])
+        ++inFlight
+        resolving=true
+        host.rpc("resolve", {group:group,index:choice.index,quality:qualityWanted}, (data,error) => {
+            if (token !== requestToken) return
+            --inFlight
+            if (confirmed) return
+            if (error || !data?.mirrors?.length) lastFailure=error || "Видеопоток недоступен."
+            else resolved=resolved.concat([{choice:choice,streams:data}])
+            advanceRace()
+        })
+    }
+    function advanceRace() {
+        if (selected) return
+        if (resolved.length) {
+            const candidate=resolved[0]
+            resolved=resolved.slice(1)
+            selected=candidate.choice; streamSet=candidate.streams; mirror=0
+            resolving=false
+            loadMirror(resumePosition,resumePaused)
+        } else {
+            resolving=inFlight > 0
+            if (!resolving && (!automatic || supplementsDone || attempted.length >= 3))
+                message=lastFailure || "Для этой серии нет доступного видео."
         }
     }
     function choose(choice, position, paused) {
         if (!choice || !group) return
         if (engine.ready) save(false)
-        selected=choice
-        resumePosition=position; resumePaused=paused
         const token=++requestToken
+        resetRace(false)
+        selected=null
+        resumePosition=position; resumePaused=paused
         engine.stop(); streamSet=null; mirror=0
-        resolving=true; message=""
-        host.rpc("resolve", {group:group,index:choice.index,quality:qualityWanted}, (data,error) => {
-            if (token !== requestToken) return
-            resolving=false
-            if (error) { message=error; return }
-            streamSet=data; mirror=0
-            loadMirror(resumePosition,resumePaused)
-        })
+        message=""
+        resolveCandidate(choice,token)
+    }
+    function chooseManually(choice,position,paused) {
+        pinned=choice
+        choose(choice,position,paused)
     }
     function pickQuality(value) {
         qualityWanted=value
@@ -143,6 +249,8 @@ Item {
     function loadMirror(position, paused) {
         if (!activeMirror) { message="Видеосервер недоступен";return }
         message=""; resumePosition=position;resumePaused=paused
+        attemptStart=position
+        resumeForAttempt=true
         engine.load(activeMirror.url,activeMirror.referer || "",position,paused,streamSet.subtitles)
         loadDeadline.restart()
     }
@@ -157,19 +265,27 @@ Item {
             ++mirror
             loadMirror(resumePosition,resumePaused)
         } else {
-            message=error || "Видеосервер не ответил. Выберите другой источник."
-            resolving=false; engine.stop(); setControls()
+            lastFailure=error || "Видеосервер не ответил. Выберите другой источник."
+            if (automatic && !confirmed) {
+                selected=null; streamSet=null; engine.stop(); fillRace()
+            } else {
+                message=lastFailure
+                resolving=false; engine.stop(); setControls()
+            }
         }
     }
     function retry() {
-        if (selected) choose(selected,resumePosition,resumePaused)
+        const current=selected || (!automatic ? attempted[0] : null)
+        if (current) choose(current,resumePosition,resumePaused)
         else if (episode) openEpisode(episodeIndex,episode.position,resumePaused)
     }
     function save(done) {
         if (localFile || !episode || !engine.ready || engine.duration <= 0 || engine.position < 3) return
         host.rpc("record", {title:playback.title,episode:episode,seconds:engine.position,
             duration:engine.duration,volume:engine.volume,quality:qualityWanted,
-            dub:selected?.dub || "",team:selected?.syncTeam ?? null,completed:done})
+            dub:selected?.dub || "",team:selected?.syncTeam ?? null,completed:done}, (_,error) => {
+                if (!error) host.syncAfterPlayback()
+            })
     }
     function adjacent(delta) {
         const index=episodeIndex+delta
@@ -184,7 +300,7 @@ Item {
         save(false)
         if (full) toggleFullscreen()
         if (chooser.opened) chooser.close()
-        ++requestToken; pendingGroup=0; group=0
+        ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
         mode="closed";engine.stop();loadDeadline.stop();sleepClock.stop()
         sleepMinutes=0
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
@@ -208,7 +324,8 @@ Item {
             value:i,title:"Серия "+p.number,extra:p.name || (p.finished?"Просмотрено":p.position>0?host.time(p.position):""),
             checked:episodeIndex===i}))
         case "Источник":
-            return sets(choices,"source").map(c=>({value:c,title:c.provider,checked:c.source===selected?.source}))
+            return [{value:null,title:"Автоподбор",checked:!pinned}].concat(
+                sets(choices,"source").map(c=>({value:c,title:c.provider,checked:!!pinned && c.source===pinned.source})))
         case "Балансер":
             return sets(choices.filter(c=>c.source===selected?.source),"balancer").map(c=>({value:c,title:c.balancer,checked:c.balancer===selected?.balancer}))
         case "Озвучка":
@@ -241,14 +358,24 @@ Item {
             if (value !== episodeIndex) openEpisode(value,playback.episodes[value].position,false)
             break
         case "Источник":
+            if (!value) {
+                pinned=null
+                ++requestToken
+                resetRace(true)
+                if (engine.ready) save(false)
+                resumePosition=at; resumePaused=stop
+                selected=null; streamSet=null; engine.stop(); message=""
+                startAvailable()
+                break
+            }
             value = choices.find(c=>c.source===value.source && c.dub===selected?.dub) || value
-            choose(value,at,stop)
+            chooseManually(value,at,stop)
             break
         case "Балансер":
             value = choices.find(c=>c.source===value.source && c.balancer===value.balancer && c.dub===selected?.dub) || value
-            choose(value,at,stop)
+            chooseManually(value,at,stop)
             break
-        case "Озвучка": choose(value,at,stop); break
+        case "Озвучка": chooseManually(value,at,stop); break
         case "Качество": pickQuality(value); break
         case "Скорость": engine.setSpeed(value); break
         case "Субтитры": if (value===0) engine.toggleSubtitles(); else engine.nextSubtitle(); break
@@ -260,6 +387,7 @@ Item {
         }
     }
 
+    Timer {id:raceDelay;interval:650;onTriggered:fillRace()}
     Timer {id:hideControls;interval:3100;onTriggered:{if (engine.ready && !engine.paused && !chooser.opened && !docked) controlsVisible=false}}
     Timer {id:loadDeadline;interval:17000;onTriggered:if (!engine.ready) attemptRecovery("Сервер не успел открыть поток. Попробуйте другую озвучку.")}
     Timer {id:bufferDeadline;interval:18000;running: mode!=="closed" && !localFile && engine.ready && engine.waiting && !engine.paused
@@ -267,6 +395,7 @@ Item {
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
 
+    Shortcut {sequence:"S";enabled:screen.visible&&!!marker&&!chooser.opened;onActivated:skipMarker()}
     Shortcut {sequence:"Space";enabled:screen.visible&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
     Shortcut {sequence:"Left";enabled:screen.visible&&!chooser.opened;onActivated:{engine.seek(engine.position-10);setControls()}}
     Shortcut {sequence:"Right";enabled:screen.visible&&!chooser.opened;onActivated:{engine.seek(engine.position+10);setControls()}}
@@ -354,6 +483,15 @@ Item {
                     onPlaybackChanged: {
                         if (ready) {
                             loadDeadline.stop()
+                            if (resumeForAttempt && selected && !waiting && (paused || position >= attemptStart + 2.5)) {
+                                resumeForAttempt=false
+                                confirmed=true
+                                preferred=selected
+                                raceDelay.stop()
+                                resolved=[]
+                                host.rpc("rememberPlayback",{title:playback.title,
+                                    preference:{source:selected.source,balancer:selected.balancer,dub:selected.dub}})
+                            }
                             if (position > 1) resumePosition = position
                             resumePaused = paused
                         }
@@ -362,7 +500,9 @@ Item {
                 }
                 MouseArea {
                     anchors.fill:parent; hoverEnabled:true
+                    cursorShape: cursorHidden ? Qt.BlankCursor : Qt.ArrowCursor
                     onPositionChanged: setControls()
+                    onEntered: setControls()
                     onClicked: {
                         if (docked) {mode="window";setControls()}
                         else if (!controlsVisible) setControls()
@@ -425,7 +565,7 @@ Item {
                     ColumnLayout {
                         anchors.bottom:parent.bottom; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14
                         spacing:7
-                        FilmButton {Layout.alignment:Qt.AlignRight;text:marker?.opening?"Пропустить опенинг":"Пропустить эндинг";primary:true;visible:!!marker;onClicked:{engine.seek(marker.to);setControls()}}
+                        FilmButton {Layout.alignment:Qt.AlignRight;text:marker?.opening?"Пропустить опенинг":"Пропустить эндинг";primary:true;visible:!!marker;onClicked:skipMarker()}
                         RowLayout {
                             Layout.fillWidth:true
                             Text {text:host.time(timeline.pressed?timeline.value:engine.position);color:ink;font.pixelSize:13;Layout.preferredWidth:43}

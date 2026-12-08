@@ -1,7 +1,7 @@
 use crate::catalog::{Episode, Github, Source, Title};
 use crate::library::{Bookmark, Library, Progress, now};
-use anyhow::{Context, Result, ensure};
-use reqwest::blocking::Client;
+use anyhow::{Context, Result, bail, ensure};
+use reqwest::blocking::{Client, Response};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -133,7 +133,15 @@ pub fn export(library: &Library) -> Value {
             item["epName"] = json!(row.episode.name);
             item["team"] = json!(row.team_id.unwrap_or(0));
             item["teamName"] = json!(row.dub);
-            item["playbackSource"] = json!(row.title.source.wire());
+            let selected = library.playback_preferences.get(&row.title.key());
+            item["playbackSource"] = json!(
+                selected
+                    .map_or(row.title.source, |entry| entry.source)
+                    .wire()
+            );
+            if let Some(selected) = selected {
+                item["balancer"] = json!(selected.balancer);
+            }
         }
         progress.insert(episode.to_string(), item);
         if row.completed {
@@ -185,13 +193,20 @@ pub fn import(doc: &Value, library: &mut Library) {
                 .and_modify(|at| *at = at.max(hidden))
                 .or_insert(hidden);
         }
+        let episode = Episode {
+            id: episode,
+            number: number.into(),
+            name: text(&row["epName"]),
+        };
+        if library
+            .position(&title, &episode)
+            .is_some_and(|existing| existing.at >= at(&row))
+        {
+            continue;
+        }
         library.save_position(Progress {
             title,
-            episode: Episode {
-                id: episode,
-                number: number.into(),
-                name: text(&row["epName"]),
-            },
+            episode,
             seconds,
             duration,
             at: at(&row),
@@ -268,7 +283,40 @@ pub fn merge(remote: &Value, local: &Value) -> Value {
     output
 }
 
-/// Fetch before every write and preserve fields owned by the other clients.
+fn checked(response: reqwest::Result<Response>, step: &str) -> Result<Response> {
+    let response = response.map_err(|error| {
+        if error.is_timeout() {
+            anyhow::anyhow!("GitHub не ответил вовремя. Повторим синхронизацию позже.")
+        } else {
+            anyhow::anyhow!("Нет связи с GitHub. Данные просмотра остались на компьютере.")
+        }
+    })?;
+    let code = response.status().as_u16();
+    match code {
+        200..=299 => Ok(response),
+        401 => bail!(
+            "GitHub отклонил вход (401). Войдите в GitHub на телефоне и подключите компьютер по QR заново."
+        ),
+        403 if response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .is_some_and(|v| v == "0") =>
+        {
+            bail!(
+                "GitHub временно ограничил запросы (403). Данные просмотра остались на компьютере."
+            )
+        }
+        403 => bail!(
+            "GitHub отказал в доступе к Gist (403). Проверьте вход на телефоне и подключитесь по QR заново."
+        ),
+        429 | 500..=599 => {
+            bail!("GitHub временно недоступен ({code}). Данные просмотра остались на компьютере.")
+        }
+        _ => bail!("GitHub · {step} (HTTP {code}). Данные просмотра остались на компьютере."),
+    }
+}
+
+/// Read the current copy before every write and preserve other clients' fields.
 pub fn exchange(github: &Github, library: &Library) -> Result<(Github, Value)> {
     let client = Client::builder()
         .user_agent("AnixQ-Windows")
@@ -280,47 +328,75 @@ pub fn exchange(github: &Github, library: &Library) -> Result<(Github, Value)> {
             .request(method, format!("{API}{path}"))
             .bearer_auth(&github.token)
             .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
     };
     let mut account = github.clone();
+    let mut existing = None;
+    if let Some(gist) = account.gist.as_ref().filter(|id| valid_gist(id)) {
+        let response = api(reqwest::Method::GET, &format!("/gists/{gist}")).send();
+        if !response
+            .as_ref()
+            .is_ok_and(|r| r.status() == reqwest::StatusCode::NOT_FOUND)
+        {
+            existing = Some(checked(response, "чтение Gist")?);
+        } else {
+            account.gist = None;
+        }
+    } else {
+        account.gist = None;
+    }
+    let local = export(library);
     if account.gist.is_none() {
-        let list: Value = api(reqwest::Method::GET, "/gists?per_page=100")
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let list: Value = checked(
+            api(reqwest::Method::GET, "/gists?per_page=100").send(),
+            "поиск Gist",
+        )?
+        .json()?;
         account.gist = list
             .as_array()
             .into_iter()
             .flatten()
-            .find(|g| {
-                g["public"] == false
-                    && g["description"] == "AnixQ sync"
-                    && g["files"].get(FILE).is_some()
+            .find(|gist| {
+                gist["public"] == false
+                    && gist["description"] == "AnixQ sync"
+                    && gist["files"].get(FILE).is_some()
             })
-            .and_then(|g| g["id"].as_str().map(str::to_string));
+            .and_then(|gist| {
+                gist["id"]
+                    .as_str()
+                    .filter(|id| valid_gist(id))
+                    .map(str::to_string)
+            });
         if account.gist.is_none() {
-            let body = json!({"description":"AnixQ sync","public":false,"files":{(FILE):{"content":export(library).to_string()}}});
-            let created: Value = api(reqwest::Method::POST, "/gists")
-                .json(&body)
-                .send()?
-                .error_for_status()?
-                .json()?;
-            account.gist = created["id"].as_str().map(str::to_string);
+            let body = json!({"description":"AnixQ sync","public":false,"files":{(FILE):{"content":local.to_string()}}});
+            let created: Value = checked(
+                api(reqwest::Method::POST, "/gists").json(&body).send(),
+                "создание Gist",
+            )?
+            .json()?;
+            account.gist = created["id"]
+                .as_str()
+                .filter(|id| valid_gist(id))
+                .map(str::to_string);
+            ensure!(
+                account.gist.is_some(),
+                "GitHub не вернул ID приватного Gist."
+            );
+            return Ok((account, local));
         }
     }
-    let gist = account
-        .gist
-        .as_ref()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
-        .context("GitHub не вернул ID приватного Gist")?;
-    let path = format!("/gists/{gist}");
-    let response = api(reqwest::Method::GET, &path)
-        .send()?
-        .error_for_status()?;
-    let etag = response.headers().get("etag").cloned();
-    let wrapper: Value = response.json()?;
+    let path = format!(
+        "/gists/{}",
+        account.gist.as_ref().context("Не найден приватный Gist")?
+    );
+    let response = match existing {
+        Some(response) => response,
+        None => checked(api(reqwest::Method::GET, &path).send(), "чтение Gist")?,
+    };
+    let wrapper: Value = response.json().context("Ошибка чтения ответа GitHub")?;
     ensure!(
         wrapper["public"] == false,
-        "Для синхронизации нужен приватный Gist"
+        "Для синхронизации нужен приватный Gist."
     );
     let file = &wrapper["files"][FILE];
     let content = if file["truncated"] == true {
@@ -333,27 +409,30 @@ pub fn exchange(github: &Github, library: &Library) -> Result<(Github, Value)> {
             url.scheme() == "https" && url.host_str() == Some("gist.githubusercontent.com"),
             "Неверный адрес файла GitHub"
         );
-        client.get(url).send()?.error_for_status()?.text()?
+        checked(client.get(url).send(), "загрузка истории")?.text()?
     } else {
         file["content"]
             .as_str()
             .context("Приватный Gist не содержит файла AnixQ")?
             .to_owned()
     };
-    let remote: Value = serde_json::from_str(&content)?;
+    let remote: Value =
+        serde_json::from_str(&content).context("Повреждён файл синхронизации AnixQ")?;
     ensure!(remote["v"] == 1, "Неизвестный формат синхронизации AnixQ");
-    let mut doc = merge(&remote, &export(library));
+    let mut doc = merge(&remote, &local);
     if remote != doc {
         doc["device"] = json!("Windows");
         doc["updated"] = json!(now());
-        let mut request = api(reqwest::Method::PATCH, &path);
-        if let Some(etag) = etag {
-            request = request.header("If-Match", etag);
-        }
-        request
-            .json(&json!({"files":{(FILE):{"content":doc.to_string()}}}))
-            .send()?
-            .error_for_status()?;
+        checked(
+            api(reqwest::Method::PATCH, &path)
+                .json(&json!({"files":{(FILE):{"content":doc.to_string()}}}))
+                .send(),
+            "запись Gist",
+        )?;
     }
     Ok((account, doc))
+}
+
+fn valid_gist(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())
 }

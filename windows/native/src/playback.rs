@@ -130,16 +130,23 @@ pub fn rank_mirrors(streams: Vec<Stream>) -> Vec<Stream> {
     if streams.len() < 2 {
         return streams;
     }
+    probe_mirrors(streams).0
+}
+
+pub fn probe_mirrors(streams: Vec<Stream>) -> (Vec<Stream>, bool) {
+    if streams.is_empty() {
+        return (streams, false);
+    }
     let Ok(client) = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(3))
+        .connect_timeout(Duration::from_millis(1000))
+        .timeout(Duration::from_millis(1600))
         .redirect(reqwest::redirect::Policy::none())
         .build()
     else {
-        return streams;
+        return (streams, false);
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    for (index, stream) in streams.iter().cloned().enumerate() {
+    for (index, stream) in streams.iter().take(3).cloned().enumerate() {
         let tx = tx.clone();
         let client = client.clone();
         std::thread::spawn(move || {
@@ -163,7 +170,7 @@ pub fn rank_mirrors(streams: Vec<Stream>) -> Vec<Stream> {
         });
     }
     drop(tx);
-    let deadline = std::time::Instant::now() + Duration::from_millis(2400);
+    let deadline = std::time::Instant::now() + Duration::from_millis(1650);
     let mut fastest = None;
     while let Ok(result) =
         rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
@@ -177,7 +184,7 @@ pub fn rank_mirrors(streams: Vec<Stream>) -> Vec<Stream> {
     if let Some(index) = fastest {
         result[..=index].rotate_right(1);
     }
-    result
+    (result, fastest.is_some())
 }
 
 #[derive(Clone, Debug)]

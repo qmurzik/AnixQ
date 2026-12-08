@@ -170,6 +170,7 @@ void Player::load(const QString &url, const QString &referer, double start, bool
     seconds = std::isfinite(start) ? std::max(0.0, start) : 0.0;
     length = ahead = 0;
     entry = -1;
+    fileLoaded = false;
     hasRequest = true;
     pendingUrl = url;
     pendingReferer = referer;
@@ -189,7 +190,7 @@ void Player::rendererReady() {
 }
 
 void Player::stop() {
-    hasRequest = false; isReady = isWaiting = false; entry = -1;
+    hasRequest = false; isReady = isWaiting = fileLoaded = false; entry = -1;
     pendingUrl.clear();
     command({"stop"});
     emit playbackChanged();
@@ -230,11 +231,14 @@ void Player::events() {
         if (event->event_id == MPV_EVENT_START_FILE && hasRequest) {
             entry = static_cast<mpv_event_start_file *>(event->data)->playlist_entry_id;
         } else if (event->event_id == MPV_EVENT_FILE_LOADED && hasRequest && entry >= 0) {
-            isReady = true; isWaiting = false;
+            fileLoaded = true;
             for (const auto &item : pendingSubs) {
                 const auto sub = item.toMap();
                 command({"sub-add", sub.value("url").toString().toUtf8(), "auto", sub.value("name").toString().toUtf8()});
             }
+        } else if (event->event_id == MPV_EVENT_PLAYBACK_RESTART && hasRequest && fileLoaded && !isReady) {
+            isReady = true;
+            isWaiting = false;
             emit playbackChanged();
         } else if (event->event_id == MPV_EVENT_END_FILE && hasRequest) {
             const auto *endedFile = static_cast<mpv_event_end_file *>(event->data);

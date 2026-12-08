@@ -23,6 +23,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test Rust backend
         run: cargo test --locked --manifest-path windows/native/Cargo.toml --lib --bin anixq-service --test desktop
+      - name: Test playback selection
+        run: node --test windows/qt/tests/playback-choices.test.cjs
       - name: Build Windows package
         run: ./windows/qt/packaging/windows.ps1 -Output dist
       - uses: actions/upload-artifact@v4

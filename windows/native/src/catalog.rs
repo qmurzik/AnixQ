@@ -951,31 +951,15 @@ impl Services {
             }
             _ => return Ok(vec![]),
         };
-        let mut dedup = BTreeMap::<_, Option<Choice>>::new();
+        let mut dedup = BTreeMap::<_, Choice>::new();
         for (_, id, balancer, name, url) in variants.into_iter().filter(|v| v.0 == season) {
             dedup
-                .entry(id.clone())
-                .and_modify(|previous| {
-                    if previous
-                        .as_ref()
-                        .and_then(|choice| choice.resolver.as_ref())
-                        != Some(&url)
-                    {
-                        *previous = None;
-                    }
-                })
+                .entry((id.clone(), balancer, name.clone(), url.clone()))
                 .or_insert_with(|| {
-                    Some(Choice::deferred(
-                        Source::AnimeGo,
-                        id,
-                        balancer,
-                        name,
-                        url.clone(),
-                        vec![],
-                    ))
+                    Choice::deferred(Source::AnimeGo, id, balancer, name, url, vec![])
                 });
         }
-        Ok(dedup.into_values().flatten().collect())
+        Ok(dedup.into_values().collect())
     }
 
     pub fn validate_yummy(&self, session: &Yummy) -> Result<()> {

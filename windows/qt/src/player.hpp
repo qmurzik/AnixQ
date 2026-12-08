@@ -60,6 +60,7 @@ private:
     double seconds = 0, length = 0, ahead = 0, level = 80, playbackSpeed = 1;
     bool isPaused = false, isReady = false, isWaiting = false, subtitlesOn = true, hasRequest = false;
     qint64 entry = -1;
+    bool fileLoaded = false;
     QVariantList pendingSubs;
     QString pendingUrl, pendingReferer;
     bool hasVideoRenderer = false;

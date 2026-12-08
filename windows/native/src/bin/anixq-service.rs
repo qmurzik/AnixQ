@@ -3,7 +3,7 @@ use anixq::pairing::Pairing;
 use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
     library::{self, Bookmark, Library, PlaybackPreference, Progress, now},
-    playback::{Choice, Quality, rank_mirrors, select_quality},
+    playback::{Choice, Quality, probe_mirrors, rank_mirrors, select_quality},
     sync,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -357,14 +357,6 @@ impl State {
                     .playback_preferences
                     .get(&title.key())
                     .cloned();
-                let primary = services.choices(&title, &episode);
-                let issue = primary.as_ref().err().map(|e| e.to_string());
-                let choices = primary.unwrap_or_default();
-                let entries: Vec<_> = choices
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| public_choice(c, i))
-                    .collect();
                 {
                     let mut cache = state.choices.lock().unwrap();
                     if cache.len() >= 16 {
@@ -375,39 +367,27 @@ impl State {
                         EpisodeChoices {
                             title: title.clone(),
                             episode: episode.clone(),
-                            choices,
+                            choices: Vec::new(),
                         },
                     );
                 }
-                // Recent requests remain resolvable while the supplement searches other catalogs.
                 let state = Arc::clone(state);
                 std::thread::spawn(move || {
-                    services.other_choices(&title, &episode, |additional| {
-                        let mut cache = state.choices.lock().unwrap();
-                        let Some(current) = cache.get_mut(&id) else {
-                            return;
-                        };
-                        let mut changes = Vec::new();
-                        for choice in additional {
-                            if !current
-                                .choices
-                                .iter()
-                                .any(|old| old.id == choice.id && old.source == choice.source)
-                            {
-                                changes.push(public_choice(&choice, current.choices.len()));
-                                current.choices.push(choice);
-                            }
-                        }
-                        if !changes.is_empty() {
-                            emit(
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| match services.choices(&title, &episode) {
+                            Ok(items) => add_choices(&state, id, items),
+                            Err(error) => emit(
                                 &state.output,
-                                json!({"event":"choices","group":id,"data":changes}),
-                            );
-                        }
+                                json!({"event":"choicesIssue","group":id,"data":error.to_string()}),
+                            ),
+                        });
+                        services.other_choices(&title, &episode, |items| {
+                            add_choices(&state, id, items)
+                        });
                     });
                     emit(&state.output, json!({"event":"choicesDone","group":id}));
                 });
-                Ok(json!({"group":id,"items": entries,"issue":issue,"preference":preference}))
+                Ok(json!({"group":id,"items":[],"preference":preference}))
             }
             "resolve" => {
                 let group: u64 = field(args, "group")?;
@@ -452,7 +432,12 @@ impl State {
                 };
                 let selected =
                     select_quality(preferred, &resolved.groups).context("Видеопоток недоступен")?;
-                let mirrors = rank_mirrors(resolved.groups[&selected].clone());
+                let urls = resolved.groups[&selected].clone();
+                let (mirrors, reachable) = if args["race"] == true {
+                    probe_mirrors(urls)
+                } else {
+                    (rank_mirrors(urls), false)
+                };
                 let streams: Vec<_> = mirrors
                     .iter()
                     .map(|s| json!({"url":s.url.as_str(),"host":s.label(),"referer":s.referer}))
@@ -473,11 +458,40 @@ impl State {
                     .map(|s| json!({"opening":s.opening,"from":s.from,"to":s.to}))
                     .collect();
                 Ok(
-                    json!({"mirrors":streams,"selected":selected.0,"qualities":qualities,"subtitles":subtitles,"segments":segments}),
+                    json!({"mirrors":streams,"reachable":reachable,"selected":selected.0,"qualities":qualities,"subtitles":subtitles,"segments":segments}),
                 )
             }
             _ => bail!("Неизвестная команда"),
         }
+    }
+}
+
+fn same_choice(left: &Choice, right: &Choice) -> bool {
+    left.source == right.source
+        && left.balancer == right.balancer
+        && left.dub == right.dub
+        && left.id == right.id
+        && left.resolver == right.resolver
+}
+
+fn add_choices(state: &State, group: u64, choices: Vec<Choice>) {
+    let mut cache = state.choices.lock().unwrap();
+    let Some(entry) = cache.get_mut(&group) else {
+        return;
+    };
+    let mut added = Vec::new();
+    for choice in choices {
+        if entry.choices.iter().any(|old| same_choice(old, &choice)) {
+            continue;
+        }
+        added.push(public_choice(&choice, entry.choices.len()));
+        entry.choices.push(choice);
+    }
+    if !added.is_empty() {
+        emit(
+            &state.output,
+            json!({"event":"choices","group":group,"data":added}),
+        );
     }
 }
 
@@ -495,6 +509,22 @@ fn skip_markers(document: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identical_provider_ids_do_not_collapse_different_balancers() {
+        let aksor = Choice::deferred(
+            Source::Yummy,
+            "same-id".into(),
+            "Aksor",
+            "StudioBand".into(),
+            "https://example.com/episode".parse().unwrap(),
+            vec![],
+        );
+        let mut cvh = aksor.clone();
+        cvh.balancer = "CVH".into();
+        assert!(!same_choice(&aksor, &cvh));
+        assert!(same_choice(&aksor, &aksor.clone()));
+    }
+
     #[test]
     fn only_valid_intro_and_ending_intervals_are_returned() {
         let result = skip_markers(&json!({"results":[

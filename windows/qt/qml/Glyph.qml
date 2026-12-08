@@ -44,6 +44,8 @@ Canvas {
         case "restore": line([4,9,9,9,9,4]);line([15,4,15,9,20,9]);line([20,15,15,15,15,20]);line([9,20,9,15,4,15]);break
         case "settings": circle(12,12,4);for(let i=0;i<8;i++){const a=i*Math.PI/4;line([12+Math.cos(a)*7,12+Math.sin(a)*7,12+Math.cos(a)*10,12+Math.sin(a)*10])}break
         case "episodes": for(let y of [5,12,19]) {line([8,y,21,y]);c.fillRect(3,y-1,2,2)} break
+        case "stream": rect(3,5,18,14);polygon([10,8,10,16,16,12]);break
+        case "muted": line([3,9,6,9,11,5,11,19,6,15,3,15,3,9]);line([15,9,21,15]);line([21,9,15,15]);break
         case "speaker": line([3,9,6,9,11,5,11,19,6,15,3,15,3,9]);line([15,8,18,12,15,16]);line([18,5,22,12,18,19]);break
         case "check": line([4,12,10,18,20,6]);break
         case "chevron": line([9,5,16,12,9,19]);break

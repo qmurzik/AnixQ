@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import AnixQ.Native
+import "PlaybackChoices.js" as PlaybackChoices
 
 Item {
     id: screen
@@ -23,6 +24,12 @@ Item {
     property var choices: []
     property var selected: null
     property var pinned: null
+    property string browseSource: ""
+    property string browseBalancer: ""
+    property var stagedChoice: null
+    property string streamTab: "Источник"
+    property bool episodePanel: true
+    property real unmutedVolume: 80
     property var preferred: null
     property bool automatic: true
     property var attempted: []
@@ -57,7 +64,7 @@ Item {
     readonly property bool cursorHidden: screen.visible && !docked && !controlsVisible &&
         engine.ready && !engine.paused && !engine.waiting && !chooser.opened && !message
     readonly property bool docked: mode === "mini"
-    readonly property bool side: !docked && !full && width >= 980 && !!playback
+    readonly property bool side: episodePanel && !docked && !full && width >= 1120 && !!playback
     readonly property string propsText: engine.duration > 0 ? host.time(engine.position) + " / " + host.time(engine.duration) : ""
     readonly property color ink: "#f9f8fb"
     readonly property color gray: "#a5a1ad"
@@ -75,8 +82,7 @@ Item {
         return Array.from(unique.values())
     }
     function matches(choice, preference) {
-        return choice && preference && choice.source === preference.source &&
-            choice.balancer === preference.balancer && choice.dub === preference.dub
+        return PlaybackChoices.sameVoice(choice, preference)
     }
     function fittedMarkers() {
         const duration = engine.duration
@@ -112,6 +118,11 @@ Item {
         }
     }
     onMarkerChanged: checkOpening()
+    function toggleSound() {
+        if (engine.volume > 0) { unmutedVolume=engine.volume;engine.setVolume(0) }
+        else engine.setVolume(unmutedVolume)
+        setControls()
+    }
     function setInitialVolume(value) { engine.setVolume(value === undefined ? 80 : value) }
     function setControls() {
         controlsVisible = true
@@ -129,7 +140,7 @@ Item {
     }
     function openFile(filename) {
         save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
-        raceDelay.stop(); loadDeadline.stop(); communityMarkers=[]; pinned=null
+        raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop(); communityMarkers=[]; pinned=null
         mode = "window"; localFile = true; playback = null
         localName = decodeURIComponent(filename.toString().split("/").pop())
         selected = null; streamSet = null; resolving = false
@@ -157,7 +168,7 @@ Item {
             choices=(data.items || []).concat(incomingChoices)
             incomingChoices=[]
             preferred=data.preference || null
-            lastFailure=data.issue || ""
+            if (data.issue) lastFailure=data.issue
             startAvailable()
             collectMarkers()
         })
@@ -168,75 +179,81 @@ Item {
             if (!group) incomingChoices = incomingChoices.concat(data.data)
             else choices = choices.concat(data.data)
         }
+        if (data.event === "choicesIssue") lastFailure=data.data || ""
         if (data.event === "choicesDone") supplementsDone = true
-        if (group && !selected && (!pinned || !inFlight)) startAvailable()
+        if (!group || confirmed) return
+        if (automatic || (!selected && !attempted.length)) startAvailable()
     }
     function startAvailable() {
-        if (pinned) {
+        if (pinned && !automatic) {
+            if (selected || attempted.length) return
             const match = choices.find(c => matches(c,pinned))
             if (match) { choose(match,resumePosition,resumePaused); return }
             if (!supplementsDone) return
-            const otherDub=choices.find(c => c.source === pinned.source && c.balancer === pinned.balancer)
+            const otherDub=choices.find(c => PlaybackChoices.sameBalancer(c,pinned))
             if (otherDub) { choose(otherDub,resumePosition,resumePaused); return }
-            pinned=null
-            automatic=true
+            resolving=false
+            message="Закреплённый балансер недоступен для этой серии."
+            return
         }
-        if (!attempted.length) {
-            const remembered = choices.find(c => matches(c,preferred))
-            if (remembered) {
-                resolveCandidate(remembered,requestToken)
-                raceDelay.restart()
-                return
-            }
+        if (!attempted.length && choices.length && !supplementsDone && !choices.some(c => matches(c,preferred))) {
+            if (!raceDelay.running) raceDelay.start()
+            return
         }
-        if (!raceDelay.running) fillRace()
+        raceDelay.stop()
+        fillRace()
     }
     function resetRace(auto) {
-        raceDelay.stop(); loadDeadline.stop()
+        raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop()
         automatic=auto; attempted=[]; resolved=[]; inFlight=0
         confirmed=false; lastFailure=""; resumeForAttempt=false
     }
     function fillRace() {
         if (!automatic || confirmed || !group) return
-        const ordered = choices.slice().sort((a,b) => rank(b)-rank(a))
-        for (const candidate of ordered) {
-            if (attempted.length >= 3) break
-            if (!attempted.some(c => c.source === candidate.source && c.balancer === candidate.balancer))
-                resolveCandidate(candidate,requestToken)
+        while (inFlight + resolved.length < 3 && attempted.length < 6) {
+            const candidate=PlaybackChoices.nextCandidate(choices,attempted,preferred,episode?.dub,playback.title.source)
+            if (!candidate) break
+            resolveCandidate(candidate,requestToken)
         }
         advanceRace()
-    }
-    function rank(choice) {
-        return (matches(choice,preferred) ? 16 : 0) +
-            (choice.dub === episode?.dub ? 8 : 0) +
-            (choice.direct ? 4 : 0) + (choice.balancer === "Aksor" ? 2 : 0)
     }
     function resolveCandidate(choice, token) {
         attempted=attempted.concat([choice])
         ++inFlight
-        resolving=true
-        host.rpc("resolve", {group:group,index:choice.index,quality:qualityWanted}, (data,error) => {
+        resolving=!selected
+        host.rpc("resolve", {group:group,index:choice.index,quality:qualityWanted,race:automatic}, (data,error) => {
             if (token !== requestToken) return
             --inFlight
             if (confirmed) return
             if (error || !data?.mirrors?.length) lastFailure=error || "Видеопоток недоступен."
             else resolved=resolved.concat([{choice:choice,streams:data}])
-            advanceRace()
+            if (automatic) fillRace()
+            else advanceRace()
         })
     }
-    function advanceRace() {
-        if (selected) return
-        if (resolved.length) {
-            const candidate=resolved[0]
-            resolved=resolved.slice(1)
+    function advanceRace(allowUnverified) {
+        if (selected) {
+            if (automatic && !engine.ready && resolved.some(c => c.streams.reachable))
+                alternateDeadline.start()
+            return
+        }
+        let index = resolved.findIndex(c => c.streams.reachable)
+        if (index < 0 && resolved.length) {
+            if (!automatic || !inFlight || allowUnverified) index=0
+            else softDeadline.start()
+        }
+        if (index >= 0) {
+            softDeadline.stop()
+            const candidate=resolved[index]
+            resolved=resolved.filter((_,i) => i !== index)
             selected=candidate.choice; streamSet=candidate.streams; mirror=0
             resolving=false
             loadMirror(resumePosition,resumePaused)
-        } else {
-            resolving=inFlight > 0
-            if (!resolving && (!automatic || supplementsDone || attempted.length >= 3))
-                message=lastFailure || "Для этой серии нет доступного видео."
+            advanceRace()
+            return
         }
+        resolving=inFlight > 0 || (automatic && !supplementsDone)
+        if (!resolving) message=lastFailure || "Для этой серии нет доступного видео."
     }
     function choose(choice, position, paused) {
         if (!choice || !group) return
@@ -266,18 +283,26 @@ Item {
         loadDeadline.restart()
     }
     function attemptRecovery(error) {
-        loadDeadline.stop()
+        loadDeadline.stop(); alternateDeadline.stop()
         if (localFile) { message=error; setControls(); return }
         if (engine.ready && engine.position>1) {
             resumePosition=engine.position
             resumePaused=engine.paused
         }
-        if (streamSet && mirror + 1 < streamSet.mirrors.length) {
+        if (streamSet && mirror + 1 < streamSet.mirrors.length &&
+            (!automatic || (!resolved.length && mirror < 2))) {
             ++mirror
             loadMirror(resumePosition,resumePaused)
         } else {
             lastFailure=error || "Видеосервер не ответил. Выберите другой источник."
-            if (automatic && !confirmed) {
+            if (automatic) {
+                if (confirmed) {
+                    const failed = selected
+                    ++requestToken
+                    resetRace(true)
+                    lastFailure=error
+                    attempted=failed ? [failed] : []
+                }
                 selected=null; streamSet=null; engine.stop(); fillRace()
             } else {
                 message=lastFailure
@@ -288,7 +313,7 @@ Item {
     function retry() {
         const current=selected || (!automatic ? attempted[0] : null)
         if (current) choose(current,resumePosition,resumePaused)
-        else if (episode) openEpisode(episodeIndex,episode.position,resumePaused)
+        else if (episode) openEpisode(episodeIndex,resumePosition,resumePaused)
     }
     function save(done) {
         if (localFile || !episode || !engine.ready || engine.duration <= 0 || engine.position < 3) return
@@ -312,7 +337,7 @@ Item {
         if (full) toggleFullscreen()
         if (chooser.opened) chooser.close()
         ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
-        mode="closed";engine.stop();loadDeadline.stop();sleepClock.stop()
+        mode="closed";engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
         sleepMinutes=0
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
     }
@@ -327,22 +352,80 @@ Item {
         }
         setControls()
     }
-    function pick(title) { pane=title; chooser.open(); setControls() }
+    function pick(title) {
+        if (title === "Поток") {
+            stagedChoice=selected || pinned || choices[0] || null
+            browseSource=stagedChoice?.source || ""
+            browseBalancer=stagedChoice?.balancer || ""
+            streamTab="Источник"
+        }
+        pane=title
+        if (!chooser.opened) chooser.open()
+        setControls()
+    }
+    function browse(value) {
+        if (streamTab === "Источник") {
+            browseSource=value.source
+            const same=choices.find(c => c.source === browseSource && c.balancer === browseBalancer)
+            browseBalancer=(same || value).balancer
+        } else if (streamTab === "Балансер") {
+            browseSource=value.source
+            browseBalancer=value.balancer
+        }
+        stagedChoice=streamTab === "Озвучка" ? value : PlaybackChoices.selectedVoice(
+            choices,browseSource,browseBalancer,stagedChoice?.dub || selected?.dub)
+        if (streamTab === "Источник") streamTab="Балансер"
+        else if (streamTab === "Балансер") streamTab="Озвучка"
+    }
+    function startAuto() {
+        chooser.close()
+        if (!pinned && automatic && selected && engine.ready) return
+        const at = engine.ready ? engine.position : resumePosition
+        const paused = engine.ready ? engine.paused : resumePaused
+        if (engine.ready) save(false)
+        pinned=null
+        ++requestToken
+        resetRace(true)
+        resumePosition=at; resumePaused=paused
+        selected=null; streamSet=null; engine.stop(); message=""
+        startAvailable()
+    }
+    function applyStream() {
+        if (!stagedChoice) return
+        chooser.close()
+        if (stagedChoice.index === selected?.index && engine.ready) {
+            pinned=stagedChoice
+            automatic=false
+            return
+        }
+        chooseManually(stagedChoice,engine.ready ? engine.position : resumePosition,
+            engine.ready ? engine.paused : resumePaused)
+    }
     function menuItems() {
         let options
         switch(pane) {
         case "Серии": return (playback?.episodes || []).map((p,i)=>({
             value:i,title:"Серия "+p.number,extra:p.name || (p.finished?"Просмотрено":p.position>0?host.time(p.position):""),
             checked:episodeIndex===i}))
-        case "Источник":
-            return [{value:null,title:"Автоподбор",checked:!pinned}].concat(
-                sets(choices,"source").map(c=>({value:c,title:c.provider,checked:!!pinned && c.source===pinned.source})))
-        case "Балансер":
-            return sets(choices.filter(c=>c.source===selected?.source),"balancer").map(c=>({value:c,title:c.balancer,checked:c.balancer===selected?.balancer}))
-        case "Озвучка":
-            options=choices.filter(c=>c.source===selected?.source && c.balancer===selected?.balancer)
-            if (!options.length) options=choices
-            return options.map(c=>({value:c,title:c.dub,extra:c.provider+" · "+c.balancer,checked:c.index===selected?.index}))
+        case "Поток":
+            if (streamTab === "Источник")
+                return sets(choices,"source").map(c=>({value:c,title:c.provider,checked:c.source===browseSource,
+                    extra:sets(choices.filter(x => x.source===c.source),"balancer").map(x=>x.balancer).join(" · ")}))
+            if (streamTab === "Балансер")
+                return sets(choices.filter(c=>c.source===browseSource),"balancer").map(c=>({
+                    value:c,title:c.balancer,checked:c.balancer===browseBalancer,
+                    extra:choices.filter(x=>PlaybackChoices.sameBalancer(x,c)).length+" вариантов"}))
+            return choices.filter(c=>c.source===browseSource && c.balancer===browseBalancer).map(c=>({
+                value:c,title:c.dub,extra:c.provider+" · "+c.balancer,checked:c.index===stagedChoice?.index}))
+        case "Настройки плеера":
+            return [{value:"Качество",title:"Качество видео",extra:streamSet ? (activeQuality ? activeQuality+"p" : "Авто") : ""},
+                {value:"Скорость",title:"Скорость",extra:engine.speed+"×"},
+                {value:"Субтитры",title:"Субтитры",extra:engine.subtitles?"Включены":"Выключены"},
+                {value:"Сервер",title:"Видеосервер",extra:activeMirror?.host || ""},
+                {value:"Картинка и звук",title:"Картинка и звук"},
+                {value:"Заполнение",title:fill?"Вписать видео":"Заполнить экран"},
+                {value:"Таймер сна",title:"Таймер сна",extra:sleepMinutes?sleepMinutes+" мин":"Выключен"}]
+                .filter(row => row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1 : true)
         case "Качество":
             options = streamSet?.qualities || []
             if (options.length > 1 && !options.some(q => q.value === 0))
@@ -361,6 +444,12 @@ Item {
         }
     }
     function apply(value) {
+        if (pane === "Поток") { browse(value); return }
+        if (pane === "Настройки плеера") {
+            if (value === "Заполнение") { fill=!fill; engine.setFill(fill); return }
+            pane=value
+            return
+        }
         chooser.close()
         const at = engine.ready ? engine.position : resumePosition
         const stop = engine.ready ? engine.paused : resumePaused
@@ -368,25 +457,6 @@ Item {
         case "Серии":
             if (value !== episodeIndex) openEpisode(value,playback.episodes[value].position,false)
             break
-        case "Источник":
-            if (!value) {
-                pinned=null
-                ++requestToken
-                resetRace(true)
-                if (engine.ready) save(false)
-                resumePosition=at; resumePaused=stop
-                selected=null; streamSet=null; engine.stop(); message=""
-                startAvailable()
-                break
-            }
-            value = choices.find(c=>c.source===value.source && c.dub===selected?.dub) || value
-            chooseManually(value,at,stop)
-            break
-        case "Балансер":
-            value = choices.find(c=>c.source===value.source && c.balancer===value.balancer && c.dub===selected?.dub) || value
-            chooseManually(value,at,stop)
-            break
-        case "Озвучка": chooseManually(value,at,stop); break
         case "Качество": pickQuality(value); break
         case "Скорость": engine.setSpeed(value); break
         case "Субтитры": if (value===0) engine.toggleSubtitles(); else engine.nextSubtitle(); break
@@ -398,7 +468,10 @@ Item {
         }
     }
 
-    Timer {id:raceDelay;interval:650;onTriggered:fillRace()}
+    Timer {id:softDeadline;interval:1200;onTriggered:advanceRace(true)}
+    Timer {id:raceDelay;interval:320;onTriggered:fillRace()}
+    Timer {id:alternateDeadline;interval:4300;onTriggered:if (!engine.ready && resolved.length)
+        attemptRecovery("Сервер долго открывает видео.")}
     Timer {id:hideControls;interval:3100;onTriggered:{if (engine.ready && !engine.paused && !chooser.opened && !docked) controlsVisible=false}}
     Timer {id:loadDeadline;interval:17000;onTriggered:if (!engine.ready) attemptRecovery("Сервер не успел открыть поток. Попробуйте другую озвучку.")}
     Timer {id:bufferDeadline;interval:18000;running: mode!=="closed" && !localFile && engine.ready && engine.waiting && !engine.paused
@@ -406,6 +479,7 @@ Item {
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
 
+    Shortcut {sequence:"M";enabled:screen.visible&&!chooser.opened;onActivated:toggleSound()}
     Shortcut {sequence:"S";enabled:screen.visible&&!!marker&&!chooser.opened;onActivated:skipMarker()}
     Shortcut {sequence:"Space";enabled:screen.visible&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
     Shortcut {sequence:"Left";enabled:screen.visible&&!chooser.opened;onActivated:{engine.seek(engine.position-10);setControls()}}
@@ -493,7 +567,7 @@ Item {
                     }
                     onPlaybackChanged: {
                         if (ready) {
-                            loadDeadline.stop()
+                            loadDeadline.stop(); alternateDeadline.stop()
                             if (resumeForAttempt && selected && !waiting && (paused || position >= attemptStart + 2.5)) {
                                 resumeForAttempt=false
                                 confirmed=true
@@ -509,6 +583,13 @@ Item {
                         }
                         if(paused && screen.visible) controlsVisible=true
                     }
+                }
+                Poster {
+                    anchors.fill:parent
+                    wide:true
+                    url:playback?.title.cover || ""
+                    visible:!engine.ready && !docked && !!url.toString()
+                    opacity:.28
                 }
                 MouseArea {
                     anchors.fill:parent; hoverEnabled:true
@@ -544,18 +625,18 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth:true;spacing:2
                             Text {Layout.fillWidth:true;color:ink;text:titleLabel;font.pixelSize:19;font.weight:Font.Bold;elide:Text.ElideRight}
-                            Text {Layout.fillWidth:true;color:"#d7d1dc";text:episode?"Серия "+episode.number+(selected?" · "+selected.dub:""):"";font.pixelSize:13;elide:Text.ElideRight}
+                            Text {
+                                Layout.fillWidth:true;color:"#ddd3df";font.pixelSize:13;elide:Text.ElideRight
+                                text:episode?["Серия "+episode.number,selected?.provider,selected?.balancer,selected?.dub].filter(Boolean).join("  ·  "):""
+                            }
                         }
-                        FilmButton {glyph:"settings";text:"Картинка и звук";round:true;implicitWidth:43;onClicked:pick("Картинка и звук")}
                         FilmButton {glyph:"close";text:"Закрыть плеер";round:true;implicitWidth:43;onClicked:close()}
                     }
-                    Row {
+                    FilmButton {
                         anchors.centerIn:parent
-                        spacing:full?44:22
-                        visible:engine.ready && !engine.waiting && !message
-                        FilmButton {text:"↶ 10";round:true;width:54;height:54;anchors.verticalCenter:parent.verticalCenter;onClicked:{engine.seek(engine.position-10);setControls()}}
-                        FilmButton {text:engine.paused?"Воспроизвести":"Пауза";glyph:engine.paused?"play":"pause";primary:true;round:true;width:72;height:72;onClicked:{engine.toggle();setControls()}}
-                        FilmButton {text:"10 ↷";round:true;width:54;height:54;anchors.verticalCenter:parent.verticalCenter;onClicked:{engine.seek(engine.position+10);setControls()}}
+                        text:"Воспроизвести";glyph:"play";primary:true;round:true;width:70;height:70
+                        visible:engine.ready && engine.paused && !engine.waiting && !message
+                        onClicked:{engine.toggle();setControls()}
                     }
                     Column {
                         anchors.centerIn:parent
@@ -570,52 +651,84 @@ Item {
                         Row {
                             anchors.horizontalCenter:parent.horizontalCenter;spacing:8;visible:!!message && !localFile
                             FilmButton {text:"Повторить";onClicked:retry()}
-                            FilmButton {text:"Другая озвучка";visible:choices.length>0;onClicked:pick("Озвучка")}
-                            FilmButton {text:"Другой источник";visible:sets(choices,"source").length > 1;onClicked:pick("Источник")}
+                            FilmButton {text:"Выбрать поток";visible:choices.length>0;onClicked:pick("Поток")}
                         }
                     }
                     ColumnLayout {
-                        anchors.bottom:parent.bottom; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14
-                        spacing:7
-                        FilmButton {Layout.alignment:Qt.AlignRight;text:marker?.opening?"Пропустить опенинг":"Пропустить эндинг";primary:true;visible:!!marker;onClicked:skipMarker()}
-                        RowLayout {
+                        anchors.bottom:parent.bottom; anchors.left:parent.left; anchors.right:parent.right
+                        anchors.margins:18; spacing:9
+                        FilmButton {
+                            Layout.alignment:Qt.AlignRight;text:marker?.opening?"Пропустить опенинг":"Пропустить эндинг"
+                            primary:true;visible:!!marker;onClicked:skipMarker()
+                        }
+                        Rectangle {
+                            id: transport
                             Layout.fillWidth:true
-                            Text {text:host.time(timeline.pressed?timeline.value:engine.position);color:ink;font.pixelSize:13;Layout.preferredWidth:43}
-                            Slider {
-                                id: timeline
-                                Accessible.name:"Позиция видео"
-                                Layout.fillWidth:true
-                                from:0;to:Math.max(1,engine.duration)
-                                value:engine.position
-                                live:false
-                                onPressedChanged: if(!pressed && engine.ready) {engine.seek(value);setControls()}
-                                onMoved: if(!pressed){engine.seek(value);setControls()}
-                                background:Rectangle {
-                                    x:timeline.leftPadding;y:timeline.topPadding+(timeline.availableHeight-height)/2
-                                    width:timeline.availableWidth;height:4;radius:2;color:"#6c6570"
-                                    Rectangle {width:parent.width * Math.min(1,Math.max(0,engine.buffered / timeline.to));height:parent.height;color:"#a19aa6";radius:2}
-                                    Rectangle {width:timeline.visualPosition*parent.width;height:parent.height;color:accent;radius:2}
+                            implicitHeight:transportBody.implicitHeight+20
+                            radius:18;color:"#ed15141b";border.color:"#665f6877"
+
+                            ColumnLayout {
+                                id:transportBody
+                                anchors.fill:parent;anchors.margins:10;spacing:4
+                                Slider {
+                                    id: timeline
+                                    Accessible.name:"Позиция видео"
+                                    Layout.fillWidth:true;Layout.preferredHeight:23
+                                    enabled:engine.ready && engine.duration>0
+                                    from:0;to:Math.max(1,engine.duration);value:engine.position
+                                    live:false
+                                    onPressedChanged: if(!pressed && engine.ready) {engine.seek(value);setControls()}
+                                    onMoved: if(!pressed){engine.seek(value);setControls()}
+                                    ToolTip.visible: pressed
+                                    ToolTip.text: host.time(value)
+                                    background:Rectangle {
+                                        x: timeline.leftPadding
+                                        y: timeline.topPadding+(timeline.availableHeight-height)/2
+                                        width:timeline.availableWidth;height:4;radius:2;color:"#534d5b"
+                                        Rectangle {width:parent.width*Math.min(1,Math.max(0,engine.buffered/timeline.to));height:parent.height;color:"#938898";radius:2}
+                                        Repeater {
+                                            model:markers
+                                            Rectangle {
+                                                required property var modelData
+                                                x:parent.width*Math.min(1,modelData.from/timeline.to)
+                                                width:parent.width*Math.max(0,Math.min(1,modelData.to/timeline.to)-Math.min(1,modelData.from/timeline.to))
+                                                height:parent.height;color:"#8f78b9";radius:2
+                                            }
+                                        }
+                                        Rectangle {width:timeline.visualPosition*parent.width;height:parent.height;color:accent;radius:2}
+                                    }
+                                    handle:Rectangle {
+                                        x:timeline.leftPadding+timeline.visualPosition*(timeline.availableWidth-width)
+                                        y:timeline.topPadding+(timeline.availableHeight-height)/2
+                                        implicitWidth:timeline.pressed?16:12;implicitHeight:implicitWidth
+                                        radius:width/2;color:ink
+                                    }
                                 }
-                                handle:Rectangle {
-                                    x:timeline.leftPadding+timeline.visualPosition*(timeline.availableWidth-width)
-                                    y:timeline.topPadding+(timeline.availableHeight-height)/2
-                                    implicitWidth:timeline.pressed?16:12;implicitHeight:implicitWidth
-                                    radius:width/2;color:"#f9f8fb"
+                                RowLayout {
+                                    Layout.fillWidth:true;spacing:6
+                                    FilmButton {glyph:engine.paused?"play":"pause";text:engine.paused?"Воспроизвести":"Пауза";round:true;implicitWidth:40;enabled:engine.ready;onClicked:{engine.toggle();setControls()}}
+                                    FilmButton {text:"−10";implicitWidth:45;enabled:engine.ready;onClicked:{engine.seek(engine.position-10);setControls()}}
+                                    FilmButton {text:"+10";implicitWidth:45;enabled:engine.ready;onClicked:{engine.seek(engine.position+10);setControls()}}
+                                    FilmButton {glyph:engine.volume>0?"speaker":"muted";text:engine.volume>0?"Выключить звук":"Включить звук";round:true;visible:transport.width>=520;onClicked:screen.toggleSound()}
+                                    Slider {
+                                        Layout.preferredWidth:67;visible:transport.width>=720
+                                        Accessible.name:"Громкость";from:0;to:100;value:engine.volume
+                                        onMoved:{engine.setVolume(value);setControls()}
+                                    }
+                                    Text {
+                                        color:ink;font.pixelSize:12;visible:engine.ready
+                                        text:host.time(timeline.pressed?timeline.value:engine.position)+" / "+host.time(engine.duration)
+                                    }
+                                    Item {Layout.fillWidth:true}
+                                    FilmButton {text:"Поток";glyph:"stream";round:transport.width<590;chosen:!!pinned;visible:!!playback;onClicked:pick("Поток")}
+                                    FilmButton {text:"Серии";glyph:"episodes";round:true;visible:!!episode;chosen:screen.side
+                                        onClicked:{if (!full && screen.width>=1120) episodePanel=!episodePanel;else pick("Серии")}}
+                                    FilmButton {text:"Следующая серия";glyph:"next";round:true;visible:!!episode && transport.width>=620
+                                        enabled:episodeIndex+1<(playback?.episodes.length||0);onClicked:adjacent(1)}
+                                    FilmButton {text:"Настройки плеера";glyph:"settings";round:true;onClicked:pick("Настройки плеера")}
+                                    FilmButton {text:full?"Выйти из полноэкранного":"Во весь экран";glyph:full?"restore":"expand";round:true;onClicked:toggleFullscreen()}
                                 }
                             }
-                            Text {text:engine.duration>0?host.time(engine.duration):"—:—";color:ink;font.pixelSize:13}
-                            FilmButton {text:full?"Выйти из полноэкранного":"Во весь экран";glyph:full?"restore":"expand";round:true;implicitWidth:40;onClicked:toggleFullscreen()}
-                        }
-                        RowLayout {
-                            visible:full
-                            Layout.fillWidth:true
-                            FilmButton {text:"Серии";glyph:"episodes";visible:!!playback;onClicked:pick("Серии")}
-                            FilmButton {text:"Источник";visible:sets(choices,"source").length>1;onClicked:pick("Источник")}
-                            FilmButton {text:"Озвучка";visible:!!playback;onClicked:pick("Озвучка")}
-                            FilmButton {text:"Качество";visible:(streamSet?.qualities.length||0)>1;onClicked:pick("Качество")}
-                            FilmButton {text:engine.speed+"×";onClicked:pick("Скорость")}
-                            Item {Layout.fillWidth:true}
-                            FilmButton {text:fill?"Вписать видео":"Заполнить экран";glyph:"expand";onClicked:{fill=!fill;engine.setFill(fill)}}
                         }
                     }
                 }
@@ -629,48 +742,6 @@ Item {
                 FilmButton {glyph:"expand";text:"Развернуть";round:true;implicitWidth:38;onClicked:{mode="window";setControls()}}
                 FilmButton {glyph:"close";text:"Закрыть";round:true;implicitWidth:38;Layout.rightMargin:7;onClicked:close()}
             }
-            Flickable {
-                visible:!full && !docked
-                Layout.fillWidth:true;Layout.preferredHeight:84
-                contentWidth: chips.width + 24;contentHeight:height
-                boundsBehavior:Flickable.StopAtBounds
-                clip:true
-                Row {
-                    id: chips
-                    x:12;y:11;spacing:8
-                    Repeater {
-                        model: [
-                            {label:"Серии",value:episode?"Серия "+episode.number:"",show:!!episode},
-                            {label:"Источник",value:selected?.provider || "",show:!!playback},
-                            {label:"Балансер",value:selected?.balancer || "",show:!!playback},
-                            {label:"Озвучка",value:selected?.dub || "",show:!!playback},
-                            {label:"Качество",value:activeQuality?activeQuality+"p":"Авто",show:!!streamSet},
-                            {label:"Скорость",value:engine.speed+"×",show:true},
-                            {label:"Субтитры",value:engine.subtitles?"Вкл":"Выкл",show:true},
-                            {label:"Сервер",value:activeMirror?.host || "",show:(streamSet?.mirrors.length || 0)>1},
-                            {label:"Картинка и звук",value:"",show:true},
-                            {label:"Таймер сна",value:sleepMinutes?sleepMinutes+" мин":"Выкл",show:true}
-                        ]
-                        delegate:ItemDelegate {
-                            id:chip
-                            required property var modelData
-                            visible:modelData.show
-                            hoverEnabled:true
-                            height:58;width:Math.max(96,Math.min(201,Math.max(chipTitle.implicitWidth,chipValue.implicitWidth)+26))
-                            background:Rectangle{radius:13;color:chip.hovered?"#2f2934":"#232126";border.width:chip.visualFocus?1:0;border.color:accent}
-                            onClicked:pick(modelData.label)
-                            contentItem:Column {
-                                spacing:3
-                                Text{id:chipTitle;text:chip.modelData.label;color:ink;font.pixelSize:13;font.weight:Font.DemiBold}
-                                Text{id:chipValue;width:parent.width;text:chip.modelData.value;color:"#d997ad";font.pixelSize:12;elide:Text.ElideRight;visible:!!text}
-                            }
-                        }
-                    }
-                    FilmButton {glyph:"previous";text:"Предыдущая серия";round:true;implicitWidth:44;visible:!!episode;enabled:episodeIndex>0;anchors.verticalCenter:parent.verticalCenter;onClicked:adjacent(-1)}
-                    FilmButton {glyph:"next";text:"Следующая серия";round:true;implicitWidth:44;visible:!!episode;enabled:episodeIndex+1<(playback?.episodes.length||0);anchors.verticalCenter:parent.verticalCenter;onClicked:adjacent(1)}
-                }
-                ScrollBar.horizontal: ScrollBar {policy:ScrollBar.AsNeeded}
-            }
         }
     }
 
@@ -682,10 +753,10 @@ Item {
         focus: true
         x: host.width - width - 19
         y: host.height - height - 19
-        width: Math.min(430,host.width-38)
-        height: Math.min(host.height-42, pane==="Картинка и звук"?365:430)
-        padding: 14
-        background:Rectangle {radius:18;color:"#201e26";border.color:"#514650";border.width:1}
+        width: Math.min(pane==="Поток"?490:410,host.width-38)
+        height: Math.min(host.height-42, pane==="Поток"?520:pane==="Картинка и звук"?390:450)
+        padding: 16
+        background:Rectangle {radius:21;color:"#1b1922";border.color:"#524655";border.width:1}
         enter:Transition {NumberAnimation{property:"opacity";from:0;to:1;duration:150}}
         exit:Transition {NumberAnimation{property:"opacity";from:1;to:0;duration:130}}
         onClosed:setControls()
@@ -693,8 +764,21 @@ Item {
             spacing:10
             RowLayout {
                 Layout.fillWidth:true
+                FilmButton {glyph:"back";text:"К настройкам";round:true;visible:pane!=="Поток" && pane!=="Серии" && pane!=="Настройки плеера";onClicked:pane="Настройки плеера"}
                 Text{Layout.fillWidth:true;text:pane;color:ink;font.pixelSize:22;font.weight:Font.Bold}
                 FilmButton{glyph:"close";round:true;text:"Закрыть";implicitWidth:40;onClicked:chooser.close()}
+            }
+            RowLayout {
+                Layout.fillWidth:true;visible:pane==="Поток";spacing:7
+                Repeater {
+                    model:["Источник","Балансер","Озвучка"]
+                    FilmButton {
+                        required property string modelData
+                        Layout.fillWidth:true;text:modelData;chosen:streamTab===modelData
+                        enabled:modelData==="Источник" || !!browseSource
+                        onClicked:streamTab=modelData
+                    }
+                }
             }
             Item {
                 Layout.fillWidth:true;Layout.fillHeight:true
@@ -703,6 +787,7 @@ Item {
                     visible:pane!=="Картинка и звук"
                     anchors.fill:parent;clip:true;spacing:5
                     model:menuItems()
+                    onModelChanged: positionViewAtBeginning()
                     ScrollBar.vertical:ScrollBar{}
                     delegate:ItemDelegate {
                         id: option
@@ -737,6 +822,17 @@ Item {
                         FilmButton{text:"Таймер сна";onClicked:pane="Таймер сна"}
                     }
                 }
+            }
+            Text {
+                Layout.fillWidth:true;visible:pane==="Поток" && !!stagedChoice
+                text:[stagedChoice?.provider,stagedChoice?.balancer,stagedChoice?.dub].filter(Boolean).join("  ·  ")
+                color:gray;font.pixelSize:12;elide:Text.ElideRight
+            }
+            RowLayout {
+                Layout.fillWidth:true;visible:pane==="Поток"
+                FilmButton {text:pinned?"Включить автоподбор":"Автоподбор";chosen:!pinned;onClicked:startAuto()}
+                Item {Layout.fillWidth:true}
+                FilmButton {text:"Воспроизвести";glyph:"play";primary:true;enabled:!!stagedChoice;onClicked:applyStream()}
             }
         }
     }

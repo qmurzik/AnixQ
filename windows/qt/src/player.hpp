@@ -42,6 +42,8 @@ public:
                           const QVariantList &subs);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void toggle();
+    Q_INVOKABLE void setPaused(bool paused);
+    Q_INVOKABLE void setAuxiliary(const QString &mode);
     Q_INVOKABLE void seek(double value);
     Q_INVOKABLE void setVolume(double value);
     Q_INVOKABLE void setSpeed(double value);
@@ -58,6 +60,7 @@ public:
     Q_INVOKABLE void setCache(int seconds);
     Q_INVOKABLE void stepFrame(bool backwards);
     Q_INVOKABLE void capture(const QUrl &file);
+    Q_INVOKABLE void requestPreview(int ticket);
     Q_INVOKABLE void setFill(bool fill);
     Q_INVOKABLE void setPicture(int brightness, int contrast, int saturation);
 signals:
@@ -65,10 +68,11 @@ signals:
     void streamInfoChanged();
     void failed(QString error);
     void ended();
+    void previewAvailable(int ticket, QString image);
 private:
     void events();
     void rendererReady();
-    void command(const QList<QByteArray> &values);
+    void command(const QList<QByteArray> &values, quint64 reply = 0);
     void property(const char *name, const QByteArray &value);
     static void eventWake(void *context);
     std::shared_ptr<MpvSession> session;

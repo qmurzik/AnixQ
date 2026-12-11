@@ -93,3 +93,20 @@ function publicTitle(value) {
     if(anime && Number(anime[1].split("--")[0])>0) return {source:"animelib",id:Number(anime[1].split("--")[0]),slug:anime[1]}
     return null
 }
+
+function readSession(value) {
+    try {
+        const session = JSON.parse(value)
+        if (!session || session.version !== 1 || !["home","catalog","search","library","shiki"].includes(session.tab)) return null
+        const safePosition = number => typeof number === "number" && Number.isFinite(number) ? Math.max(0,number) : 0
+        session.browseY = safePosition(session.browseY)
+        session.detailY = safePosition(session.detailY)
+        if (session.video) {
+            session.video.position = safePosition(session.video.position)
+            if (session.video.file && !/^file:\/\//i.test(session.video.file)) session.video=null
+        }
+        return session
+    } catch (_) {
+        return null
+    }
+}

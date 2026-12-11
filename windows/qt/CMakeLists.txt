@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AnixQDesktop VERSION 1.1.6 LANGUAGES CXX)
+project(AnixQDesktop VERSION 1.1.7 LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 OpenGL Network)
 qt_standard_project_setup(REQUIRES 6.8)
@@ -16,4 +16,5 @@ target_link_libraries(AnixQ PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL Q
 set_source_files_properties(../src/icon.png PROPERTIES QT_RESOURCE_ALIAS anixq.png)
 qt_add_resources(AnixQ "app_icon" PREFIX "/" FILES ../src/icon.png)
 qt_add_qml_module(AnixQ URI AnixQ.Desktop VERSION 1.0
-  QML_FILES qml/Main.qml qml/PlayerPage.qml qml/Poster.qml qml/Glyph.qml qml/FilmButton.qml qml/PlaybackChoices.js qml/DesktopState.js qml/CinemaMode.qml qml/ShikiShelf.qml qml/TitleShelf.qml)
+  QML_FILES qml/Main.qml qml/PlayerPage.qml qml/Poster.qml qml/Glyph.qml qml/FilmButton.qml qml/PlaybackChoices.js qml/DesktopState.js qml/CinemaMode.qml qml/ShikiShelf.qml qml/TitleShelf.qml
+    qml/DesktopRemote.qml qml/TimelinePreview.qml qml/VoiceComparison.qml)

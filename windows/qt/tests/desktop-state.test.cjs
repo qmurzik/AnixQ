@@ -5,8 +5,8 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../qml/DesktopState.js"), "utf8");
-const { mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle } = vm.runInNewContext(
-    script.replace(/^\.pragma library\s*/, "") + "\n({mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle})"
+const { mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle, readSession } = vm.runInNewContext(
+    script.replace(/^\.pragma library\s*/, "") + "\n({mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle, readSession})"
 );
 
 test("duplicates across catalogs and within a new page share one canonical title", () => {
@@ -80,4 +80,14 @@ test("only title links on supported public provider hosts are accepted", () => {
     assert.equal(publicTitle("https://shikimori.io@invalid.example/animes/55"),null);
     assert.equal(publicTitle("file:///C:/test.mp4"),null);
     assert.equal(publicTitle("https://anilib.me/ru/anime/0--wrong"),null);
+});
+
+test("previous sessions validate their version, playhead and local video URI", () => {
+    assert.equal(readSession('{"version":2,"tab":"home"}'), null);
+    assert.equal(readSession('{"version":1,"tab":"unknown"}'), null);
+    const saved = readSession('{"version":1,"tab":"catalog","browseY":740,"detailY":-30,"video":{"file":"file:///C:/Anime/test.mp4","position":72}}');
+    assert.equal(saved.browseY, 740);
+    assert.equal(saved.detailY, 0);
+    assert.equal(saved.video.position, 72);
+    assert.equal(readSession('{"version":1,"tab":"home","video":{"file":"https://example.test/video"}}').video, null);
 });

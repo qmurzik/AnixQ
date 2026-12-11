@@ -36,6 +36,9 @@ ApplicationWindow {
         desktopPreferences.maximized=visibility===Window.Maximized
     property url initialVideo: ""
     property string tab: "home"
+    property var resumeOffer: null
+    property var restoredBrowse: null
+    property real restoredDetailY: -1
     property bool cinema: false
     property bool cinemaWasMaximized: false
     property var shikiRows: []
@@ -98,6 +101,8 @@ ApplicationWindow {
         property bool heroRotation: true
         property int posterDensity: 0
         property bool autoNext: true
+        property bool timelinePreview: true
+        property string savedSession: ""
         property int seekStep: 10
         property int controlsTimeout: 3
         property string savedSearches:"[]"
@@ -194,6 +199,7 @@ ApplicationWindow {
         if(section) settingsPage=section
         settings.open()
     }
+    function openRemote() {remotePanel.open()}
     function toggleCinema() {
         if(player.mode==="window") return
         if(!cinema) {
@@ -262,6 +268,74 @@ ApplicationWindow {
         if (tab==="search") return ["search",searchSource,query.trim()].join(":")
         return ""
     }
+    function saveSession() {
+        if(!windowReady || resumeOffer) return
+        const video=player.sessionCheckpoint()
+        if(!video && !seed && !cinema && tab===desktopPreferences.startTab && browser.contentY<48) {
+            desktopPreferences.savedSession=""
+            return
+        }
+        desktopPreferences.savedSession=JSON.stringify({
+            version:1,tab:tab,source:source,sort:sort,filter:filter,format:formatFilter,
+            query:query,searchSource:searchSource,shelf:shelf,cinema:cinema,
+            browseY:Math.round(seed ? detailRestore : browser.contentY),
+            seed:seed,detailY:Math.round(detailsScroll.contentY),video:video
+        })
+    }
+    function applyBrowseAnchor() {
+        const anchor=restoredBrowse
+        if(!anchor || anchor.key!==browseKey()) return
+        const available=Math.max(0,browser.contentHeight-browser.height)
+        const y=Math.min(available,anchor.y)
+        browser.contentY=y
+        if(seed) detailRestore=y
+        if(!busy && (available>=anchor.y || !more || !anchor.pages)) restoredBrowse=null
+        else if(!busy && more && !restorePages.running) restorePages.start()
+    }
+    function applyDetailAnchor() {
+        if(!seed || restoredDetailY<0) return
+        const available=Math.max(0,detailsScroll.contentHeight-detailsScroll.height)
+        detailsScroll.contentY=Math.min(available,restoredDetailY)
+        if(available>=restoredDetailY) restoredDetailY=-1
+    }
+    function restoreSession() {
+        const saved=resumeOffer
+        if(!saved) return
+        resumeOffer=null
+        cacheBrowse()
+        clearTitle()
+        if(saved.cinema && !cinema) toggleCinema()
+        tab=saved.tab
+        if(sources.some(row=>row.key===saved.source)) source=saved.source
+        if(orders.some(row=>row.key===saved.sort)) sort=saved.sort
+        filter=Number(saved.filter)||0
+        formatFilter=Number(saved.format)||0
+        query=typeof saved.query==="string" ? saved.query : ""
+        if(saved.searchSource==="all" || sources.some(row=>row.key===saved.searchSource)) searchSource=saved.searchSource
+        if(["recent","bookmarks","pins","hidden"].includes(saved.shelf)) shelf=saved.shelf
+        showBrowse()
+        if(saved.browseY>0 && (busy || (browseCache[browseKey()] && browseKey()))) {
+            restoredBrowse={key:browseKey(),y:saved.browseY,pages:6}
+            Qt.callLater(applyBrowseAnchor)
+        }
+        const video=saved.video
+        const sameTitle=video?.title?.key && video.title.key===saved.seed?.key
+        if(saved.seed) {
+            openTitle(saved.seed,false,false,false,sameTitle ? details=>player.restoreEpisode(details,video) : null)
+            restoredDetailY=saved.detailY
+        }
+        if(video?.file) {
+            if(nativeService.localFileExists(video.file)) player.openFile(video.file,video)
+            else toast("Локальный видеофайл из прошлого сеанса недоступен")
+        } else if(video?.title && !sameTitle) {
+            const ticket=_detailId
+            rpc("detail",{title:video.title},(data,error)=>{
+                if(ticket!==_detailId || player.mode!=="closed") return
+                if(error) toast(error)
+                else if(data) player.restoreEpisode(data,video)
+            })
+        }
+    }
     function cacheBrowse() {
         if (!loadedBrowseKey) return
         const old=browseCache[loadedBrowseKey]
@@ -271,6 +345,7 @@ ApplicationWindow {
         searchDelay.stop()
         if (tab===next && !seed) return
         cacheBrowse()
+        restoredBrowse=null
         clearTitle()
         tab=next
         if(next==="shiki" && shikiPage>0 && shikiMore) shikiClock.restart()
@@ -376,6 +451,7 @@ ApplicationWindow {
                 const cachedKeys=Object.keys(browseCache)
                 if(cachedKeys.length>24) delete browseCache[cachedKeys[0]]
             }
+            if(restoredBrowse) Qt.callLater(applyBrowseAnchor)
         }
         for (const provider of active) {
             const target=requested[provider]
@@ -421,6 +497,7 @@ ApplicationWindow {
     }
     function clearTitle() {
         ++_detailId
+        restoredDetailY=-1
         if(seed) {
             const restore=detailRestore, origin=tab
             Qt.callLater(()=>{if(!seed && tab===origin) browser.contentY=restore})
@@ -452,8 +529,9 @@ ApplicationWindow {
         titleTrail=titleTrail.concat([{seed:seed,detail:detail,error:detailError,shelves:titleShelves,shelfErrors:shelfErrors,y:detailsScroll.contentY}])
         openTitle(item,false,true,preferAnimeLib)
     }
-    function openTitle(item, resume, keepTrail, preferAnimeLib) {
+    function openTitle(item, resume, keepTrail, preferAnimeLib, afterLoad) {
         if (!item) return
+        restoredDetailY=-1
         if(!seed) detailRestore=browser.contentY
         if(!keepTrail) titleTrail=[]
         unwatched=false; synopsisExpanded=false;episodeQuery=""
@@ -470,6 +548,7 @@ ApplicationWindow {
                 detail=data
                 const title=data?.title || target
                 for(const section of shelfSections) fetchShelf(title,section.key,ticket)
+                if(data && afterLoad) afterLoad(data)
                 if (resumeWhenOpened && detail?.episodes.length) playSuggested()
             })
         }
@@ -518,6 +597,7 @@ ApplicationWindow {
             if (cb) cb(data,error)
         }
         function onEvent(data) {
+            if(data.event==="remote" && remotePanel.url) player.remoteCommand(data.command)
             if (data.event === "pair" && settings.opened) pairStatus = data.message
             if (data.event === "accounts") {
                 accounts=data.data;pairImage=""
@@ -543,18 +623,27 @@ ApplicationWindow {
             libraryOrder=desktopPreferences.savedLibraryOrder
             bookmarkFilter=desktopPreferences.savedBookmarkFilter
             player.setInitialVolume(desktopPreferences.startVolume<0?library.volume:desktopPreferences.startVolume)
+            if(!initialVideo.toString()) resumeOffer=DesktopState.readSession(desktopPreferences.savedSession)
             showBrowse()
             if (accounts.github) syncLibrary()
         })
         if (initialVideo.toString()) player.openFile(initialVideo)
     }
-    onClosing:{saveWindowSize();player.save(false);nativeService.flush()}
+    onClosing:{saveWindowSize();saveSession();desktopPreferences.sync();player.save(false);nativeService.flush()}
     function saveWindowSize() {
         if(visibility===Window.Windowed && !player.full && !cinema) {
             desktopPreferences.savedWidth=width;desktopPreferences.savedHeight=height
         }
     }
     Timer {id:geometryClock;interval:300;onTriggered:saveWindowSize()}
+    Timer {interval:5000;repeat:true;running:windowReady;onTriggered:saveSession()}
+    Timer {
+        id:restorePages;interval:120
+        onTriggered:if(restoredBrowse && restoredBrowse.key===browseKey() && !busy && more) {
+            --restoredBrowse.pages
+            loadBrowse(false)
+        }
+    }
     Timer {id:pageClock;interval:330;onTriggered:if(desktopPreferences.autoPages && browser.atYEnd && !busy && more && !seed) loadBrowse(false)}
     Timer {id:shikiClock;interval:540;onTriggered:if(tab==="shiki" && shikiMore && !shikiBusy) loadShiki(false)}
     Timer { id: searchDelay; interval: 310; onTriggered: {if(tab==="search") root.showBrowse()} }
@@ -566,6 +655,7 @@ ApplicationWindow {
         onTriggered: shiftHero(1)
     }
     Shortcut {sequence:"F10";enabled:!settings.opened && !help.opened && player.mode!=="window";onActivated:toggleCinema()}
+    Shortcut {sequence:"Ctrl+Shift+R";enabled:!settings.opened && !help.opened;onActivated:openRemote()}
     Shortcut {sequence:"Escape";enabled:(cinema || !!seed) && player.mode!=="window" && !settings.opened && !help.opened && !linkDialog.opened
         && !cardMenu.opened && !shikiStatusMenu.opened && !bookMenu.opened;onActivated:seed ? backFromTitle() : toggleCinema()}
     Shortcut {sequence:"Alt+Backspace";enabled:!!seed && player.mode!=="window";onActivated:backFromTitle()}
@@ -598,6 +688,8 @@ ApplicationWindow {
         anchors.bottomMargin:bottomInset
         contentWidth: width
         contentHeight: body.implicitHeight + 34
+        onContentHeightChanged:if(restoredBrowse) Qt.callLater(applyBrowseAnchor)
+        onMovementStarted:restoredBrowse=null
         clip: true
         visible:!seed && !cinema && tab!=="shiki"
         boundsBehavior: Flickable.StopAtBounds
@@ -905,6 +997,8 @@ ApplicationWindow {
         anchors.bottomMargin:cinema?0:bottomInset
         visible: !!seed; clip: true
         contentWidth: width; contentHeight: titleBody.implicitHeight + 34
+        onContentHeightChanged:if(restoredDetailY>=0) Qt.callLater(applyDetailAnchor)
+        onMovementStarted:restoredDetailY=-1
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         Column {
@@ -1121,6 +1215,22 @@ ApplicationWindow {
         }
     }
 
+    DesktopRemote {id:remotePanel;host:root;viewer:player}
+    Rectangle {
+        visible:!!resumeOffer && player.mode==="closed"
+        z:12
+        anchors.bottom:parent.bottom;anchors.bottomMargin:bottomInset+17
+        anchors.horizontalCenter:parent.horizontalCenter
+        width:Math.min(600,root.width-32);height:resumeRow.implicitHeight+22
+        radius:15;color:surface;border.color:pink
+        RowLayout {
+            id:resumeRow
+            anchors.fill:parent;anchors.margins:11
+            Text {text:"Восстановить прошлый сеанс?";color:ink;wrapMode:Text.WordWrap;Layout.fillWidth:true}
+            FilmButton {text:"Восстановить";primary:true;onClicked:restoreSession()}
+            FilmButton {text:"Не сейчас";onClicked:{resumeOffer=null;desktopPreferences.savedSession=""}}
+        }
+    }
     CinemaMode {id:cinemaView;anchors.fill:parent;host:root;visible:cinema && !seed && player.mode!=="window";z:4}
     ShikiShelf {
         anchors.fill:parent;anchors.leftMargin:railWidth;anchors.bottomMargin:bottomInset
@@ -1283,6 +1393,7 @@ ApplicationWindow {
                             spacing:8
                             FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
                             FilmButton {text:"Клавиши";onClicked:{settings.close();help.open()}}
+                            FilmButton {text:"Пульт с телефона";onClicked:{settings.close();openRemote()}}
                             FilmButton {text:"Тайтл по ссылке";onClicked:{settings.close();linkDialog.open()}}
                         }
                         Row {
@@ -1296,6 +1407,7 @@ ApplicationWindow {
                     Column {
                         width:parent.width;spacing:9;visible:settingsPage==="Плеер"
                         Switch {text:"Запоминать скорость воспроизведения";checked:desktopPreferences.rememberSpeed;onToggled:desktopPreferences.rememberSpeed=checked}
+                        Switch {text:"Превью на полосе перемотки";checked:desktopPreferences.timelinePreview;onToggled:desktopPreferences.timelinePreview=checked}
                         RowLayout {
                             width:parent.width
                             Text {text:"Громкость при запуске";color:ink;Layout.fillWidth:true}

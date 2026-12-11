@@ -4,10 +4,10 @@ use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
     library::{self, Bookmark, Library, PinnedTitle, PlaybackPreference, Progress, now},
     playback::{Choice, Quality, probe_mirrors, rank_mirrors, select_quality},
+    remote::Remote,
     sync,
 };
 use anyhow::{Context, Result, bail, ensure};
-#[cfg(windows)]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ struct State {
     services: Mutex<Services>,
     choices: Mutex<BTreeMap<u64, EpisodeChoices>>,
     pair: Mutex<Option<Arc<AtomicBool>>>,
+    remote: Mutex<Option<Remote>>,
     output: Output,
     directory: PathBuf,
     syncing: AtomicBool,
@@ -69,7 +70,6 @@ fn public_choice(choice: &Choice, index: usize) -> Value {
         "syncTeam": choice.sync_team, "direct": !choice.groups.is_empty() })
 }
 
-#[cfg(windows)]
 fn qr_png(uri: &str) -> Result<String> {
     let code = qrcode::QrCode::new(uri.as_bytes())?;
     let scale = 6;
@@ -104,6 +104,7 @@ impl State {
             services: Mutex::new(services),
             choices: Mutex::new(BTreeMap::new()),
             pair: Mutex::new(None),
+            remote: Mutex::new(None),
             output: Mutex::new(std::io::stdout()),
             directory,
             syncing: AtomicBool::new(false),
@@ -199,6 +200,30 @@ impl State {
             }
             "library" => return Ok(state.snapshot()),
             "pair" => return Self::settings_pair(state),
+            "remoteStart" => {
+                let ip = field::<String>(args, "address")?.parse()?;
+                let weak = Arc::downgrade(state);
+                let mut slot = state.remote.lock().unwrap();
+                let remote = Remote::start(ip, move |cmd| {
+                    if let Some(state) = weak.upgrade() {
+                        emit(&state.output, json!({"event":"remote","command":cmd}));
+                    }
+                })?;
+                let result = json!({"qr":qr_png(&remote.url)?,"url":remote.url});
+                *slot = Some(remote);
+                return Ok(result);
+            }
+            "remoteStop" => {
+                state.remote.lock().unwrap().take();
+                return Ok(Value::Null);
+            }
+            "remoteState" => {
+                let slot = state.remote.lock().unwrap();
+                let active = slot
+                    .as_ref()
+                    .is_some_and(|remote| remote.update(args.clone()));
+                return Ok(json!(active));
+            }
             "cancelPair" => {
                 if let Some(pair) = state.pair.lock().unwrap().take() {
                     pair.store(true, Ordering::Relaxed);

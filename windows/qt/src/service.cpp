@@ -5,11 +5,32 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QNetworkInterface>
 #include <QNetworkRequest>
 #include <QStandardPaths>
+
+bool Service::localFileExists(const QUrl &file) const {
+    return file.isLocalFile() && QFileInfo(file.toLocalFile()).isFile();
+}
+
+QStringList Service::localAddresses() const {
+    QStringList addresses;
+    for (const auto &iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || flags.testFlag(QNetworkInterface::IsLoopBack)) continue;
+        for (const auto &entry : iface.addressEntries()) {
+            const auto ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol || (!ip.isPrivateUse() && !ip.isLinkLocal())) continue;
+            addresses.append(ip.toString());
+        }
+    }
+    addresses.removeDuplicates();
+    return addresses;
+}
 
 Service::Service(QObject *parent) : QObject(parent) {
     const auto path = QCoreApplication::applicationDirPath();

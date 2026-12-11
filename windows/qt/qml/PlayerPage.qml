@@ -16,6 +16,10 @@ Item {
     property bool resolving: false
     property bool localFile: false
     property string localName: ""
+    property string videoUrl: ""
+    property string videoReferer: ""
+    property bool auditionWasPaused: false
+    property real auditionPosition: 0
     property var playback: null
     property int episodeIndex: 0
     property int group: 0
@@ -187,17 +191,65 @@ Item {
         hintTimer.restart()
         setControls()
     }
-    function openTitle(details,index) {
+    function remoteState() {
+        return {active:visible,ready:visible && engine.ready && !comparison.opened,paused:engine.paused,
+            title:titleLabel,episode:episode?.number || "",volume:Math.round(engine.volume),
+            position:visible ? engine.position : 0,duration:visible ? engine.duration : 0,
+            previous:episodeIndex>0,next:episodeIndex+1<(playback?.episodes.length || 0)}
+    }
+    function remoteCommand(command) {
+        if(!visible || !engine.ready || comparison.opened) return
+        switch(command) {
+        case "toggle": engine.toggle();setControls();break
+        case "back": seekTo(engine.position-seekStep,true);break
+        case "forward": seekTo(engine.position+seekStep,true);break
+        case "previous": adjacent(-1);break
+        case "next": adjacent(1);break
+        case "quieter": adjustVolume(-5);break
+        case "louder": adjustVolume(5);break
+        case "fullscreen": toggleFullscreen();break
+        }
+    }
+    function compareVoices() {
+        if(!engine.ready || !group || !selected || choices.length<2) return
+        auditionPosition=engine.position
+        auditionWasPaused=engine.paused
+        engine.setPaused(true)
+        comparison.at=Math.max(0,Math.min(auditionPosition,engine.duration-10))
+        comparison.open()
+    }
+    function sessionCheckpoint() {
+        if(!visible) return null
+        const layout={mini:docked,full:full,position:Math.floor(engine.ready ? engine.position : resumePosition)}
+        if(localFile) return videoUrl ? Object.assign(layout,{file:videoUrl}) : null
+        if(!episode) return null
+        return Object.assign(layout,{title:playback.title,id:episode.id,number:episode.number,quality:qualityWanted})
+    }
+    function restoreEpisode(details,checkpoint) {
+        let index=details.episodes.findIndex(row=>row.id===checkpoint.id)
+        if(index<0) {
+            const similar=details.episodes.filter(row=>row.number===checkpoint.number)
+            if(similar.length===1) index=details.episodes.indexOf(similar[0])
+        }
+        if(index<0) {host.toast("Серия из прошлого сеанса недоступна");return}
+        openTitle(details,index,checkpoint)
+        restorePlayerLayout(checkpoint)
+    }
+    function restorePlayerLayout(checkpoint) {
+        if(checkpoint.mini) collapse()
+        else if(checkpoint.full && !full) toggleFullscreen()
+    }
+    function openTitle(details,index,checkpoint) {
         save(false)
         engine.stop()
         if (playback?.title.key !== details.title.key) pinned = null
         localFile = false
         playback = details
-        qualityWanted = host.library.quality || 0
+        qualityWanted = checkpoint?.quality ?? (host.library.quality || 0)
         mode = "window"
-        openEpisode(index, episodeStart(details.episodes[index]), false)
+        openEpisode(index, checkpoint?.position ?? episodeStart(details.episodes[index]), !!checkpoint, !!checkpoint)
     }
-    function openFile(filename) {
+    function openFile(filename,checkpoint) {
         save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
         raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop(); communityMarkers=[]; pinned=null
         mode = "window"; localFile = true; playback = null; seekOrigin=-1
@@ -205,10 +257,13 @@ Item {
         selected = null; streamSet = null; resolving = false
         message = ""; setControls()
         preparePlayback()
-        engine.load(filename.toString(),"",0,false,[])
+        videoUrl=filename.toString();videoReferer=""
+        resumePosition=checkpoint?.position || 0
+        engine.load(videoUrl,"",resumePosition,!!checkpoint,[])
+        if(checkpoint) restorePlayerLayout(checkpoint)
     }
     function episodeStart(item) { return Math.max(0,(item.position || 0)-host.preferences.resumeBack) }
-    function openEpisode(index, start, paused) {
+    function openEpisode(index, start, paused, restorePosition) {
         if (!playback || index < 0 || index >= playback.episodes.length) return
         save(false)
         preparePlayback()
@@ -217,8 +272,9 @@ Item {
         communityMarkers=[]; openingSkipped=false; endingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
         episodeIndex=index; group=0; pendingGroup=0; incomingChoices=[]
         selected=null; choices=[]; streamSet=null; supplementsDone=false
+        videoUrl="";videoReferer=""
         resetRace(!pinned)
-        resumePosition = episode.finished ? 0 : (start || 0)
+        resumePosition = episode.finished && !restorePosition ? 0 : (start || 0)
         resumePaused = !!paused
         engine.stop()
         setControls(); message=""; resolving=true
@@ -324,7 +380,7 @@ Item {
         resetRace(false)
         selected=null
         resumePosition=position; resumePaused=paused
-        engine.stop(); streamSet=null; mirror=0
+        engine.stop(); streamSet=null; mirror=0;videoUrl=""
         message=""
         resolveCandidate(choice,token)
     }
@@ -341,7 +397,8 @@ Item {
         message=""; resumePosition=position;resumePaused=paused
         attemptStart=position
         resumeForAttempt=true
-        engine.load(activeMirror.url,activeMirror.referer || "",position,paused,streamSet.subtitles)
+        videoUrl=activeMirror.url;videoReferer=activeMirror.referer || ""
+        engine.load(videoUrl,videoReferer,position,paused,streamSet.subtitles)
         loadDeadline.restart()
     }
     function attemptRecovery(error) {
@@ -402,7 +459,7 @@ Item {
         if (chooser.opened) chooser.close()
         ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
         mode="closed";singleClick.stop();engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
-        sleepMinutes=0;stopAfterEpisode=false
+        sleepMinutes=0;stopAfterEpisode=false;videoUrl="";videoReferer=""
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
     }
     function toggleFullscreen() {
@@ -483,11 +540,13 @@ Item {
             return choices.filter(c=>c.source===browseSource && c.balancer===browseBalancer).map(c=>({
                 value:c,title:c.dub,extra:c.provider+" · "+c.balancer,checked:c.index===stagedChoice?.index}))
         case "Настройки плеера":
-            return [{value:"Качество",title:"Качество видео",extra:streamSet ? (activeQuality ? activeQuality+"p" : "Авто") : ""},
+            return [{value:"Сравнение",title:"Сравнить озвучки"},
+                {value:"Качество",title:"Качество видео",extra:streamSet ? (activeQuality ? activeQuality+"p" : "Авто") : ""},
                 {value:"Скорость",title:"Скорость",extra:engine.speed+"×"},
                 {value:"Отмена перемотки",title:"Вернуться к "+host.time(seekOrigin)},
                 {value:"Субтитры",title:"Субтитры",extra:engine.subtitles?"Включены":"Выключены"},
                 {value:"Следующая аудиодорожка",title:"Следующая аудиодорожка"},
+                {value:"Пульт",title:"Пульт с телефона"},
                 {value:"Синхронизация дорожек",title:"Синхронизация дорожек"},
                 {value:"Кадр",title:"Сохранить кадр",extra:"PNG"},
                 {value:"Кадрирование",title:"Пропорции кадра"},
@@ -497,7 +556,8 @@ Item {
                 {value:"Сведения о воспроизведении",title:"Сведения о воспроизведении"},
                 {value:"Заполнение",title:fill?"Вписать видео":"Заполнить экран"},
                 {value:"Таймер сна",title:"Таймер сна",extra:sleepMinutes?sleepMinutes+" мин":"Выключен"}]
-                .filter(row => row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1
+                .filter(row => row.value==="Сравнение" ? engine.ready && !!selected && choices.length>1
+                    : row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1
                     : row.value==="Отмена перемотки" ? seekOrigin>=0 : true)
         case "Сведения о воспроизведении": {
             const info=engine.streamInfo
@@ -535,6 +595,8 @@ Item {
         if (pane==="Сведения о воспроизведении") return
         if (pane === "Поток") { browse(value); return }
         if (pane === "Настройки плеера") {
+            if(value==="Пульт"){chooser.close();host.openRemote();return}
+            if(value==="Сравнение"){chooser.close();compareVoices();return}
             if(value==="Следующая аудиодорожка"){engine.nextAudio();chooser.close();return}
             if(value==="Кадр"){chooser.close();if(engine.ready)capturePicker.open();return}
             if(value==="Отмена перемотки") {chooser.close();undoSeek();return}
@@ -584,25 +646,36 @@ Item {
 
     FileDialog {id:subtitlePicker;title:"Открыть субтитры";nameFilters:["Субтитры (*.srt *.ass *.ssa *.vtt *.sub)","Все файлы (*)"];onAccepted:engine.addSubtitle(selectedFile)}
     FileDialog {id:capturePicker;title:"Сохранить кадр";fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"];onAccepted:engine.capture(selectedFile)}
-    Shortcut {sequence:"Shift+Left";enabled:mode==="window"&&!chooser.opened && engine.paused;onActivated:engine.stepFrame(true)}
-    Shortcut {sequence:"Shift+Right";enabled:mode==="window"&&!chooser.opened && engine.paused;onActivated:engine.stepFrame(false)}
-    Shortcut {sequence:"Ctrl+I";enabled:mode==="window"&&!chooser.opened;onActivated:pick("Сведения о воспроизведении")}
-    Shortcut {sequence:"Home";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(0,true)}
-    Shortcut {sequence:"End";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(Math.max(0,engine.duration-15),true)}
-    Shortcut {sequence:"Alt+Left";enabled:mode==="window"&&!chooser.opened;onActivated:adjacent(-1)}
-    Shortcut {sequence:"Alt+Right";enabled:mode==="window"&&!chooser.opened;onActivated:adjacent(1)}
-    Shortcut {sequence:"M";enabled:mode==="window"&&!chooser.opened;onActivated:toggleSound()}
-    Shortcut {sequence:"S";enabled:mode==="window"&&!!marker&&!chooser.opened;onActivated:skipMarker()}
-    Shortcut {sequence:"Space";enabled:mode==="window"&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
-    Shortcut {sequence:"Left";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(engine.position-seekStep,true)}
-    Shortcut {sequence:"Right";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(engine.position+seekStep,true)}
-    Shortcut {sequence:"Ctrl+Z";enabled:mode==="window"&&!chooser.opened&&seekOrigin>=0;onActivated:undoSeek()}
-    Shortcut {sequence:"Up";enabled:mode==="window"&&!chooser.opened;onActivated:adjustVolume(5)}
-    Shortcut {sequence:"Down";enabled:mode==="window"&&!chooser.opened;onActivated:adjustVolume(-5)}
-    Shortcut {sequence:"Ctrl+Up";enabled:mode==="window"&&!chooser.opened;onActivated:adjustSpeed(.25)}
-    Shortcut {sequence:"Ctrl+Down";enabled:mode==="window"&&!chooser.opened;onActivated:adjustSpeed(-.25)}
-    Shortcut {sequences:["F","F11"];enabled:mode==="window"&&!chooser.opened;onActivated:toggleFullscreen()}
-    Shortcut {sequence:"Escape";enabled:mode==="window"&&!chooser.opened;onActivated:{if (full) toggleFullscreen();else if (!docked) collapse();else close()}}
+    VoiceComparison {
+        id:comparison
+        host:screen.host;choices:screen.choices;initialChoice:screen.selected;episodeGroup:screen.group;volume:engine.volume
+        onFinished:choice=>{
+            if(choice && choice.index!==screen.selected?.index)
+                chooseManually(choice,auditionPosition,auditionWasPaused)
+            else engine.setPaused(auditionWasPaused)
+            setControls()
+        }
+    }
+    Shortcut {sequence:"Shift+Left";enabled:mode==="window"&&!chooser.opened && !comparison.opened && engine.paused;onActivated:engine.stepFrame(true)}
+    Shortcut {sequence:"Shift+Right";enabled:mode==="window"&&!chooser.opened && !comparison.opened && engine.paused;onActivated:engine.stepFrame(false)}
+    Shortcut {sequence:"Ctrl+I";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:pick("Сведения о воспроизведении")}
+    Shortcut {sequence:"Ctrl+Shift+A";enabled:mode==="window" && !chooser.opened && !comparison.opened && engine.ready && choices.length>1;onActivated:compareVoices()}
+    Shortcut {sequence:"Home";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:seekTo(0,true)}
+    Shortcut {sequence:"End";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:seekTo(Math.max(0,engine.duration-15),true)}
+    Shortcut {sequence:"Alt+Left";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjacent(-1)}
+    Shortcut {sequence:"Alt+Right";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjacent(1)}
+    Shortcut {sequence:"M";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:toggleSound()}
+    Shortcut {sequence:"S";enabled:mode==="window"&&!!marker&&!chooser.opened && !comparison.opened;onActivated:skipMarker()}
+    Shortcut {sequence:"Space";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:{engine.toggle();setControls()}}
+    Shortcut {sequence:"Left";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:seekTo(engine.position-seekStep,true)}
+    Shortcut {sequence:"Right";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:seekTo(engine.position+seekStep,true)}
+    Shortcut {sequence:"Ctrl+Z";enabled:mode==="window"&&!chooser.opened && !comparison.opened&&seekOrigin>=0;onActivated:undoSeek()}
+    Shortcut {sequence:"Up";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjustVolume(5)}
+    Shortcut {sequence:"Down";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjustVolume(-5)}
+    Shortcut {sequence:"Ctrl+Up";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjustSpeed(.25)}
+    Shortcut {sequence:"Ctrl+Down";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:adjustSpeed(-.25)}
+    Shortcut {sequences:["F","F11"];enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:toggleFullscreen()}
+    Shortcut {sequence:"Escape";enabled:mode==="window"&&!chooser.opened && !comparison.opened;onActivated:{if (full) toggleFullscreen();else if (!docked) collapse();else close()}}
 
     Rectangle {
         anchors.fill: parent; radius: docked ? 15 : 0; color: "#0d0d10"; clip: true
@@ -805,8 +878,25 @@ Item {
                                     live:false
                                     onPressedChanged:if(!pressed && engine.ready) seekTo(value,true)
                                     onMoved:if(!pressed) seekTo(value,true)
-                                    ToolTip.visible: pressed
+                                    HoverHandler {id:timelineHover;enabled:timeline.enabled}
+                                    readonly property real previewTime: pressed ? value :
+                                        Math.max(0,Math.min(1,(timelineHover.point.position.x-leftPadding)/Math.max(1,availableWidth)))*to
+                                    readonly property bool wantPreview: enabled && (pressed || timelineHover.hovered)
+                                        && !!videoUrl && host.preferences.timelinePreview && !comparison.opened && !chooser.opened
+                                    ToolTip.visible: pressed && !wantPreview
                                     ToolTip.text: host.time(value)
+                                    Timer {id:releasePreview;interval:3500}
+                                    onWantPreviewChanged:if(wantPreview) releasePreview.stop();else releasePreview.restart()
+                                    Loader {
+                                        active:timeline.wantPreview || releasePreview.running
+                                        visible:timeline.wantPreview
+                                        z:8
+                                        x:Math.max(0,Math.min(timeline.width-width,timeline.previewTime/timeline.to*timeline.width-width/2))
+                                        y:-height-9
+                                        sourceComponent:TimelinePreview {
+                                            host:screen.host;url:screen.videoUrl;referer:screen.videoReferer;targetTime:timeline.previewTime
+                                        }
+                                    }
                                     background:Rectangle {
                                         x: timeline.leftPadding
                                         y: timeline.topPadding+(timeline.availableHeight-height)/2
@@ -977,6 +1067,10 @@ Item {
                 Layout.fillWidth:true;visible:pane==="Поток" && !!stagedChoice
                 text:[stagedChoice?.provider,stagedChoice?.balancer,stagedChoice?.dub].filter(Boolean).join("  ·  ")
                 color:gray;font.pixelSize:12;elide:Text.ElideRight
+            }
+            FilmButton {
+                text:"Сравнить озвучки";visible:pane==="Поток" && streamTab==="Озвучка" && engine.ready && choices.length>1
+                onClicked:{chooser.close();compareVoices()}
             }
             RowLayout {
                 Layout.fillWidth:true;visible:pane==="Поток"

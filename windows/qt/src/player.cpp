@@ -1,6 +1,8 @@
 #include "player.hpp"
 
 #include <QCoreApplication>
+#include <QBuffer>
+#include <QImage>
 #include <QLibrary>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
@@ -147,12 +149,12 @@ void Player::eventWake(void *context) {
     QMetaObject::invokeMethod(player, &Player::events, Qt::QueuedConnection);
 }
 
-void Player::command(const QList<QByteArray> &values) {
+void Player::command(const QList<QByteArray> &values, quint64 reply) {
     if (!session) return;
     QList<const char *> ptr;
     for (const auto &value : values) ptr.append(value.constData());
     ptr.append(nullptr);
-    session->command_async(session->handle, 0, ptr.data());
+    session->command_async(session->handle, reply, ptr.data());
 }
 void Player::property(const char *name, const QByteArray &value) {
     command({"set", name, value});
@@ -201,7 +203,18 @@ void Player::stop() {
 }
 void Player::toggle() {
     if (!isReady) return;
-    property("pause", isPaused ? "no" : "yes");
+    setPaused(!isPaused);
+}
+void Player::setPaused(bool paused) {
+    property("pause", paused ? "yes" : "no");
+}
+void Player::setAuxiliary(const QString &mode) {
+    const bool thumbnail = mode == "preview";
+    property("aid", thumbnail ? "no" : "auto");
+    property("vid", thumbnail ? "auto" : "no");
+    property("demuxer-readahead-secs", "2");
+    property("demuxer-max-bytes", "12582912");
+    property("demuxer-max-back-bytes", "4194304");
 }
 void Player::seek(double value) {
     if (isReady && std::isfinite(value))
@@ -254,6 +267,36 @@ void Player::stepFrame(bool backwards) {
 void Player::capture(const QUrl &file) {
     if (isReady && file.isLocalFile()) command({"screenshot-to-file",file.toLocalFile().toUtf8(),"video"});
 }
+void Player::requestPreview(int ticket) {
+    if (isReady && ticket > 0) command({"screenshot-raw", "video"}, quint64(ticket));
+}
+
+static QString previewImage(const mpv_node &result) {
+    if (result.format != MPV_FORMAT_NODE_MAP || !result.u.list) return {};
+    const auto *fields = result.u.list;
+    qint64 width = 0, height = 0, stride = 0;
+    const mpv_byte_array *pixels = nullptr;
+    QByteArray format;
+    for (int i = 0; i < fields->num; ++i) {
+        const QByteArray key(fields->keys[i]);
+        const auto &value = fields->values[i];
+        if (value.format == MPV_FORMAT_INT64) {
+            if (key == "w") width = value.u.int64;
+            else if (key == "h") height = value.u.int64;
+            else if (key == "stride") stride = value.u.int64;
+        } else if (key == "format" && value.format == MPV_FORMAT_STRING) format = value.u.string;
+        else if (key == "data" && value.format == MPV_FORMAT_BYTE_ARRAY) pixels = value.u.ba;
+    }
+    if (!pixels || !pixels->data || width < 1 || height < 1 || width > 16384 || height > 16384
+        || stride < width*4 || stride > 262144 || quint64(stride*height) > pixels->size
+        || (format != "bgr0" && format != "bgra")) return {};
+    const QImage frame(static_cast<const uchar *>(pixels->data), int(width), int(height), stride, QImage::Format_RGB32);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    if (!frame.scaled(176, 100, Qt::KeepAspectRatio, Qt::FastTransformation).save(&buffer, "JPEG", 78)) return {};
+    return "data:image/jpeg;base64," + QString::fromLatin1(bytes.toBase64());
+}
 void Player::setFill(bool fill) { property("panscan", fill ? "1" : "0"); }
 void Player::setPicture(int brightness, int contrast, int saturation) {
     property("brightness", QByteArray::number(std::clamp(brightness,-100,100)));
@@ -287,6 +330,9 @@ void Player::events() {
             } else if (endedFile->reason == MPV_END_FILE_REASON_EOF) {
                 emit ended();
             }
+        } else if (event->event_id == MPV_EVENT_COMMAND_REPLY && event->reply_userdata > 0) {
+            const auto *reply = static_cast<mpv_event_command *>(event->data);
+            emit previewAvailable(int(event->reply_userdata), event->error < 0 || !reply ? QString{} : previewImage(reply->result));
         } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             auto *data = static_cast<mpv_event_property *>(event->data);
             if (!data) continue;

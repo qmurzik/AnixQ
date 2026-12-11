@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пульт AnixQ</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' wss://public.cloud.shiftr.io; base-uri 'none'; form-action 'none'">
+<style>
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101015; color: #fff; }
+body { margin: 0; padding: 24px; }
+main { max-width: 470px; margin: auto; }
+h1 { margin: 12px 0 24px; font-size: 30px; }
+#title { font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }
+#status, #clock { color: #c8c0ce; }
+progress { width: 100%; accent-color: #ff6b95; }
+.controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+button { min-height: 54px; border: 1px solid #49414f; border-radius: 12px; background: #25212a; color: #fff; font: inherit; }
+button:focus-visible { outline: 2px solid #ff6b95; outline-offset: 2px; }
+button:disabled { opacity: .46; }
+#toggle { grid-column: span 2; background: #ff6b95; color: #1b1018; font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+<h1>Пульт AnixQ</h1>
+<p id="title" aria-live="polite"></p>
+<p id="status" role="status">Подключение к компьютеру…</p>
+<progress id="progress" max="1" value="0" aria-label="Прогресс серии"></progress>
+<p id="clock"></p>
+<div class="controls">
+<button id="toggle" data-command="toggle" disabled>Пауза</button>
+<button data-command="back" disabled>Назад</button>
+<button data-command="forward" disabled>Вперёд</button>
+<button data-command="previous" disabled>Предыдущая серия</button>
+<button data-command="next" disabled>Следующая серия</button>
+<button data-command="quieter" disabled>Тише</button>
+<button data-command="louder" disabled>Громче</button>
+<button data-command="fullscreen" disabled>Полный экран</button>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const buttons = document.querySelectorAll('button[data-command]');
+const time = value => {
+    const seconds = Math.max(0, Math.floor(value || 0));
+    return Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2, '0');
+};
+function render(state) {
+    byId('title').textContent = state.title || '';
+    byId('status').textContent = state.active ? [state.episode ? 'Серия ' + state.episode : '', state.ready ? 'Громкость ' + state.volume + '%' : 'Загрузка…'].filter(Boolean).join(' · ') : 'Откройте видео на компьютере';
+    byId('toggle').textContent = state.paused ? 'Воспроизвести' : 'Пауза';
+    byId('clock').textContent = state.duration ? time(state.position) + ' / ' + time(state.duration) : '';
+    byId('progress').max = state.duration || 1;
+    byId('progress').value = state.position || 0;
+    for (const button of buttons) {
+        const command = button.dataset.command;
+        button.disabled = !state.ready || (command === 'previous' && !state.previous) || (command === 'next' && !state.next);
+    }
+}
+function disconnected(message) {
+    byId('status').textContent = message;
+    for (const button of buttons) button.disabled = true;
+}
+function startLocal() {
+    async function refresh() {
+        try {
+            const response = await fetch('state', { signal: AbortSignal.timeout(3000) });
+            if (!response.ok) throw new Error();
+            render(await response.json());
+        } catch {
+            disconnected('Связь потеряна. Проверьте Wi-Fi или отсканируйте новый QR-код.');
+        } finally {
+            setTimeout(refresh, document.hidden ? 4000 : 900);
+        }
+    }
+    for (const button of buttons) button.onclick = async () => {
+        try {
+            const response = await fetch('command/' + button.dataset.command, {method: 'POST', signal: AbortSignal.timeout(3000)});
+            if (!response.ok) throw new Error();
+        } catch { byId('status').textContent = 'Команда не отправлена'; }
+    };
+    refresh();
+}
+const encode = new TextEncoder();
+const decode = new TextDecoder();
+function hex(bytes) { return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''); }
+function from64(text) { return Uint8Array.from(atob(text), ch => ch.charCodeAt(0)); }
+function mqttString(value) {
+    const bytes = encode.encode(value);
+    return [bytes.length >>> 8, bytes.length & 255, ...bytes];
+}
+function packet(type, body) {
+    let length = body.length;
+    const prefix = [type];
+    do {
+        const next = length & 127;
+        length >>>= 7;
+        prefix.push(next | (length ? 128 : 0));
+    } while (length);
+    return Uint8Array.from([...prefix, ...body]);
+}
+function *unpack(bytes) {
+    let cursor = 0;
+    while (cursor < bytes.length) {
+        const type = bytes[cursor++];
+        let length = 0;
+        for (let shift = 0; ; shift += 7) {
+            if (cursor >= bytes.length || shift > 21) return;
+            const byte = bytes[cursor++];
+            length |= (byte & 127) << shift;
+            if (!(byte & 128)) break;
+        }
+        if (cursor + length > bytes.length) return;
+        yield [type, bytes.subarray(cursor, cursor + length)];
+        cursor += length;
+    }
+}
+async function startInternet(params) {
+    const channel = params.get('c') || '';
+    const secret = params.get('k') || '';
+    if (!/^[0-9a-f]{32}$/.test(channel) || !/^[A-Za-z0-9_-]{43}$/.test(secret) || !crypto.subtle) {
+        disconnected('Откройте ссылку из QR-кода в AnixQ на компьютере.');
+        return;
+    }
+    const key = await crypto.subtle.importKey('raw', from64(secret.replace(/-/g,'+').replace(/_/g,'/')), 'AES-GCM', false, ['encrypt','decrypt']);
+    const cmdTopic = 'anixq/windows-remote/' + channel + '/cmd';
+    const stateTopic = 'anixq/windows-remote/' + channel + '/state';
+    let socket, challenge = '', lastSeen = 0, lastPacket = 0, closed = false, queue = Promise.resolve();
+    function connect() {
+        if (closed) return;
+        const ws = new WebSocket('wss://public.cloud.shiftr.io/', 'mqtt');
+        socket = ws;
+        ws.binaryType = 'arraybuffer';
+        challenge = '';
+        lastSeen = 0;
+        lastPacket = performance.now();
+        disconnected('Подключение к компьютеру…');
+        const heartbeat = setInterval(() => {
+            if (performance.now() - lastPacket > 34000) ws.close();
+            else if (ws.readyState === WebSocket.OPEN) ws.send(packet(0xc0, []));
+        }, 12000);
+        ws.onopen = () => ws.send(packet(0x10, [
+            ...mqttString('MQTT'), 4, 0xc2, 0, 30,
+            ...mqttString('anixq-web-' + hex(crypto.getRandomValues(new Uint8Array(10)))),
+            ...mqttString('public'), ...mqttString('public')
+        ]));
+        ws.onclose = () => {
+            clearInterval(heartbeat);
+            if (closed) return;
+            disconnected('Соединение прервано. Подключаемся снова…');
+            setTimeout(connect, 3000);
+        };
+        ws.onmessage = event => {
+            lastPacket = performance.now();
+            queue = queue.then(async () => {
+                if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+                for (const [type, body] of unpack(new Uint8Array(event.data))) {
+                    if (type === 0x20 && body[1] === 0) {
+                        ws.send(packet(0x82, [0, 1, ...mqttString(stateTopic), 0]));
+                    } else if (type === 0x90 && body[2] !== 0) {
+                        ws.close();
+                    } else if (type === 0x30 && body.length >= 2 && body.length <= 8192) {
+                        const length = body[0] * 256 + body[1];
+                        if (decode.decode(body.subarray(2, 2 + length)) !== stateTopic) continue;
+                        const bytes = from64(decode.decode(body.subarray(2 + length)));
+                        const state = JSON.parse(decode.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12)}, key, bytes.subarray(12))));
+                        if (socket !== ws || ws.readyState !== WebSocket.OPEN || !/^[0-9a-f]{32}$/.test(state.challenge || '')) continue;
+                        if (state.kind === 'closed') {
+                            if (state.challenge !== challenge) continue;
+                            closed = true;
+                            disconnected('Пульт отключён на компьютере. Отсканируйте новый QR-код.');
+                            ws.close();
+                        } else if (state.kind === 'state' && state.playback) {
+                            challenge = state.challenge;
+                            lastSeen = performance.now();
+                            render(state.playback);
+                        }
+                    }
+                }
+            }).catch(() => { /* Ignore unauthenticated messages from the relay. */ });
+        };
+    }
+    for (const button of buttons) button.onclick = async () => {
+        const ws = socket;
+        const activeChallenge = challenge;
+        if (!activeChallenge || ws?.readyState !== WebSocket.OPEN || performance.now() - lastSeen > 12000) return;
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        try {
+            const command = {kind:'command', challenge:activeChallenge, id:hex(crypto.getRandomValues(new Uint8Array(16))), cmd:button.dataset.command};
+            const data = await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},key,encode.encode(JSON.stringify(command)));
+            if (ws !== socket || activeChallenge !== challenge || ws.readyState !== WebSocket.OPEN) return;
+            const sealed = btoa(String.fromCharCode(...nonce,...new Uint8Array(data)));
+            ws.send(packet(0x30,[...mqttString(cmdTopic), ...encode.encode(sealed)]));
+        } catch { disconnected('Команда не отправлена.'); }
+    };
+    setInterval(() => {
+        if (!closed && socket?.readyState === WebSocket.OPEN && performance.now() - lastSeen > 12000) {
+            challenge = '';
+            disconnected('Ждём ответ от AnixQ. Проверьте, открыт ли пульт на компьютере.');
+        }
+    }, 1000);
+    connect();
+}
+if (location.protocol === 'http:' && !location.hash) startLocal();
+else startInternet(new URLSearchParams(location.hash.slice(1))).catch(() => disconnected('Не удалось открыть пульт. Отсканируйте новый QR-код.'));
+</script>
+</body>
+</html>

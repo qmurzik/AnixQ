@@ -12,6 +12,7 @@
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QQuickStyle>
+#include <QStyleHints>
 #include <QSurfaceFormat>
 
 int main(int argc, char **argv) {
@@ -22,10 +23,14 @@ int main(int argc, char **argv) {
     app.setWindowIcon(QIcon(":/anixq.png"));
     app.setOrganizationName("QMods");
     app.setApplicationVersion(ANIXQ_VERSION);
+    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
     QPalette palette;
     palette.setColor(QPalette::Window, QColor("#18181b"));
     palette.setColor(QPalette::Base, QColor("#18181b"));
     palette.setColor(QPalette::Button, QColor("#252328"));
+    palette.setColor(QPalette::Mid, QColor("#423947"));
+    palette.setColor(QPalette::Dark, QColor("#bdb4c4"));
+    palette.setColor(QPalette::PlaceholderText, QColor("#ada6b3"));
     palette.setColor(QPalette::WindowText, QColor("#ffffff"));
     palette.setColor(QPalette::ButtonText, QColor("#ffffff"));
     palette.setColor(QPalette::Text, QColor("#ffffff"));

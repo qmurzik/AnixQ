@@ -122,6 +122,11 @@ pub struct Detail {
     pub issue: Option<String>,
 }
 
+pub struct ShelfEntry {
+    pub title: Title,
+    pub relation: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Accounts {
     pub github: Option<Github>,
@@ -626,7 +631,18 @@ impl Services {
         );
         ensure!(seed.id > 0, "Некорректный ID");
         let row = self.detail_row(&seed)?;
-        let title = title_of(seed.source, &row).unwrap_or(seed);
+        let title = match title_of(seed.source, &row) {
+            Some(mut title) => {
+                if title.source == Source::AnimeLib
+                    && title.id == seed.id
+                    && row["shikimori_href"].is_null()
+                {
+                    title.shiki = seed.shiki;
+                }
+                title
+            }
+            None => seed,
+        };
         let result = match title.source {
             Source::AnimeGo => unreachable!("AnimeGO is a playback source"),
             Source::AnimeLib => self
@@ -646,6 +662,43 @@ impl Services {
             issue,
         })
     }
+
+    pub fn title_shelf(&self, title: &Title, shelf: &str) -> Result<Vec<ShelfEntry>> {
+        let al_path = match shelf {
+            "franchise" => None,
+            "related" => Some("relations"),
+            "similar" => Some("similar"),
+            _ => bail!("Неизвестный раздел тайтла"),
+        };
+        let anime_lib =
+            al_path.filter(|_| title.source == Source::AnimeLib && valid_slug(&title.slug));
+        if let Some(path) = anime_lib {
+            let result = self
+                .al(&format!("/anime/{}/{path}", title.slug), &[])
+                .and_then(|data| parse_title_shelf(title, shelf, Source::AnimeLib, &data["data"]));
+            match result {
+                Ok(items) if !items.is_empty() || title.shiki.is_none() => return Ok(items),
+                Err(error) if title.shiki.is_none() => return Err(error),
+                _ => {}
+            }
+        }
+        let Some(id) = title.shiki.filter(|id| *id > 0) else {
+            return Ok(vec![]);
+        };
+        let data = self.external(Source::Shiki, &format!("/api/animes/{id}/{shelf}"), &[])?;
+        parse_title_shelf(title, shelf, Source::Shiki, &data)
+    }
+
+    pub fn prefer_anime_lib(&self, title: Title) -> Title {
+        if title.source != Source::Shiki || title.shiki != Some(title.id) {
+            return title;
+        }
+        self.catalog(Source::AnimeLib, &title.name, 1)
+            .ok()
+            .and_then(|items| items.into_iter().find(|item| item.shiki == title.shiki))
+            .unwrap_or(title)
+    }
+
     pub fn choices(&self, title: &Title, episode: &Episode) -> Result<Vec<Choice>> {
         Ok(match title.source {
             Source::AnimeGo => self.anime_go_choices(title, episode)?,
@@ -1505,6 +1558,88 @@ fn valid_shiki_status(status: &str) -> bool {
     )
 }
 
+fn parse_title_shelf(
+    current: &Title,
+    shelf: &str,
+    source: Source,
+    data: &Value,
+) -> Result<Vec<ShelfEntry>> {
+    if shelf == "franchise" {
+        let mut seen = std::collections::HashSet::new();
+        let nodes = data["nodes"]
+            .as_array()
+            .context("Шикимори вернул неожиданный список частей")?;
+        let mut ordered: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| {
+                let kind = string(&node["kind"]);
+                if matches!(
+                    kind.as_str(),
+                    "Проморолик" | "Клип" | "Реклама" | "Манга" | "Ранобэ"
+                ) {
+                    return None;
+                }
+                let name = string(&node["name"]);
+                let image = string(&node["image_url"]);
+                let normalized = serde_json::json!({
+                    "id": node["id"], "name": name, "kind": kind,
+                    "image": {"original": if image.contains("/missing_") { "" } else { &image }}
+                });
+                let mut title = title_of(Source::Shiki, &normalized)?;
+                if !seen.insert(title.id) {
+                    return None;
+                }
+                title.year = number(&node["year"]).filter(|year| (1900..=2100).contains(year));
+                if current.shiki == title.shiki {
+                    title = current.clone();
+                }
+                let date = number(&node["date"])
+                    .filter(|date| *date > 0)
+                    .unwrap_or(i64::MAX);
+                Some((
+                    date,
+                    ShelfEntry {
+                        title,
+                        relation: kind,
+                    },
+                ))
+            })
+            .collect();
+        ordered.sort_by_key(|(date, entry)| (*date, entry.title.year, entry.title.id));
+        return Ok(if ordered.len() > 1 {
+            ordered.into_iter().map(|(_, entry)| entry).collect()
+        } else {
+            vec![]
+        });
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let entries = data
+        .as_array()
+        .context("Каталог вернул неожиданный список тайтлов")?;
+    Ok(entries
+        .iter()
+        .filter_map(|row| {
+            let (item, relation) = match (source, shelf) {
+                (Source::AnimeLib, "related") if row["media"]["model"] != "anime" => return None,
+                (Source::AnimeLib, _) => (&row["media"], string(&row["related_type"]["label"])),
+                (Source::Shiki, "related") => (&row["anime"], string(&row["relation_russian"])),
+                _ => (row, String::new()),
+            };
+            let title = title_of(source, item)?;
+            let key = title.key();
+            if key == current.key()
+                || (title.source == current.source && title.id == current.id)
+                || !seen.insert(key)
+            {
+                return None;
+            }
+            Some(ShelfEntry { title, relation })
+        })
+        .take(24)
+        .collect())
+}
+
 fn shiki_list_page(data: &Value) -> Result<Value> {
     use serde_json::json;
     let rows = data
@@ -1541,6 +1676,64 @@ mod shiki_list_tests {
         assert_eq!(list["items"][1]["watched"], 6);
         assert_eq!(list["items"][1]["total"], 12);
         assert_eq!(list["more"], false);
+    }
+}
+
+#[cfg(test)]
+mod title_shelf_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn franchise_keeps_release_order_and_the_current_catalog_entry() {
+        let current = title_of(
+            Source::AnimeLib,
+            &json!({
+                "id": 900, "slug_url": "900--season-3", "name": "Season 3",
+                "shikimori_href": "https://shikimori.io/animes/62542"
+            }),
+        )
+        .unwrap();
+        let nodes = json!({"nodes":[
+            {"id": 65037, "name": "Season 4", "kind": "TV Сериал", "date": 1796986526},
+            {"id": 62542, "name": "Season 3", "kind": "TV Сериал", "date": 1783371600},
+            {"id": 37105, "name": "Season 1", "kind": "TV Сериал", "date": 1531515600, "year": 2018},
+            {"id": 101, "name": "PV", "kind": "Проморолик", "date": 1500000000},
+            {"id": 59986, "name": "Season 2", "kind": "TV Сериал", "date": 1751922000},
+            {"id": 59986, "name": "Duplicate", "kind": "TV Сериал"}
+        ]});
+        let entries = parse_title_shelf(&current, "franchise", Source::Shiki, &nodes).unwrap();
+        let ids: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| entry.title.shiki)
+            .collect();
+        assert_eq!(ids, [37105, 59986, 62542, 65037]);
+        assert_eq!(entries[2].title.source, Source::AnimeLib);
+        assert_eq!(entries[2].title.id, 900);
+    }
+
+    #[test]
+    fn shelves_exclude_the_current_anime_manga_and_duplicates() {
+        let current = title_of(Source::Shiki, &json!({"id": 1, "name": "Current"})).unwrap();
+        let related = json!([
+            {"anime":{"id":1,"name":"Current"}},
+            {"manga":{"id":2,"name":"Adaptation"}},
+            {"anime":{"id":3,"name":"Next"},"relation_russian":"Продолжение"},
+            {"anime":{"id":3,"name":"Duplicate"}}
+        ]);
+        let entries = parse_title_shelf(&current, "related", Source::Shiki, &related).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].relation, "Продолжение");
+        assert_eq!(entries[0].title.id, 3);
+
+        let similar = json!([
+            {"media":{"id":8,"name":"Similar","slug_url":"8--similar"}},
+            {"media":{"id":8,"name":"Similar","slug_url":"8--similar"}},
+            {"media":{"id":9,"name":"Same title","slug_url":"9--same","shikimori_href":"/animes/1"}}
+        ]);
+        let entries = parse_title_shelf(&current, "similar", Source::AnimeLib, &similar).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title.id, 8);
     }
 }
 

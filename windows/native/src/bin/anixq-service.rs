@@ -344,6 +344,21 @@ impl State {
             "shikiStatus" => {
                 services.shiki_status(field(args, "id")?, &field::<String>(args, "status")?)
             }
+            "titleShelf" => {
+                let items = services
+                    .title_shelf(&field(args, "title")?, &field::<String>(args, "shelf")?)?;
+                Ok(json!(
+                    items
+                        .iter()
+                        .map(|entry| json!({
+                            "title": visible_title(&entry.title), "relation": entry.relation
+                        }))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "shelfTitle" => Ok(visible_title(
+                &services.prefer_anime_lib(field(args, "title")?),
+            )),
             "detail" => {
                 let title = services.detail(field(args, "title")?)?;
                 let library = state.library.lock().unwrap();

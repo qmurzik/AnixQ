@@ -15,9 +15,21 @@ ApplicationWindow {
     visible: true
     title: "AnixQ"
     color:desktopPreferences.highContrast?"#050507":"#09090b"
+    palette.window:surface
+    palette.base:surface
+    palette.button:desktopPreferences.highContrast?"#342e3b":"#27242c"
+    palette.alternateBase:"#252129"
+    palette.mid:"#463d4b"
+    palette.dark:muted
+    palette.light:"#493e4e"
+    palette.buttonText:ink
     palette.windowText:ink
     palette.text:ink
+    palette.placeholderText:muted
     palette.highlight:pink
+    palette.highlightedText:"#151019"
+    palette.toolTipBase:surface
+    palette.toolTipText:ink
     onWidthChanged:if(windowReady && visibility===Window.Windowed && !player.full && !cinema) geometryClock.restart()
     onHeightChanged:if(windowReady && visibility===Window.Windowed && !player.full && !cinema) geometryClock.restart()
     onVisibilityChanged:if(windowReady && !player.full && !cinema && (visibility===Window.Windowed || visibility===Window.Maximized))
@@ -130,6 +142,19 @@ ApplicationWindow {
     property double lastWriteSync: 0
     property bool syncScheduled: false
     property var detail: null
+    property var titleTrail: []
+    property var titleShelves: ({})
+    property var shelfErrors: ({})
+    readonly property var shelfSections: [{key:"franchise",name:"Порядок просмотра"},{key:"related",name:"Связанные"},{key:"similar",name:"Похожие тайтлы"}]
+    readonly property var franchiseCards: (titleShelves.franchise || []).map(entry=>{
+        if(!entry.title.shiki || entry.title.source!=="shiki") return entry
+        const catalogTitle=(titleShelves.related || []).find(row=>row.title.source==="animelib" && row.title.shiki===entry.title.shiki)
+        if(!catalogTitle) return entry
+        return {relation:entry.relation,title:Object.assign({},catalogTitle.title,{
+            cover:catalogTitle.title.cover || entry.title.cover,
+            year:catalogTitle.title.year || entry.title.year
+        })}
+    })
     property int detailRestore: 0
     property var seed: null
     property string detailError: ""
@@ -401,21 +426,58 @@ ApplicationWindow {
             Qt.callLater(()=>{if(!seed && tab===origin) browser.contentY=restore})
         }
         detail = null; seed = null; detailLoading = false; resumeWhenOpened = false
+        titleTrail=[];titleShelves=({});shelfErrors=({})
     }
-    function openTitle(item, resume) {
+    function fetchShelf(title, key, ticket) {
+        rpc("titleShelf",{title:title,shelf:key},(rows,error)=>{
+            if(ticket!==_detailId) return
+            titleShelves=Object.assign({},titleShelves,{[key]:rows || []})
+            shelfErrors=Object.assign({},shelfErrors,{[key]:!!error})
+        })
+    }
+    function backFromTitle() {
+        if(!titleTrail.length){clearTitle();return}
+        const previous=titleTrail[titleTrail.length-1]
+        titleTrail=titleTrail.slice(0,-1)
+        const ticket=++_detailId
+        seed=previous.seed;detail=previous.detail;detailError=previous.error;detailLoading=false
+        titleShelves=previous.shelves;shelfErrors=previous.shelfErrors
+        const title=detail?.title || seed
+        for(const section of shelfSections)
+            if(titleShelves[section.key]===undefined) fetchShelf(title,section.key,ticket)
+        Qt.callLater(()=>{if(ticket===_detailId) detailsScroll.contentY=previous.y})
+    }
+    function openShelfTitle(item) {
+        const preferAnimeLib=(detail?.title || seed).source==="animelib" && item.source==="shiki"
+        titleTrail=titleTrail.concat([{seed:seed,detail:detail,error:detailError,shelves:titleShelves,shelfErrors:shelfErrors,y:detailsScroll.contentY}])
+        openTitle(item,false,true,preferAnimeLib)
+    }
+    function openTitle(item, resume, keepTrail, preferAnimeLib) {
         if (!item) return
         if(!seed) detailRestore=browser.contentY
+        if(!keepTrail) titleTrail=[]
         unwatched=false; synopsisExpanded=false;episodeQuery=""
         seed = item; detail = null; detailError = ""; detailLoading = true; resumeWhenOpened = !!resume
+        titleShelves=({});shelfErrors=({})
         detailsScroll.contentY = 0
         const ticket = ++_detailId
-        rpc("detail", {title:item}, (data,error) => {
-            if (ticket !== _detailId) return
-            detailLoading = false
-            if (error) { detailError = error; return }
-            detail = data
-            if (resumeWhenOpened && detail.episodes.length) playSuggested()
-        })
+        function loadTitle(target, fallback) {
+            rpc("detail", {title:target}, (data,error) => {
+                if (ticket !== _detailId) return
+                if (error && fallback) {loadTitle(fallback);return}
+                detailLoading = false
+                detailError=error || ""
+                detail=data
+                const title=data?.title || target
+                for(const section of shelfSections) fetchShelf(title,section.key,ticket)
+                if (resumeWhenOpened && detail?.episodes.length) playSuggested()
+            })
+        }
+        if(preferAnimeLib) {
+            rpc("shelfTitle",{title:item},(data,error)=>{
+                if(ticket===_detailId) loadTitle(data || item,data?.source==="animelib"?item:null)
+            })
+        } else loadTitle(item)
     }
     function suggested() {
         if (!detail || !detail.episodes.length) return 0
@@ -503,16 +565,10 @@ ApplicationWindow {
         interval: 8000; repeat: true; running: desktopPreferences.heroRotation && !desktopPreferences.reduceMotion && tab === "home" && !seed && !heroHover.hovered && home.length > 1 && player.mode !== "window"
         onTriggered: shiftHero(1)
     }
-    Shortcut {
-        sequence: "Escape"
-        enabled: player.mode !== "window" && !settings.opened && !!seed
-        onActivated: clearTitle()
-    }
-
     Shortcut {sequence:"F10";enabled:!settings.opened && !help.opened && player.mode!=="window";onActivated:toggleCinema()}
-    Shortcut {sequence:"Escape";enabled:cinema && player.mode!=="window" && !settings.opened && !help.opened && !linkDialog.opened
-        && !cardMenu.opened && !shikiStatusMenu.opened;onActivated:seed ? clearTitle() : toggleCinema()}
-    Shortcut {sequence:"Alt+Backspace";enabled:!!seed && player.mode!=="window";onActivated:clearTitle()}
+    Shortcut {sequence:"Escape";enabled:(cinema || !!seed) && player.mode!=="window" && !settings.opened && !help.opened && !linkDialog.opened
+        && !cardMenu.opened && !shikiStatusMenu.opened && !bookMenu.opened;onActivated:seed ? backFromTitle() : toggleCinema()}
+    Shortcut {sequence:"Alt+Backspace";enabled:!!seed && player.mode!=="window";onActivated:backFromTitle()}
     Shortcut {sequence:"Ctrl+Shift+O";enabled:player.mode!=="window";onActivated:linkDialog.open()}
     Shortcut {sequence:"/";enabled:player.mode!=="window" && tab!=="search" && !settings.opened && !linkDialog.opened && !help.opened;onActivated:cinemaSearch()}
     Shortcut {sequence:"Ctrl+K";enabled:player.mode!=="window" && !settings.opened
@@ -856,7 +912,7 @@ ApplicationWindow {
             x:(detailsScroll.width-width)/2;width:Math.min(1600,detailsScroll.width-(compact?32:52));spacing:compact?12:17
             RowLayout {
                 height:63;width:parent.width
-                FilmButton {glyph:"back";text:"Назад";onClicked:clearTitle()}
+                FilmButton {glyph:"back";text:"Назад";onClicked:backFromTitle()}
                 Item {Layout.fillWidth:true}
                 FilmButton {text:"Скрыть из истории";visible:library.recent.some(row=>row.title.key===seed?.key);onClicked:updateLibrary("hideHistory",seed)}
                 FilmButton {glyph:"pin";round:true;text:isPinned(seed)?"Открепить":"Закрепить";chosen:isPinned(seed)
@@ -914,7 +970,7 @@ ApplicationWindow {
                 width:parent.width; color:"#ffa4bc"; wrapMode:Text.Wrap
                 text:detailError || detail?.issue || ""
             }
-            FilmButton { visible: !!detailError; text:"Повторить"; onClicked: openTitle(seed,false) }
+            FilmButton { visible: !!detailError; text:"Повторить"; onClicked: openTitle(seed,false,true) }
             Flow {
                 width:parent.width; spacing:8
                 Repeater {
@@ -980,6 +1036,24 @@ ApplicationWindow {
                 maximumLineCount:synopsisExpanded?2147483647:5;elide:Text.ElideRight
             }
             FilmButton {text:synopsisExpanded?"Свернуть описание":"Читать полностью";visible:synopsis.visible && (synopsis.truncated || synopsisExpanded);onClicked:synopsisExpanded=!synopsisExpanded}
+            Repeater {
+                model:shelfSections
+                TitleShelf {
+                    required property var modelData
+                    width:titleBody.width
+                    host:root
+                    heading:modelData.name
+                    entries:ordered ? franchiseCards : (titleShelves[modelData.key] || [])
+                    ordered:modelData.key==="franchise"
+                    currentKey:(detail?.title || seed)?.key || ""
+                    failed:!!shelfErrors[modelData.key]
+                    onOpenTitle:title=>root.openShelfTitle(title)
+                    onRetry:{
+                        shelfErrors=Object.assign({},shelfErrors,{[modelData.key]:false})
+                        fetchShelf(detail?.title || seed,modelData.key,_detailId)
+                    }
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@
 #include <QQuickFramebufferObject>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QUrl>
 #include <memory>
 
 struct MpvSession;
@@ -46,6 +47,17 @@ public:
     Q_INVOKABLE void setSpeed(double value);
     Q_INVOKABLE void toggleSubtitles();
     Q_INVOKABLE void nextSubtitle();
+    Q_INVOKABLE void nextAudio();
+    Q_INVOKABLE void addSubtitle(const QUrl &file);
+    Q_INVOKABLE void setSubtitleScale(int percent);
+    Q_INVOKABLE void setSubtitlePosition(int percent);
+    Q_INVOKABLE void setSubtitleDelay(double seconds);
+    Q_INVOKABLE void setAudioDelay(double seconds);
+    Q_INVOKABLE void setAspect(const QString &aspect);
+    Q_INVOKABLE void setRotation(int degrees);
+    Q_INVOKABLE void setCache(int seconds);
+    Q_INVOKABLE void stepFrame(bool backwards);
+    Q_INVOKABLE void capture(const QUrl &file);
     Q_INVOKABLE void setFill(bool fill);
     Q_INVOKABLE void setPicture(int brightness, int contrast, int saturation);
 signals:

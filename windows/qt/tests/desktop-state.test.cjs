@@ -5,8 +5,8 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../qml/DesktopState.js"), "utf8");
-const { mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions } = vm.runInNewContext(
-    script.replace(/^\.pragma library\s*/, "") + "\n({mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions})"
+const { mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle } = vm.runInNewContext(
+    script.replace(/^\.pragma library\s*/, "") + "\n({mergeTitles, readSearchHistory, recentQueries, libraryItems, episodeItems, preferredTitles, searchSuggestions, mergeRates, filterShiki, publicTitle})"
 );
 
 test("duplicates across catalogs and within a new page share one canonical title", () => {
@@ -62,4 +62,22 @@ test("library supports both alphabetical and timestamp ordering", () => {
     const b = { title: { name: "Beta" }, at: 2 };
     assert.deepEqual(Array.from(libraryItems([a,b], "", 0, "title")), [a,b]);
     assert.deepEqual(Array.from(libraryItems([a,b], "", 0, "recent")), [b,a]);
+});
+
+
+test("Shikimori merges a status change into the same title and sorts by progress", () => {
+    const initial={title:{key:"shiki:1",name:"One"},status:"planned",watched:0,total:12};
+    const updated={...initial,status:"watching",watched:9};
+    const other={title:{key:"shiki:2",name:"Two"},status:"watching",watched:3,total:12};
+    const rows=mergeRates([initial],[other,updated]);
+    assert.deepEqual(Array.from(filterShiki(rows,"watching","","progress")),[updated,other]);
+    assert.equal(filterShiki(rows,"planned","").length,0);
+});
+
+test("only title links on supported public provider hosts are accepted", () => {
+    assert.equal(publicTitle("https://anilib.me/ru/anime/41--name").slug,"41--name");
+    assert.equal(publicTitle("https://shikimori.io/animes/z55-title").id,55);
+    assert.equal(publicTitle("https://shikimori.io@invalid.example/animes/55"),null);
+    assert.equal(publicTitle("file:///C:/test.mp4"),null);
+    assert.equal(publicTitle("https://anilib.me/ru/anime/0--wrong"),null);
 });

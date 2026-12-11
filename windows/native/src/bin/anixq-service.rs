@@ -340,6 +340,10 @@ impl State {
                     services.browse(source, search, page, CatalogOptions { sort, status, kind })?;
                 Ok(json!(titles.iter().map(visible_title).collect::<Vec<_>>()))
             }
+            "shikiList" => services.shiki_list(field::<u32>(args, "page")?.clamp(1, 50)),
+            "shikiStatus" => {
+                services.shiki_status(field(args, "id")?, &field::<String>(args, "status")?)
+            }
             "detail" => {
                 let title = services.detail(field(args, "title")?)?;
                 let library = state.library.lock().unwrap();

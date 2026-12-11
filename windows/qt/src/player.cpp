@@ -221,6 +221,39 @@ void Player::setSpeed(double value) {
 }
 void Player::toggleSubtitles() { property("sub-visibility", subtitlesOn ? "no" : "yes"); }
 void Player::nextSubtitle() { command({"cycle", "sid"}); }
+void Player::nextAudio() { command({"cycle","aid"}); }
+void Player::addSubtitle(const QUrl &file) {
+    if (isReady && file.isLocalFile()) command({"sub-add",file.toLocalFile().toUtf8(),"select"});
+}
+void Player::setSubtitleScale(int percent) {
+    property("sub-scale",QByteArray::number(std::clamp(percent,50,175)/100.0));
+}
+void Player::setSubtitlePosition(int percent) {
+    property("sub-pos",QByteArray::number(std::clamp(percent,0,100)));
+}
+void Player::setSubtitleDelay(double seconds) {
+    property("sub-delay",QByteArray::number(std::clamp(seconds,-10.0,10.0)));
+}
+void Player::setAudioDelay(double seconds) {
+    property("audio-delay",QByteArray::number(std::clamp(seconds,-5.0,5.0)));
+}
+void Player::setAspect(const QString &aspect) {
+    if (aspect == "-1" || aspect == "4:3" || aspect == "16:9" || aspect == "21:9") {
+        property("video-aspect-override",aspect.toUtf8());
+    }
+}
+void Player::setRotation(int degrees) {
+    if (degrees >= 0 && degrees < 360 && degrees%90 == 0) property("video-rotate",QByteArray::number(degrees));
+}
+void Player::setCache(int seconds) {
+    property("demuxer-readahead-secs",QByteArray::number(std::clamp(seconds,8,35)));
+}
+void Player::stepFrame(bool backwards) {
+    if (isReady) command({backwards ? "frame-back-step" : "frame-step"});
+}
+void Player::capture(const QUrl &file) {
+    if (isReady && file.isLocalFile()) command({"screenshot-to-file",file.toLocalFile().toUtf8(),"video"});
+}
 void Player::setFill(bool fill) { property("panscan", fill ? "1" : "0"); }
 void Player::setPicture(int brightness, int contrast, int saturation) {
     property("brightness", QByteArray::number(std::clamp(brightness,-100,100)));

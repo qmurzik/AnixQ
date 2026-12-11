@@ -44,6 +44,8 @@ Canvas {
         case "restore": line([4,9,9,9,9,4]);line([15,4,15,9,20,9]);line([20,15,15,15,15,20]);line([9,20,9,15,4,15]);break
         case "settings": circle(12,12,4);for(let i=0;i<8;i++){const a=i*Math.PI/4;line([12+Math.cos(a)*7,12+Math.sin(a)*7,12+Math.cos(a)*10,12+Math.sin(a)*10])}break
         case "episodes": for(let y of [5,12,19]) {line([8,y,21,y]);c.fillRect(3,y-1,2,2)} break
+        case "external": line([14,4,20,4,20,10]);line([20,4,11,13]);line([10,5,4,5,4,20,19,20,19,14]);break
+        case "list": line([7,6,21,6]);line([7,12,21,12]);line([7,18,21,18]);c.fillRect(3,5,2,2);c.fillRect(3,11,2,2);c.fillRect(3,17,2,2);break
         case "up": line([4,15,12,7,20,15]);break
         case "pin": line([8,4,16,4,15,9,18,14,18,15,6,15,6,14,9,9,8,4]);line([12,15,12,21]);break
         case "refresh": c.beginPath();c.arc(12,12,7,.35,5.5);c.stroke();line([18,4,19,9,14,9]);break

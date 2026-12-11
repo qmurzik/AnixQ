@@ -68,3 +68,28 @@ function searchSuggestions(history, text) {
     const query=searchText(text)
     return history.filter(value=>!query || (searchText(value)!==query && searchText(value).includes(query))).slice(0,5)
 }
+
+function mergeRates(previous, incoming) {
+    const rows = new Map(previous.map(row=>[row.title.key,row]))
+    for (const row of incoming) rows.set(row.title.key,row)
+    return Array.from(rows.values())
+}
+
+function filterShiki(rows, status, query, order) {
+    const match=searchText(query)
+    const result=rows.filter(row=>(!status || row.status===status) &&
+        (!match || [row.title.name,row.title.original].some(name=>searchText(name).includes(match))))
+    if(order==="title") return result.sort((a,b)=>a.title.name.localeCompare(b.title.name))
+    if(order==="score") return result.sort((a,b)=>(b.score || 0)-(a.score || 0))
+    if(order==="progress") return result.sort((a,b)=>b.watched/Math.max(1,b.total)-a.watched/Math.max(1,a.total))
+    return result
+}
+
+function publicTitle(value) {
+    const text=String(value || "").trim()
+    const shiki=/^https?:\/\/(?:shikimori\.io|shikimori\.one)\/animes\/[a-z]?(\d+)(?:-[^/?#\s]+)?(?:[/?#].*)?$/i.exec(text)
+    if(shiki && Number(shiki[1])>0) return {source:"shiki",id:Number(shiki[1]),slug:shiki[1]}
+    const anime=/^https?:\/\/(?:anilib\.me|animelib\.me)\/(?:ru\/)?anime\/(\d+--[a-z0-9_-]+)(?:[/?#].*)?$/i.exec(text)
+    if(anime && Number(anime[1].split("--")[0])>0) return {source:"animelib",id:Number(anime[1].split("--")[0]),slug:anime[1]}
+    return null
+}

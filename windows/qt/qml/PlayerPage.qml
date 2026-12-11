@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import AnixQ.Native
 import "PlaybackChoices.js" as PlaybackChoices
 
@@ -59,6 +60,15 @@ Item {
     property int contrast: 0
     property int saturation: 0
     property int sleepMinutes: 0
+    property bool stopAfterEpisode: false
+    property int subtitlePosition: 100
+    property real subtitleDelay: 0
+    property real audioDelay: 0
+    property string aspect: "-1"
+    property int rotation: 0
+    property bool remainingTime: false
+    readonly property bool dockLeft: host.preferences.miniCorner%2===0
+    readonly property bool dockTop: host.preferences.miniCorner>=2
     readonly property var episode: playback?.episodes[episodeIndex] || null
     readonly property string titleLabel: localFile ? localName : playback?.title.name || ""
     readonly property var activeMirror: streamSet?.mirrors[mirror] || null
@@ -69,15 +79,15 @@ Item {
     readonly property bool cursorHidden: screen.visible && !docked && !controlsVisible &&
         engine.ready && !engine.paused && !engine.waiting && !chooser.opened && !message
     readonly property bool docked: mode === "mini"
-    readonly property bool side: episodePanel && !docked && !full && width >= 1120 && !!playback
+    readonly property bool side: episodePanel && !docked && !full && !host.cinema && width >= 1120 && !!playback
     readonly property string propsText: engine.duration > 0 ? host.time(engine.position) + " / " + host.time(engine.duration) : ""
     readonly property color ink: "#f9f8fb"
     readonly property color gray: "#a5a1ad"
     readonly property color accent: "#ff4d7a"
     z: 20
     visible: mode !== "closed"
-    x: docked ? host.width - width - 18 : 0
-    y: docked ? host.height - height - 79 : 0
+    x:docked?(dockLeft?host.railWidth+14:host.width-width-15):0
+    y:docked?(dockTop?16:host.height-height-host.bottomInset-14):0
     width: docked ? Math.min(380,host.width * .42) : host.width
     height: docked ? Math.round((width - 4) * .5625) + 60 : host.height
 
@@ -131,6 +141,24 @@ Item {
         else engine.setVolume(unmutedVolume)
         setControls()
     }
+    function setPlaybackSpeed(value) {
+        engine.setSpeed(value)
+        if(host.preferences.rememberSpeed)host.preferences.savedSpeed=value
+    }
+    function resetCorrections() {
+        subtitleDelay=0;audioDelay=0;rotation=0;aspect="-1";subtitlePosition=100
+        engine.setSubtitleDelay(0);engine.setAudioDelay(0);engine.setRotation(0);engine.setAspect("-1");engine.setSubtitlePosition(100)
+    }
+    function preparePlayback() {
+        resetCorrections()
+        engine.setSubtitleScale(host.preferences.subtitleScale)
+        engine.setCache(host.preferences.preferredCache)
+        if(host.preferences.rememberSpeed) engine.setSpeed(host.preferences.savedSpeed)
+    }
+    function copyStats() {
+        const entries=menuItems()
+        host.copyDesktopText(entries.map(row=>row.title+" · "+row.extra).join("\n"))
+    }
     function setInitialVolume(value) { engine.setVolume(value === undefined ? 80 : value) }
     function setControls() {
         controlsVisible=true
@@ -154,7 +182,7 @@ Item {
         setControls()
     }
     function adjustSpeed(step) {
-        engine.setSpeed(Math.max(.5,Math.min(2,Math.round((engine.speed+step)*100)/100)))
+        setPlaybackSpeed(Math.max(.5,Math.min(2,Math.round((engine.speed+step)*100)/100)))
         playbackHint=engine.speed+"×"
         hintTimer.restart()
         setControls()
@@ -176,12 +204,14 @@ Item {
         localName = decodeURIComponent(filename.toString().split("/").pop())
         selected = null; streamSet = null; resolving = false
         message = ""; setControls()
+        preparePlayback()
         engine.load(filename.toString(),"",0,false,[])
     }
     function episodeStart(item) { return Math.max(0,(item.position || 0)-host.preferences.resumeBack) }
     function openEpisode(index, start, paused) {
         if (!playback || index < 0 || index >= playback.episodes.length) return
         save(false)
+        preparePlayback()
         const token = ++requestToken
         ++episodeGeneration
         communityMarkers=[]; openingSkipped=false; endingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
@@ -372,17 +402,17 @@ Item {
         if (chooser.opened) chooser.close()
         ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
         mode="closed";singleClick.stop();engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
-        sleepMinutes=0
+        sleepMinutes=0;stopAfterEpisode=false
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
     }
     function toggleFullscreen() {
         if (docked) mode="window"
         if (!full) {
             wasMaximized = host.visibility === Window.Maximized
-            full=true; host.showFullScreen()
+            full=true;if(!host.cinema)host.showFullScreen()
         } else {
             full=false
-            if (wasMaximized) host.showMaximized(); else host.showNormal()
+            if (!host.cinema) {if (wasMaximized) host.showMaximized();else host.showNormal()}
         }
         setControls()
     }
@@ -457,6 +487,11 @@ Item {
                 {value:"Скорость",title:"Скорость",extra:engine.speed+"×"},
                 {value:"Отмена перемотки",title:"Вернуться к "+host.time(seekOrigin)},
                 {value:"Субтитры",title:"Субтитры",extra:engine.subtitles?"Включены":"Выключены"},
+                {value:"Следующая аудиодорожка",title:"Следующая аудиодорожка"},
+                {value:"Синхронизация дорожек",title:"Синхронизация дорожек"},
+                {value:"Кадр",title:"Сохранить кадр",extra:"PNG"},
+                {value:"Кадрирование",title:"Пропорции кадра"},
+                {value:"Поворот",title:"Поворот видео"},
                 {value:"Сервер",title:"Видеосервер",extra:activeMirror?.host || ""},
                 {value:"Картинка и звук",title:"Картинка и звук"},
                 {value:"Сведения о воспроизведении",title:"Сведения о воспроизведении"},
@@ -484,11 +519,15 @@ Item {
             return [.5,.75,1,1.25,1.5,1.75,2].map(n=>({value:n,title:n+"×",checked:n===engine.speed}))
         case "Субтитры":
             return [{value:0,title:engine.subtitles?"Скрыть субтитры":"Показать субтитры"},
-                {value:1,title:"Следующая дорожка"}]
+                {value:1,title:"Следующая дорожка"},{value:2,title:"Открыть файл субтитров"},{value:3,title:"Размер и положение"}]
+        case "Кадрирование":
+            return ["-1","4:3","16:9","21:9"].map(value=>({value:value,title:value==="-1"?"Пропорции видео":value,checked:aspect===value}))
+        case "Поворот":
+            return [0,90,180,270].map(value=>({value:value,title:value+"°",checked:rotation===value}))
         case "Сервер":
             return (streamSet?.mirrors || []).map((m,i)=>({value:i,title:m.host,checked:i===mirror}))
         case "Таймер сна":
-            return [0,15,30,45,60,90].map(n=>({value:n,title:n?n+" мин":"Выключить",checked:sleepMinutes===n}))
+            return [0,-1,15,30,45,60,90].map(n=>({value:n,title:n<0?"После серии":n?n+" мин":"Выключить",checked:stopAfterEpisode?n<0:sleepMinutes===n}))
         default: return []
         }
     }
@@ -496,6 +535,8 @@ Item {
         if (pane==="Сведения о воспроизведении") return
         if (pane === "Поток") { browse(value); return }
         if (pane === "Настройки плеера") {
+            if(value==="Следующая аудиодорожка"){engine.nextAudio();chooser.close();return}
+            if(value==="Кадр"){chooser.close();if(engine.ready)capturePicker.open();return}
             if(value==="Отмена перемотки") {chooser.close();undoSeek();return}
             if (value === "Заполнение") { fill=!fill; engine.setFill(fill); return }
             pane=value
@@ -509,12 +550,19 @@ Item {
             if (value !== episodeIndex) openEpisode(value,episodeStart(playback.episodes[value]),false)
             break
         case "Качество": pickQuality(value); break
-        case "Скорость": engine.setSpeed(value); break
-        case "Субтитры": if (value===0) engine.toggleSubtitles(); else engine.nextSubtitle(); break
+        case "Скорость":setPlaybackSpeed(value);break
+        case "Субтитры":
+            if(value===0)engine.toggleSubtitles()
+            else if(value===1)engine.nextSubtitle()
+            else if(value===2 && engine.ready)subtitlePicker.open()
+            else if(value===3)pick("Размер и положение")
+            break
+        case "Кадрирование":aspect=value;engine.setAspect(value);break
+        case "Поворот":rotation=value;engine.setRotation(value);break
         case "Сервер": if (mirror!==value) { save(false);mirror=value;loadMirror(at,stop) } break
         case "Таймер сна":
-            sleepClock.stop();sleepMinutes=value
-            if (value) sleepClock.restart()
+            sleepClock.stop();stopAfterEpisode=value<0;sleepMinutes=Math.max(0,value)
+            if (sleepMinutes) sleepClock.restart()
             break
         }
     }
@@ -534,6 +582,10 @@ Item {
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
 
+    FileDialog {id:subtitlePicker;title:"Открыть субтитры";nameFilters:["Субтитры (*.srt *.ass *.ssa *.vtt *.sub)","Все файлы (*)"];onAccepted:engine.addSubtitle(selectedFile)}
+    FileDialog {id:capturePicker;title:"Сохранить кадр";fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"];onAccepted:engine.capture(selectedFile)}
+    Shortcut {sequence:"Shift+Left";enabled:mode==="window"&&!chooser.opened && engine.paused;onActivated:engine.stepFrame(true)}
+    Shortcut {sequence:"Shift+Right";enabled:mode==="window"&&!chooser.opened && engine.paused;onActivated:engine.stepFrame(false)}
     Shortcut {sequence:"Ctrl+I";enabled:mode==="window"&&!chooser.opened;onActivated:pick("Сведения о воспроизведении")}
     Shortcut {sequence:"Home";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(0,true)}
     Shortcut {sequence:"End";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(Math.max(0,engine.duration-15),true)}
@@ -624,7 +676,9 @@ Item {
                     }
                     onEnded: {
                         save(true)
-                        if (host.preferences.autoNext && episodeIndex+1 < (playback?.episodes.length || 0)) {
+                        const stop=stopAfterEpisode
+                        stopAfterEpisode=false
+                        if (!stop && host.preferences.autoNext && episodeIndex+1 < (playback?.episodes.length || 0)) {
                             engine.stop()
                             adjacent(1)
                         }
@@ -789,7 +843,9 @@ Item {
                                     }
                                     Text {
                                         color:ink;font.pixelSize:12;visible:engine.ready
-                                        text:host.time(timeline.pressed?timeline.value:engine.position)+" / "+host.time(engine.duration)
+                                        property real displayedTime:timeline.pressed?timeline.value:engine.position
+                                        text:remainingTime?"−"+host.time(engine.duration-displayedTime):host.time(displayedTime)+" / "+host.time(engine.duration)
+                                        TapHandler {onTapped:remainingTime=!remainingTime}
                                     }
                                     Item {Layout.fillWidth:true}
                                     FilmButton {text:"Поток";glyph:"stream";round:transport.width<590;chosen:!!pinned;visible:!!playback;onClicked:pick("Поток")}
@@ -840,6 +896,7 @@ Item {
                 Text{Layout.fillWidth:true;text:pane;color:ink;font.pixelSize:20;elide:Text.ElideRight;font.weight:Font.Bold}
                 FilmButton{glyph:"close";round:true;text:"Закрыть";implicitWidth:40;onClicked:chooser.close()}
             }
+            FilmButton {text:"Копировать сведения";visible:pane==="Сведения о воспроизведении";enabled:options.count>0;onClicked:copyStats()}
             RowLayout {
                 Layout.fillWidth:true;visible:pane==="Поток";spacing:7
                 Repeater {
@@ -856,7 +913,7 @@ Item {
                 Layout.fillWidth:true;Layout.fillHeight:true
                 ListView {
                     id: options
-                    visible:pane!=="Картинка и звук"
+                    visible:pane!=="Картинка и звук" && pane!=="Размер и положение" && pane!=="Синхронизация дорожек"
                     anchors.fill:parent;clip:true;spacing:5
                     model:menuItems()
                     onModelChanged: positionViewAtBeginning()
@@ -878,6 +935,27 @@ Item {
                         onClicked:screen.apply(modelData.value)
                     }
                     Text {anchors.centerIn:parent;visible:options.count===0;color:gray;text:pane==="Сведения о воспроизведении"?"Данные появятся после запуска видео":"Варианты пока недоступны"}
+                }
+                ColumnLayout {
+                    anchors.fill:parent;visible:pane==="Размер и положение" || pane==="Синхронизация дорожек";spacing:8
+                    readonly property bool subtitles:pane==="Размер и положение"
+                    Text {color:ink;text:parent.subtitles?"Размер субтитров · "+host.preferences.subtitleScale+"%":"Субтитры · "+subtitleDelay.toFixed(2)+" с"}
+                    Slider {
+                        Layout.fillWidth:true;from:parent.subtitles?50:-10;to:parent.subtitles?175:10;stepSize:parent.subtitles?5:.05
+                        value:parent.subtitles?host.preferences.subtitleScale:subtitleDelay
+                        onMoved:{if(parent.subtitles){host.preferences.subtitleScale=Math.round(value);engine.setSubtitleScale(host.preferences.subtitleScale)}
+                            else{subtitleDelay=value;engine.setSubtitleDelay(value)}}
+                    }
+                    Text {color:ink;text:parent.subtitles?"Положение субтитров · "+subtitlePosition+"%":"Звук · "+audioDelay.toFixed(2)+" с"}
+                    Slider {
+                        Layout.fillWidth:true;from:parent.subtitles?0:-5;to:parent.subtitles?100:5;stepSize:parent.subtitles?1:.05
+                        value:parent.subtitles?subtitlePosition:audioDelay
+                        onMoved:{if(parent.subtitles){subtitlePosition=Math.round(value);engine.setSubtitlePosition(subtitlePosition)}
+                            else{audioDelay=value;engine.setAudioDelay(value)}}
+                    }
+                    FilmButton {text:"Сбросить";onClicked:{if(parent.subtitles){host.preferences.subtitleScale=100;subtitlePosition=100;engine.setSubtitleScale(100);engine.setSubtitlePosition(100)}
+                        else{subtitleDelay=0;audioDelay=0;engine.setSubtitleDelay(0);engine.setAudioDelay(0)}}}
+                    Item {Layout.fillHeight:true}
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:pane==="Картинка и звук";spacing:7

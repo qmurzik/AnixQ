@@ -302,6 +302,101 @@ impl Services {
             bail!("AnimeLib: серверы каталога не ответили")
         })
     }
+    fn shiki_request(
+        &self,
+        method: reqwest::Method,
+        suffix: &str,
+        body: Option<Value>,
+    ) -> Result<Value> {
+        let session = self
+            .accounts
+            .shiki
+            .as_ref()
+            .context("Подключите Шикимори в настройках аккаунтов.")?;
+        let mut request = self
+            .client
+            .request(method, format!("{SHIKI}{suffix}"))
+            .header("Accept", "application/json");
+        if let Some(token) = session.token.as_ref() {
+            request = request.bearer_auth(token);
+        } else if let Some(cookies) = session.cookies.as_ref() {
+            request = request.header("Cookie", cookies);
+            if let Some(csrf) = session.csrf.as_ref() {
+                request = request.header("X-CSRF-Token", csrf).header("Origin", SHIKI);
+            }
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().context("Шикимори не ответил на запрос.")?;
+        match response.status().as_u16() {
+            200..=299 => Ok(response.json()?),
+            401 => bail!("Сессия Шикимори истекла. Подключите аккаунт заново."),
+            403 => bail!("Шикимори ограничил доступ к этому списку (403)."),
+            code => bail!("Шикимори ответил HTTP {code}."),
+        }
+    }
+
+    pub fn shiki_list(&self, page: u32) -> Result<Value> {
+        let uid = self
+            .accounts
+            .shiki
+            .as_ref()
+            .and_then(|account| account.user_id)
+            .filter(|id| *id > 0)
+            .context("Подключите Шикимори в настройках аккаунтов.")?;
+        let data = self.shiki_request(
+            reqwest::Method::GET,
+            &format!("/api/users/{uid}/anime_rates?limit=100&page={page}"),
+            None,
+        )?;
+        shiki_list_page(&data)
+    }
+
+    pub fn shiki_status(&self, target: i64, status: &str) -> Result<Value> {
+        use reqwest::Method;
+        use serde_json::json;
+        ensure!(
+            target > 0 && valid_shiki_status(status),
+            "Некорректный статус или ID Шикимори."
+        );
+        let uid = self
+            .accounts
+            .shiki
+            .as_ref()
+            .and_then(|account| account.user_id)
+            .filter(|id| *id > 0)
+            .context("Подключите Шикимори в настройках аккаунтов.")?;
+        let rates = self.shiki_request(
+            Method::GET,
+            &format!("/api/v2/user_rates?user_id={uid}&target_id={target}&target_type=Anime"),
+            None,
+        )?;
+        let rows = rates
+            .as_array()
+            .context("Шикимори вернул неожиданный список.")?;
+        let id = rows
+            .iter()
+            .find(|row| {
+                row["user_id"].as_i64() == Some(uid)
+                    && row["target_id"].as_i64() == Some(target)
+                    && row["target_type"] == "Anime"
+            })
+            .and_then(|row| row["id"].as_i64())
+            .filter(|id| *id > 0);
+        if let Some(id) = id {
+            self.shiki_request(
+                Method::PATCH,
+                &format!("/api/v2/user_rates/{id}"),
+                Some(json!({"user_rate":{"status":status}})),
+            )
+        } else {
+            ensure!(rows.is_empty(), "Шикимори вернул запись с неожиданным ID.");
+            self.shiki_request(Method::POST,"/api/v2/user_rates",
+                Some(json!({"user_rate":{"user_id":uid,"target_id":target,"target_type":"Anime","status":status}})))
+        }
+    }
+
     fn external(&self, source: Source, path: &str, params: &[(&str, String)]) -> Result<Value> {
         let suffix = query(path, params);
         let host = match source {
@@ -1403,6 +1498,52 @@ fn flat(value: &Value) -> String {
         _ => String::new(),
     }
 }
+fn valid_shiki_status(status: &str) -> bool {
+    matches!(
+        status,
+        "planned" | "watching" | "rewatching" | "completed" | "on_hold" | "dropped"
+    )
+}
+
+fn shiki_list_page(data: &Value) -> Result<Value> {
+    use serde_json::json;
+    let rows = data
+        .as_array()
+        .context("Шикимори вернул неожиданный список.")?;
+    let items: Vec<_> = rows.iter().filter_map(|row| {
+        let title = title_of(Source::Shiki, &row["anime"])?;
+        let status = row["status"].as_str().filter(|s| valid_shiki_status(s))?;
+        let episodes = row["episodes"].as_u64().unwrap_or(0);
+        let total = row["anime"]["episodes"].as_u64().unwrap_or(0);
+        let mut title_value = serde_json::to_value(&title).ok()?;
+        title_value["key"] = json!(title.key());
+        title_value["provider"] = json!(Source::Shiki.label());
+        title_value["url"] = json!(format!("{SHIKI}/animes/{}", title.id));
+        Some(json!({"title":title_value,"status":status,"watched":episodes,"total":total,"score": row["score"]}))
+    }).collect();
+    Ok(json!({"items":items,"more":rows.len()>=100}))
+}
+
+#[cfg(test)]
+mod shiki_list_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn lists_preserve_planned_and_watching_entries_and_exact_title_ids() {
+        let list = shiki_list_page(&json!([
+            {"status":"planned","score":0,"episodes":0,"anime":{"id":17,"name":"Example","episodes":24}},
+            {"status":"watching","score":8,"episodes":6,"anime":{"id":34,"name":"Another","episodes":12}},
+            {"status":"unknown","anime":{"id":50,"name":"Invalid"}}
+        ])).unwrap();
+        assert_eq!(list["items"].as_array().unwrap().len(), 2);
+        assert_eq!(list["items"][0]["status"], "planned");
+        assert_eq!(list["items"][1]["title"]["shiki"], 34);
+        assert_eq!(list["items"][1]["watched"], 6);
+        assert_eq!(list["items"][1]["total"], 12);
+        assert_eq!(list["more"], false);
+    }
+}
+
 fn title_of(source: Source, row: &Value) -> Option<Title> {
     let id = number(
         &row[if source == Source::Yummy {

@@ -42,5 +42,5 @@ jobs:
               !(Select-String -Quiet -SimpleMatch "VERSION $version LANGUAGES" windows/qt/CMakeLists.txt)) {
             throw 'Windows release tag must match the application version.'
           }
-          gh release create $env:GITHUB_REF_NAME dist/AnixQ-Qt-Windows-x64.zip --verify-tag --latest=false --title "AnixQ для Windows $version" --notes "Windows x64. Распакуйте архив и запустите AnixQ.exe. Обновления доступны в настройках приложения."
+          gh release create $env:GITHUB_REF_NAME dist/AnixQ-Qt-Windows-x64.zip --verify-tag --latest=false --title "AnixQ для Windows $version" --notes-file windows/qt/IMPROVEMENTS.md
           if ($LASTEXITCODE -ne 0) { throw 'Windows release publication failed.' }

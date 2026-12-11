@@ -10,20 +10,50 @@ ApplicationWindow {
     id: root
     width: 1370
     height: 860
-    minimumWidth: 820
-    minimumHeight: 560
+    minimumWidth: 700
+    minimumHeight: 490
     visible: true
     title: "AnixQ"
     color:desktopPreferences.highContrast?"#050507":"#09090b"
     palette.windowText:ink
     palette.text:ink
     palette.highlight:pink
-    onWidthChanged:if(windowReady && visibility===Window.Windowed && !player.full) geometryClock.restart()
-    onHeightChanged:if(windowReady && visibility===Window.Windowed && !player.full) geometryClock.restart()
-    onVisibilityChanged:if(windowReady && !player.full && (visibility===Window.Windowed || visibility===Window.Maximized))
+    onWidthChanged:if(windowReady && visibility===Window.Windowed && !player.full && !cinema) geometryClock.restart()
+    onHeightChanged:if(windowReady && visibility===Window.Windowed && !player.full && !cinema) geometryClock.restart()
+    onVisibilityChanged:if(windowReady && !player.full && !cinema && (visibility===Window.Windowed || visibility===Window.Maximized))
         desktopPreferences.maximized=visibility===Window.Maximized
     property url initialVideo: ""
     property string tab: "home"
+    property bool cinema: false
+    property bool cinemaWasMaximized: false
+    property var shikiRows: []
+    property string shikiFilter: ""
+    property string shikiQuery: ""
+    property string shikiOrder: ""
+    property string shikiError: ""
+    property bool shikiBusy: false
+    property bool shikiMore: false
+    property int shikiPage: 0
+    property int shikiTicket: 0
+    property bool shikiSaving: false
+    readonly property var shikiStatuses: [{key:"",name:"Все"},{key:"planned",name:"Запланировано"},
+        {key:"watching",name:"Смотрю"},{key:"completed",name:"Просмотрено"},{key:"rewatching",name:"Пересматриваю"},
+        {key:"on_hold",name:"Отложено"},{key:"dropped",name:"Брошено"}]
+    readonly property var visibleShiki: DesktopState.filterShiki(shikiRows,shikiFilter,shikiQuery,shikiOrder)
+    readonly property bool compact: width<930
+    readonly property bool compactNavigation: desktopPreferences.compactNav || compact
+    property string recentFilter: "all"
+    property var cardSelection: null
+    function openPastedTitle(value) {
+        const link=DesktopState.publicTitle(value)
+        if(!link){toast("Поддерживаются ссылки на тайтлы AnimeLib и Шикимори.");return}
+        linkDialog.close()
+        if(cinema) toggleCinema()
+        if(tab==="shiki") chooseTab("library")
+        const url=link.source==="shiki"?"https://shikimori.io/animes/"+link.id:"https://anilib.me/ru/anime/"+link.slug
+        openTitle(Object.assign(link,{name:"Загрузка тайтла…",original:"",kind:"",age:"",genres:[],synopsis:"",
+            shiki:link.source==="shiki"?link.id:null,key:link.source+":"+link.id,url:url}),false)
+    }
     property string source: "animelib"
     property string searchSource: "all"
     property var browseCache: ({})
@@ -41,11 +71,11 @@ ApplicationWindow {
     property bool synopsisExpanded: false
     property string settingsPage: "Приложение"
     property bool pairing: false
-    readonly property bool wideNavigation: width >= 1050
-    readonly property int railWidth: wideNavigation ? 186 : 0
-    readonly property int bottomInset: wideNavigation ? 0 : 64
+    readonly property bool wideNavigation: !compactNavigation && width>=1030
+    readonly property int railWidth: wideNavigation ? (width>=1250?186:145) : 0
+    readonly property int bottomInset: wideNavigation ? 0 : compact ? 55 : 64
     readonly property var visibleLibrary: DesktopState.libraryItems(library[shelf] || [], libraryQuery,
-        shelf === "bookmarks" ? bookmarkFilter : 0, libraryOrder)
+        shelf === "bookmarks" ? bookmarkFilter : 0, libraryOrder).filter(row=>shelf!=="recent" || recentFilter==="all" || (recentFilter==="complete"?row.finished:!row.finished))
     readonly property var visibleEpisodes: DesktopState.episodeItems(detail?.episodes || [],unwatched,reverseEpisodes,episodeQuery)
     readonly property var preferences: desktopPreferences
     readonly property var searchHistory: DesktopState.readSearchHistory(desktopPreferences.savedSearches)
@@ -68,6 +98,18 @@ ApplicationWindow {
         property bool autoPages:false
         property int resumeBack:0
         property bool autoSkipEnding:false
+        property bool compactNav:false
+        property string tint:"rose"
+        property string initialShelf:"recent"
+        property string defaultSearch:"all"
+        property string savedLibraryOrder:"recent"
+        property int savedBookmarkFilter:0
+        property bool rememberSpeed:false
+        property real savedSpeed:1
+        property int startVolume:-1
+        property int subtitleScale:100
+        property int miniCorner:1
+        property int preferredCache:18
     }
     property string query: ""
     property string sort: "popular"
@@ -100,14 +142,14 @@ ApplicationWindow {
     property var replies: ({})
     readonly property color ink: "#ffffff"
     readonly property color muted:desktopPreferences.highContrast?"#dedbe4":"#a6a4ae"
-    readonly property color pink:desktopPreferences.highContrast?"#ff86a6":"#ff4d7a"
+    readonly property color pink:desktopPreferences.highContrast?"#ffb1c9":desktopPreferences.tint==="iris"?"#af9bff":desktopPreferences.tint==="mint"?"#70d6b3":"#ff4d7a"
     readonly property color surface:desktopPreferences.highContrast?"#27232d":"#18181b"
     readonly property var sources: [
         {key:"animelib",name:"AnimeLib"},{key:"yummy",name:"YummyAnime"},
         {key:"shiki",name:"Шикимори"},{key:"libria",name:"AniLibria"}]
     readonly property var tabs: [
         {key:"home",name:"Главная",icon:"home"},{key:"catalog",name:"Каталог",icon:"catalog"},
-        {key:"search",name:"Поиск",icon:"search"},{key:"library",name:"Медиатека",icon:"library"}]
+        {key:"search",name:"Поиск",icon:"search"},{key:"library",name:"Медиатека",icon:"library"},{key:"shiki",name:"Шикимори",icon:"list"}]
     readonly property var orders: [
         {key:"popular",name:"Популярные"},{key:"updates",name:"Новые серии"},
         {key:"rating",name:"По рейтингу"},{key:"new",name:"Новинки"}]
@@ -117,10 +159,69 @@ ApplicationWindow {
         if (callback) replies[id] = callback
         return id
     }
+    function copyDesktopText(value) {nativeService.copyText(value);toast("Скопировано")}
     function toast(message) {
         if (!message) return
         toastMessage = message
         toastClock.restart()
+    }
+    function openDesktopSettings(section) {
+        if(section) settingsPage=section
+        settings.open()
+    }
+    function toggleCinema() {
+        if(player.mode==="window") return
+        if(!cinema) {
+            saveWindowSize()
+            cinemaWasMaximized=visibility===Window.Maximized
+            if(seed) clearTitle()
+            if(tab==="search") chooseTab("home")
+            cinema=true
+            showFullScreen()
+        } else {
+            if(cinemaWasMaximized) showMaximized()
+            else showNormal()
+            cinema=false
+        }
+    }
+    function cinemaSearch() {
+        chooseTab("search")
+        if(cinema) cinemaView.focusSearch()
+        else searchInput.forceActiveFocus()
+    }
+    function shikiLabel(key) { return shikiStatuses.find(row=>row.key===key)?.name || key }
+    function loadShiki(reset) {
+        if (!accounts.shiki) return
+        if (shikiBusy && !reset) return
+        const ticket=++shikiTicket
+        if(reset) shikiPage=0
+        const page=shikiPage+1
+        shikiBusy=true;shikiError=""
+        rpc("shikiList",{page:page},(data,error)=>{
+            if(ticket!==shikiTicket) return
+            shikiBusy=false
+            if(error){shikiError=error;return}
+            shikiRows=DesktopState.mergeRates(reset || page===1 ? []:shikiRows,data.items || [])
+            shikiPage=page
+            shikiMore=!!data.more && page<50
+            if(shikiMore && tab==="shiki") shikiClock.restart()
+        })
+    }
+    function changeShikiStatus(key) {
+        const title=detail?.title || seed
+        if(!title?.shiki || shikiSaving) return
+        shikiSaving=true
+        rpc("shikiStatus",{id:title.shiki,status:key},(data,error)=>{
+            shikiSaving=false
+            if(error){toast(error);return}
+            shikiRows=DesktopState.mergeRates(shikiRows,[{title:title,status:data.status || key,watched:data.episodes || 0,
+                total:shikiRows.find(row=>row.title.key===title.key)?.total || 0,score:data.score || 0}])
+            if(shikiBusy) {++shikiTicket;shikiBusy=false}
+            toast("Шикимори · "+shikiLabel(data.status || key))
+        })
+    }
+    function shelfLabel(key,label) {
+        return label+" ("+(library[key] || []).length+")"
     }
     function nameOf(key) { return sources.find(x=>x.key===key)?.name || key }
     function time(seconds) {
@@ -147,9 +248,15 @@ ApplicationWindow {
         cacheBrowse()
         clearTitle()
         tab=next
+        if(next==="shiki" && shikiPage>0 && shikiMore) shikiClock.restart()
         browser.contentY=0
         showBrowse()
-        if (next==="search") Qt.callLater(() => { if (tab==="search" && !seed) searchInput.forceActiveFocus() })
+        if (next==="search") Qt.callLater(() => {
+            if (tab==="search" && !seed) {
+                if(cinema) cinemaView.focusSearch()
+                else searchInput.forceActiveFocus()
+            }
+        })
     }
     function showBrowse() {
         const key=browseKey()
@@ -203,6 +310,7 @@ ApplicationWindow {
         showBrowse()
     }
     function loadBrowse(reset, retryOnly) {
+        if(tab==="shiki") {if(shikiPage===0 && !shikiBusy) loadShiki(true);return}
         if (tab==="library") {
             rpc("library",{},(data,error)=>{if(error) toast(error);else if(data) library=data})
             return
@@ -349,7 +457,12 @@ ApplicationWindow {
         }
         function onEvent(data) {
             if (data.event === "pair" && settings.opened) pairStatus = data.message
-            if (data.event === "accounts") { accounts = data.data; pairImage = ""; syncLibrary() }
+            if (data.event === "accounts") {
+                accounts=data.data;pairImage=""
+                ++shikiTicket;shikiRows=[];shikiPage=0;shikiBusy=false;shikiMore=false
+                if(tab==="shiki") loadShiki(true)
+                syncLibrary()
+            }
             player.serviceEvent(data)
         }
         function onProblem(message) { root.toast(message) }
@@ -363,8 +476,11 @@ ApplicationWindow {
         rpc("init", {}, (data,error) => {
             if (error) { toast(error); return }
             library = data.library; accounts = data.accounts
-            source = library.source || "animelib"; searchSource = "all"
-            player.setInitialVolume(library.volume)
+            source=library.source || "animelib";searchSource=desktopPreferences.defaultSearch
+            shelf=desktopPreferences.initialShelf
+            libraryOrder=desktopPreferences.savedLibraryOrder
+            bookmarkFilter=desktopPreferences.savedBookmarkFilter
+            player.setInitialVolume(desktopPreferences.startVolume<0?library.volume:desktopPreferences.startVolume)
             showBrowse()
             if (accounts.github) syncLibrary()
         })
@@ -372,12 +488,13 @@ ApplicationWindow {
     }
     onClosing:{saveWindowSize();player.save(false);nativeService.flush()}
     function saveWindowSize() {
-        if(visibility===Window.Windowed && !player.full) {
+        if(visibility===Window.Windowed && !player.full && !cinema) {
             desktopPreferences.savedWidth=width;desktopPreferences.savedHeight=height
         }
     }
     Timer {id:geometryClock;interval:300;onTriggered:saveWindowSize()}
     Timer {id:pageClock;interval:330;onTriggered:if(desktopPreferences.autoPages && browser.atYEnd && !busy && more && !seed) loadBrowse(false)}
+    Timer {id:shikiClock;interval:540;onTriggered:if(tab==="shiki" && shikiMore && !shikiBusy) loadShiki(false)}
     Timer { id: searchDelay; interval: 310; onTriggered: {if(tab==="search") root.showBrowse()} }
     Timer { id: toastClock; interval: 4600; onTriggered: toastMessage = "" }
     Timer { id:writeSyncClock; onTriggered:{syncScheduled=false;syncLibrary(false)} }
@@ -392,8 +509,14 @@ ApplicationWindow {
         onActivated: clearTitle()
     }
 
+    Shortcut {sequence:"F10";enabled:!settings.opened && !help.opened && player.mode!=="window";onActivated:toggleCinema()}
+    Shortcut {sequence:"Escape";enabled:cinema && player.mode!=="window" && !settings.opened && !help.opened && !linkDialog.opened
+        && !cardMenu.opened && !shikiStatusMenu.opened;onActivated:seed ? clearTitle() : toggleCinema()}
+    Shortcut {sequence:"Alt+Backspace";enabled:!!seed && player.mode!=="window";onActivated:clearTitle()}
+    Shortcut {sequence:"Ctrl+Shift+O";enabled:player.mode!=="window";onActivated:linkDialog.open()}
+    Shortcut {sequence:"/";enabled:player.mode!=="window" && tab!=="search" && !settings.opened && !linkDialog.opened && !help.opened;onActivated:cinemaSearch()}
     Shortcut {sequence:"Ctrl+K";enabled:player.mode!=="window" && !settings.opened
-        onActivated:{chooseTab("search");searchInput.forceActiveFocus();searchInput.selectAll()}}
+        onActivated:{cinemaSearch();if(!cinema)searchInput.selectAll()}}
     Shortcut {sequence:"Ctrl+,";enabled:!settings.opened && !help.opened && player.mode!=="window";onActivated:settings.open()}
     Shortcut {sequence:"F1";enabled:!settings.opened && !help.opened;onActivated:help.open()}
     Shortcut {sequence:"Ctrl+Shift+P";enabled:player.mode!=="window" && !settings.opened && !help.opened && !!library.recent.length;onActivated:resumeLast()}
@@ -420,7 +543,7 @@ ApplicationWindow {
         contentWidth: width
         contentHeight: body.implicitHeight + 34
         clip: true
-        visible: !seed
+        visible:!seed && !cinema && tab!=="shiki"
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onAtYEndChanged:if(atYEnd && (tab==="catalog" || tab==="search") && !seed
@@ -428,8 +551,8 @@ ApplicationWindow {
         Column {
             id: body
             x:(browser.width-width)/2
-            width:Math.min(1600,browser.width-52)
-            spacing: 20
+            width:Math.min(1600,browser.width-(compact?32:52))
+            spacing:compact?13:20
             RowLayout {
                 width: parent.width
                 height: 68
@@ -439,7 +562,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
                 FilmButton {glyph:"play";text:"Продолжить";visible:tab==="home" && !!library.recent.length;onClicked:resumeLast()}
-                FilmButton { glyph:"search"; text:"Поиск";visible:tab!=="search";onClicked:chooseTab("search") }
+                FilmButton {glyph:"expand";text:"Кинозал";round:compact;onClicked:toggleCinema()}
+                FilmButton { glyph:"search"; text:"Поиск";round:compact;visible:tab!=="search";onClicked:chooseTab("search") }
                 FilmButton { glyph:"refresh"; text:"Обновить";round:true;enabled:!busy;onClicked:refresh() }
                 FilmButton { glyph:"settings";text:"Настройки";visible:!wideNavigation;onClicked:settings.open() }
             }
@@ -447,7 +571,7 @@ ApplicationWindow {
             Item {
                 id: spotlight
                 width: parent.width
-                height: Math.max(270, Math.min(410, root.height * .44))
+                height:Math.max(compact?204:246,Math.min(410,root.height*.43))
                 visible: tab === "home" && home.length > 0
                 property var chosen: home[_hero] || null
                 HoverHandler {id:heroHover}
@@ -469,7 +593,7 @@ ApplicationWindow {
                     Text {
                         width: parent.width
                         text: spotlight.chosen?.name || ""
-                        color: ink; font.weight: Font.Black; font.pixelSize: root.width < 1020 ? 34 : 43
+                        color: ink; font.weight: Font.Black; font.pixelSize: compact?26:root.width<1120?34:43
                         wrapMode: Text.Wrap; maximumLineCount: 2; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
                     }
                     Text { width: parent.width; text: [spotlight.chosen?.kind,spotlight.chosen?.year].filter(Boolean).join("  •  "); color: "#d8d1de"; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter }
@@ -615,10 +739,10 @@ ApplicationWindow {
                     color: ink; font.pixelSize: 24; font.weight: Font.Bold
                 }
                 FilmButton { visible: tab === "home"; text: "Весь каталог"; onClicked: chooseTab("catalog") }
-                FilmButton {visible: tab === "library"; text: "История"; chosen: shelf === "recent"; onClicked: shelf = "recent"}
-                FilmButton {visible: tab === "library"; text: "Закладки"; chosen: shelf === "bookmarks"; onClicked: shelf = "bookmarks"}
-                FilmButton {visible: tab === "library"; text:"Закреплённые";chosen:shelf==="pins";onClicked:shelf="pins"}
-                FilmButton {visible: tab === "library"; text:"Скрытые";chosen:shelf==="hidden";onClicked:shelf="hidden"}
+                FilmButton {visible: tab === "library"; text:shelfLabel("recent","История");chosen:shelf==="recent"; onClicked: shelf = "recent"}
+                FilmButton {visible: tab === "library"; text:shelfLabel("bookmarks","Закладки");chosen:shelf==="bookmarks"; onClicked: shelf = "bookmarks"}
+                FilmButton {visible: tab === "library"; text:shelfLabel("pins","Закреплённые");chosen:shelf==="pins";onClicked:shelf="pins"}
+                FilmButton {visible: tab === "library"; text:shelfLabel("hidden","Скрытые");chosen:shelf==="hidden";onClicked:shelf="hidden"}
             }
 
             RowLayout {
@@ -631,9 +755,12 @@ ApplicationWindow {
                     visible:shelf==="bookmarks"
                     model:["Все статусы","Смотрю","Запланировано","Просмотрено"]
                     currentIndex:[0,22,23,24].indexOf(bookmarkFilter)
-                    onActivated:bookmarkFilter=[0,22,23,24][currentIndex]
+                    onActivated:{bookmarkFilter=[0,22,23,24][currentIndex];desktopPreferences.savedBookmarkFilter=bookmarkFilter}
                 }
-                ComboBox {model:["Недавние","По названию"];currentIndex:libraryOrder==="title"?1:0;onActivated:libraryOrder=currentIndex?"title":"recent"}
+                ComboBox {visible:shelf==="recent";model:["Вся история","Не закончено","Завершено"];currentIndex:["all","continue","complete"].indexOf(recentFilter)
+                    onActivated:recentFilter=["all","continue","complete"][currentIndex]}
+                ComboBox {model:["Недавние","По названию"];currentIndex:libraryOrder==="title"?1:0
+                    onActivated:{libraryOrder=currentIndex?"title":"recent";desktopPreferences.savedLibraryOrder=libraryOrder}}
             }
 
             Column {
@@ -655,7 +782,7 @@ ApplicationWindow {
             Grid {
                 id: posters
                 width: parent.width
-                columns:Math.max(3,Math.floor(width/[178,144,222][desktopPreferences.posterDensity]))
+                columns:Math.max(2,Math.floor(width/[178,144,222][desktopPreferences.posterDensity]))
                 spacing: 14
                 Repeater {
                     model:tab==="home"?home.slice(0,14).map(title=>({title:title}))
@@ -666,6 +793,7 @@ ApplicationWindow {
                         width: (posters.width - (posters.columns - 1) * posters.spacing) / posters.columns
                         height:cover.height+60
                         Accessible.name:modelData.title.name
+                        TapHandler {acceptedButtons:Qt.RightButton;onTapped:{cardSelection=tile.modelData.title;cardMenu.open()}}
                         hoverEnabled: true
                         background: Rectangle { radius: 13; color: tile.hovered ? "#19171e" : "transparent"; border.width: tile.visualFocus ? 1 : 0; border.color: pink }
                         onClicked:{
@@ -717,15 +845,15 @@ ApplicationWindow {
 
     Flickable {
         id: detailsScroll
-        anchors.fill: parent; anchors.leftMargin:railWidth
-        anchors.bottomMargin:bottomInset
+        anchors.fill: parent; anchors.leftMargin:cinema?0:railWidth
+        anchors.bottomMargin:cinema?0:bottomInset
         visible: !!seed; clip: true
         contentWidth: width; contentHeight: titleBody.implicitHeight + 34
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         Column {
             id: titleBody
-            x:(detailsScroll.width-width)/2;width:Math.min(1600,detailsScroll.width-52);spacing:17
+            x:(detailsScroll.width-width)/2;width:Math.min(1600,detailsScroll.width-(compact?32:52));spacing:compact?12:17
             RowLayout {
                 height:63;width:parent.width
                 FilmButton {glyph:"back";text:"Назад";onClicked:clearTitle()}
@@ -733,12 +861,14 @@ ApplicationWindow {
                 FilmButton {text:"Скрыть из истории";visible:library.recent.some(row=>row.title.key===seed?.key);onClicked:updateLibrary("hideHistory",seed)}
                 FilmButton {glyph:"pin";round:true;text:isPinned(seed)?"Открепить":"Закрепить";chosen:isPinned(seed)
                     onClicked:updateLibrary("pinTitle",seed,{enabled:!isPinned(seed)})}
+                FilmButton {round:true;glyph:"external";text:"Открыть в браузере";visible:!!(detail?.title || seed)?.url
+                    onClicked:Qt.openUrlExternally((detail?.title || seed).url)}
                 FilmButton {round:true;text:seed?.url?"Копировать ссылку":"Копировать название";glyph:"link";visible:!!seed
                     onClicked:{nativeService.copyText(seed.url || seed.name);toast(seed.url?"Ссылка скопирована":"Название скопировано")}}
             }
             Item {
                 id: titleBanner
-                width: parent.width; height: 274
+                width:parent.width;height:compact?234:278
                 property var item: detail?.title || seed
                 Poster { anchors.fill: parent; url: titleBanner.item?.cover || ""; wide: true }
                 Rectangle {
@@ -749,17 +879,17 @@ ApplicationWindow {
                     }
                 }
                 Poster {
-                    x: 19; y: 17; width: 159; height: 235
+                    x:16;y:18;width:compact?119:159;height:parent.height-36
                     url: titleBanner.item?.cover || ""
                 }
                 Column {
                     id: titleSummary
-                    x: 198; width: parent.width - x - 20
+                    x:compact?151:198;width:parent.width-x-18
                     anchors.bottom: parent.bottom; anchors.bottomMargin: 22; spacing: 11
                     Text { color:"#f3a5bd";text:[titleBanner.item?.provider,titleBanner.item?.year,titleBanner.item?.kind,
                         titleBanner.item?.rating ? "★ "+Number(titleBanner.item.rating).toFixed(1) : "",
                         titleBanner.item?.age].filter(Boolean).join(" · ");font.pixelSize:14 }
-                    Text { width:parent.width;color:ink;font.weight:Font.Black;font.pixelSize:34;text:titleBanner.item?.name || "";wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight }
+                    Text { width:parent.width;color:ink;font.weight:Font.Black;font.pixelSize:compact?25:34;text:titleBanner.item?.name || "";wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight }
                     FilmButton {text:"Копировать оригинальное название";visible:!!titleBanner.item?.original && titleBanner.item.original!==titleBanner.item.name
                         onClicked:{nativeService.copyText(titleBanner.item.original);toast("Название скопировано")}}
                     Flow {
@@ -770,6 +900,11 @@ ApplicationWindow {
                             onClicked: playSuggested()
                         }
                         FilmButton { glyph:"library"; text: detail?.bookmark ? "В закладках" : "В закладки"; enabled: !!detail; onClicked: bookMenu.open() }
+                        FilmButton {
+                            text:shikiLabel(shikiRows.find(row=>row.title.key===seed?.key)?.status) || "Список Шикимори"
+                            visible:!!accounts.shiki && !!(detail?.title || seed)?.shiki;enabled:!shikiSaving
+                            onClicked:shikiStatusMenu.open()
+                        }
                     }
                 }
             }
@@ -858,8 +993,8 @@ ApplicationWindow {
 
     Rectangle {
         id: bottomTabs
-        visible:!wideNavigation
-        anchors.bottom: parent.bottom; width:parent.width;height:64; color:"#161619"; z: 2
+        visible:!wideNavigation && !cinema
+        anchors.bottom: parent.bottom; width:parent.width;height:bottomInset; color:"#161619"; z: 2
         Rectangle { width:parent.width;height:1;color:"#343039" }
         RowLayout {
             anchors.fill:parent; anchors.leftMargin:22; anchors.rightMargin:22; spacing:8
@@ -884,7 +1019,7 @@ ApplicationWindow {
     }
 
     Rectangle {
-        visible:wideNavigation
+        visible:wideNavigation && !cinema
         anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:railWidth
         color:"#141216";z:2
         Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:"#302832"}
@@ -912,6 +1047,44 @@ ApplicationWindow {
         }
     }
 
+    CinemaMode {id:cinemaView;anchors.fill:parent;host:root;visible:cinema && !seed && player.mode!=="window";z:4}
+    ShikiShelf {
+        anchors.fill:parent;anchors.leftMargin:railWidth;anchors.bottomMargin:bottomInset
+        host:root;visible:tab==="shiki" && !seed && !cinema
+    }
+    Menu {
+        id:cardMenu
+        MenuItem {text:isPinned(cardSelection)?"Открепить":"Закрепить";onTriggered:updateLibrary("pinTitle",cardSelection,{enabled:!isPinned(cardSelection)})}
+        MenuItem {text:"Копировать название";onTriggered:{nativeService.copyText(cardSelection.name);toast("Название скопировано")}}
+        MenuItem {text:"Открыть в браузере";visible:!!cardSelection?.url;onTriggered:Qt.openUrlExternally(cardSelection.url)}
+    }
+    Dialog {
+        id:linkDialog
+        anchors.centerIn:parent;modal:true;width:Math.min(480,root.width-32);title:"Открыть тайтл по ссылке"
+        standardButtons:Dialog.Cancel
+        background:Rectangle {radius:18;color:surface}
+        onOpened:{titleLink.text="";titleLink.forceActiveFocus()}
+        contentItem:ColumnLayout {
+            TextField {id:titleLink;Layout.fillWidth:true;placeholderText:"Ссылка AnimeLib или Шикимори";onAccepted:openPastedTitle(text)}
+            FilmButton {text:"Открыть";enabled:!!titleLink.text.trim();onClicked:openPastedTitle(titleLink.text)}
+        }
+    }
+    Dialog {
+        id:shikiStatusMenu
+        anchors.centerIn:parent;modal:true;title:"Список Шикимори";width:340
+        background:Rectangle {radius:18;color:surface}
+        contentItem:Column {
+            spacing:7
+            Repeater {
+                model:shikiStatuses.slice(1)
+                FilmButton {
+                    required property var modelData
+                    width:parent.width;text:modelData.name
+                    onClicked:{shikiStatusMenu.close();changeShikiStatus(modelData.key)}
+                }
+            }
+        }
+    }
     Dialog {
         id: bookMenu
         anchors.centerIn: parent
@@ -953,7 +1126,7 @@ ApplicationWindow {
             Column {
                 width:parent?parent.width:0;spacing:5
                 Repeater {
-                    model:[["Alt+1…4","Разделы"],["Ctrl+K","Поиск"],["Ctrl+Shift+P","Продолжить последнее"],["Ctrl+,","Настройки"],
+                    model:[["Alt+1…5","Разделы"],["F10","Кинозал"],["/","Поиск из разделов"],["Ctrl+Shift+O","Тайтл по ссылке"],["Ctrl+K","Поиск"],["Ctrl+Shift+P","Продолжить последнее"],["Ctrl+,","Настройки"],
                         ["Ctrl+R","Обновить"],["Ctrl+O","Открыть файл"],["Пробел","Пауза"],["← / →","Перемотка"],["Ctrl+Z","Отмена перемотки"],
                         ["Home / End","Начало / последние 15 секунд"],["Alt+← / →","Предыдущая / следующая серия"],["S","Пропустить фрагмент"],
                         ["M","Звук"],["Ctrl+I","Сведения о воспроизведении"],["F11","Полный экран"]]
@@ -1006,6 +1179,28 @@ ApplicationWindow {
                             ComboBox {model:tabs.map(row=>row.name);currentIndex:tabs.findIndex(row=>row.key===desktopPreferences.startTab)
                                 onActivated:desktopPreferences.startTab=tabs[currentIndex].key}
                         }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Цвет акцента";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["Розовый","Сиреневый","Мятный"];currentIndex:["rose","iris","mint"].indexOf(desktopPreferences.tint)
+                                onActivated:desktopPreferences.tint=["rose","iris","mint"][currentIndex]}
+                        }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Стартовая полка медиатеки";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["История","Закладки","Закреплённые","Скрытые"];currentIndex:["recent","bookmarks","pins","hidden"].indexOf(desktopPreferences.initialShelf)
+                                onActivated:desktopPreferences.initialShelf=["recent","bookmarks","pins","hidden"][currentIndex]}
+                        }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Каталог поиска по умолчанию";color:ink;Layout.fillWidth:true}
+                            ComboBox {
+                                readonly property var options:[{key:"all",name:"Все каталоги"}].concat(sources)
+                                model:options.map(option=>option.name);currentIndex:options.findIndex(option=>option.key===desktopPreferences.defaultSearch)
+                                onActivated:desktopPreferences.defaultSearch=options[currentIndex].key
+                            }
+                        }
+                        Switch {text:"Всегда показывать навигацию внизу";checked:desktopPreferences.compactNav;onToggled:desktopPreferences.compactNav=checked}
                         Switch {text:"Повышенный контраст";checked:desktopPreferences.highContrast;onToggled:desktopPreferences.highContrast=checked}
                         Switch {text:"Сократить анимации";checked:desktopPreferences.reduceMotion;onToggled:desktopPreferences.reduceMotion=checked}
                         Switch {text:"Подгружать страницы при прокрутке";checked:desktopPreferences.autoPages;onToggled:desktopPreferences.autoPages=checked}
@@ -1014,6 +1209,7 @@ ApplicationWindow {
                             spacing:8
                             FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
                             FilmButton {text:"Клавиши";onClicked:{settings.close();help.open()}}
+                            FilmButton {text:"Тайтл по ссылке";onClicked:{settings.close();linkDialog.open()}}
                         }
                         Row {
                             spacing:8;visible:appUpdater.supported
@@ -1025,6 +1221,24 @@ ApplicationWindow {
                     }
                     Column {
                         width:parent.width;spacing:9;visible:settingsPage==="Плеер"
+                        Switch {text:"Запоминать скорость воспроизведения";checked:desktopPreferences.rememberSpeed;onToggled:desktopPreferences.rememberSpeed=checked}
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Громкость при запуске";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["Последняя","25%","50%","75%","100%"];currentIndex:[-1,25,50,75,100].indexOf(desktopPreferences.startVolume)
+                                onActivated:desktopPreferences.startVolume=[-1,25,50,75,100][currentIndex]}
+                        }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Положение мини-плеера";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["Слева внизу","Справа внизу","Слева вверху","Справа вверху"];currentIndex:desktopPreferences.miniCorner;onActivated:desktopPreferences.miniCorner=currentIndex}
+                        }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Предзагрузка видео";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["8 секунд","18 секунд","35 секунд"];currentIndex:[8,18,35].indexOf(desktopPreferences.preferredCache)
+                                onActivated:desktopPreferences.preferredCache=[8,18,35][currentIndex]}
+                        }
                         Switch {text:"Следующая серия автоматически";checked:desktopPreferences.autoNext;onToggled:desktopPreferences.autoNext=checked}
                         Switch {
                             text:"Автоматически пропускать опенинг";checked:!!library.autoSkipOpening

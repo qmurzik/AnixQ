@@ -55,6 +55,11 @@ fn visible_title(title: &Title) -> Value {
     value["key"] = json!(title.key());
     value["provider"] = json!(title.source.label());
     value["cover"] = json!(cover_url(title));
+    value["url"] = match title.source {
+        Source::AnimeLib => json!(format!("https://anilib.me/ru/anime/{}", title.slug)),
+        Source::Shiki => json!(format!("https://shikimori.io/animes/{}", title.id)),
+        _ => Value::Null,
+    };
     value
 }
 
@@ -217,7 +222,7 @@ impl State {
                 library.save(&state.directory.join("library.json"))?;
                 return Ok(Value::Null);
             }
-            "record" | "bookmark" => {
+            "record" | "bookmark" | "hideHistory" => {
                 let title: Title = field(args, "title")?;
                 let mut library = state.library.lock().unwrap();
                 if method == "record" {
@@ -237,6 +242,8 @@ impl State {
                     if let Some(quality) = args["quality"].as_u64() {
                         library.quality = u16::try_from(quality).ok();
                     }
+                } else if method == "hideHistory" {
+                    library.hidden.insert(title.key(), now());
                 } else {
                     let status = field(args, "status")?;
                     library.bookmarks.insert(
@@ -250,7 +257,7 @@ impl State {
                 }
                 library.save(&state.directory.join("library.json"))?;
                 drop(library);
-                return Ok(if method == "bookmark" {
+                return Ok(if method != "record" {
                     state.snapshot()
                 } else {
                     Value::Null
@@ -588,7 +595,14 @@ fn main() -> Result<()> {
         let id = value["id"].as_u64().unwrap_or_default();
         if matches!(
             value["method"].as_str(),
-            Some("record" | "source" | "bookmark" | "rememberPlayback" | "autoSkipOpening")
+            Some(
+                "record"
+                    | "source"
+                    | "bookmark"
+                    | "hideHistory"
+                    | "rememberPlayback"
+                    | "autoSkipOpening"
+            )
         ) {
             respond(&state, &value);
             continue;

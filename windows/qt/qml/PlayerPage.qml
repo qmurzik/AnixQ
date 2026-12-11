@@ -30,6 +30,10 @@ Item {
     property string streamTab: "Источник"
     property bool episodePanel: true
     property real unmutedVolume: 80
+    property real seekOrigin: -1
+    readonly property int seekStep: host.preferences.seekStep
+    property var failedBalancers: []
+    property string playbackHint: ""
     property var preferred: null
     property bool automatic: true
     property var attempted: []
@@ -125,8 +129,31 @@ Item {
     }
     function setInitialVolume(value) { engine.setVolume(value === undefined ? 80 : value) }
     function setControls() {
-        controlsVisible = true
-        hideControls.restart()
+        controlsVisible=true
+        if (host.preferences.controlsTimeout>0) hideControls.restart()
+    }
+    function seekTo(position, recordOrigin) {
+        if (!engine.ready) return
+        if (recordOrigin) seekOrigin=engine.position
+        engine.seek(Math.max(0,Math.min(engine.duration,position)))
+        setControls()
+    }
+    function undoSeek() {
+        const previous=seekOrigin
+        seekOrigin=-1
+        if(previous>=0) seekTo(previous,false)
+    }
+    function adjustVolume(step) {
+        engine.setVolume(Math.max(0,Math.min(100,engine.volume+step)))
+        playbackHint=Math.round(engine.volume)+"% громкости"
+        hintTimer.restart()
+        setControls()
+    }
+    function adjustSpeed(step) {
+        engine.setSpeed(Math.max(.5,Math.min(2,Math.round((engine.speed+step)*100)/100)))
+        playbackHint=engine.speed+"×"
+        hintTimer.restart()
+        setControls()
     }
     function openTitle(details,index) {
         save(false)
@@ -141,7 +168,7 @@ Item {
     function openFile(filename) {
         save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
         raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop(); communityMarkers=[]; pinned=null
-        mode = "window"; localFile = true; playback = null
+        mode = "window"; localFile = true; playback = null; seekOrigin=-1
         localName = decodeURIComponent(filename.toString().split("/").pop())
         selected = null; streamSet = null; resolving = false
         message = ""; setControls()
@@ -152,7 +179,7 @@ Item {
         save(false)
         const token = ++requestToken
         ++episodeGeneration
-        communityMarkers=[]; openingSkipped=false; preferred=null
+        communityMarkers=[]; openingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
         episodeIndex=index; group=0; pendingGroup=0; incomingChoices=[]
         selected=null; choices=[]; streamSet=null; supplementsDone=false
         resetRace(!pinned)
@@ -298,10 +325,12 @@ Item {
             if (automatic) {
                 if (confirmed) {
                     const failed = selected
+                    if(failed && !failedBalancers.some(choice=>PlaybackChoices.sameBalancer(choice,failed)))
+                        failedBalancers=failedBalancers.concat([failed])
                     ++requestToken
                     resetRace(true)
                     lastFailure=error
-                    attempted=failed ? [failed] : []
+                    attempted=failedBalancers.slice()
                 }
                 selected=null; streamSet=null; engine.stop(); fillRace()
             } else {
@@ -337,7 +366,7 @@ Item {
         if (full) toggleFullscreen()
         if (chooser.opened) chooser.close()
         ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
-        mode="closed";engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
+        mode="closed";singleClick.stop();engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
         sleepMinutes=0
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
     }
@@ -384,6 +413,7 @@ Item {
         const paused = engine.ready ? engine.paused : resumePaused
         if (engine.ready) save(false)
         pinned=null
+        failedBalancers=[]
         ++requestToken
         resetRace(true)
         resumePosition=at; resumePaused=paused
@@ -420,12 +450,14 @@ Item {
         case "Настройки плеера":
             return [{value:"Качество",title:"Качество видео",extra:streamSet ? (activeQuality ? activeQuality+"p" : "Авто") : ""},
                 {value:"Скорость",title:"Скорость",extra:engine.speed+"×"},
+                {value:"Отмена перемотки",title:"Вернуться к "+host.time(seekOrigin)},
                 {value:"Субтитры",title:"Субтитры",extra:engine.subtitles?"Включены":"Выключены"},
                 {value:"Сервер",title:"Видеосервер",extra:activeMirror?.host || ""},
                 {value:"Картинка и звук",title:"Картинка и звук"},
                 {value:"Заполнение",title:fill?"Вписать видео":"Заполнить экран"},
                 {value:"Таймер сна",title:"Таймер сна",extra:sleepMinutes?sleepMinutes+" мин":"Выключен"}]
-                .filter(row => row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1 : true)
+                .filter(row => row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1
+                    : row.value==="Отмена перемотки" ? seekOrigin>=0 : true)
         case "Качество":
             options = streamSet?.qualities || []
             if (options.length > 1 && !options.some(q => q.value === 0))
@@ -446,6 +478,7 @@ Item {
     function apply(value) {
         if (pane === "Поток") { browse(value); return }
         if (pane === "Настройки плеера") {
+            if(value==="Отмена перемотки") {chooser.close();undoSeek();return}
             if (value === "Заполнение") { fill=!fill; engine.setFill(fill); return }
             pane=value
             return
@@ -472,20 +505,29 @@ Item {
     Timer {id:raceDelay;interval:320;onTriggered:fillRace()}
     Timer {id:alternateDeadline;interval:4300;onTriggered:if (!engine.ready && resolved.length)
         attemptRecovery("Сервер долго открывает видео.")}
-    Timer {id:hideControls;interval:3100;onTriggered:{if (engine.ready && !engine.paused && !chooser.opened && !docked) controlsVisible=false}}
+    Timer {id:hideControls;interval:Math.max(1,host.preferences.controlsTimeout)*1000
+        onTriggered:{if (host.preferences.controlsTimeout>0 && engine.ready && !engine.paused && !chooser.opened && !docked && !transportHover.hovered) controlsVisible=false}}
+    Timer {id:hintTimer;interval:1400;onTriggered:playbackHint=""}
+    Timer {id:singleClick;interval:Qt.application.styleHints.mouseDoubleClickInterval
+        onTriggered:{if(screen.visible && !docked){engine.toggle();setControls()}}}
     Timer {id:loadDeadline;interval:17000;onTriggered:if (!engine.ready) attemptRecovery("Сервер не успел открыть поток. Попробуйте другую озвучку.")}
     Timer {id:bufferDeadline;interval:18000;running: mode!=="closed" && !localFile && engine.ready && engine.waiting && !engine.paused
         onTriggered:attemptRecovery("Загрузка видео остановилась. Попробуйте другой сервер.")}
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
 
-    Shortcut {sequence:"M";enabled:screen.visible&&!chooser.opened;onActivated:toggleSound()}
-    Shortcut {sequence:"S";enabled:screen.visible&&!!marker&&!chooser.opened;onActivated:skipMarker()}
-    Shortcut {sequence:"Space";enabled:screen.visible&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
-    Shortcut {sequence:"Left";enabled:screen.visible&&!chooser.opened;onActivated:{engine.seek(engine.position-10);setControls()}}
-    Shortcut {sequence:"Right";enabled:screen.visible&&!chooser.opened;onActivated:{engine.seek(engine.position+10);setControls()}}
-    Shortcut {sequences:["F","F11"];enabled:screen.visible&&!chooser.opened;onActivated:toggleFullscreen()}
-    Shortcut {sequence:"Escape";enabled:screen.visible&&!chooser.opened;onActivated:{if (full) toggleFullscreen();else if (!docked) collapse();else close()}}
+    Shortcut {sequence:"M";enabled:mode==="window"&&!chooser.opened;onActivated:toggleSound()}
+    Shortcut {sequence:"S";enabled:mode==="window"&&!!marker&&!chooser.opened;onActivated:skipMarker()}
+    Shortcut {sequence:"Space";enabled:mode==="window"&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
+    Shortcut {sequence:"Left";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(engine.position-seekStep,true)}
+    Shortcut {sequence:"Right";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(engine.position+seekStep,true)}
+    Shortcut {sequence:"Ctrl+Z";enabled:mode==="window"&&!chooser.opened&&seekOrigin>=0;onActivated:undoSeek()}
+    Shortcut {sequence:"Up";enabled:mode==="window"&&!chooser.opened;onActivated:adjustVolume(5)}
+    Shortcut {sequence:"Down";enabled:mode==="window"&&!chooser.opened;onActivated:adjustVolume(-5)}
+    Shortcut {sequence:"Ctrl+Up";enabled:mode==="window"&&!chooser.opened;onActivated:adjustSpeed(.25)}
+    Shortcut {sequence:"Ctrl+Down";enabled:mode==="window"&&!chooser.opened;onActivated:adjustSpeed(-.25)}
+    Shortcut {sequences:["F","F11"];enabled:mode==="window"&&!chooser.opened;onActivated:toggleFullscreen()}
+    Shortcut {sequence:"Escape";enabled:mode==="window"&&!chooser.opened;onActivated:{if (full) toggleFullscreen();else if (!docked) collapse();else close()}}
 
     Rectangle {
         anchors.fill: parent; radius: docked ? 15 : 0; color: "#0d0d10"; clip: true
@@ -559,7 +601,7 @@ Item {
                     }
                     onEnded: {
                         save(true)
-                        if (episodeIndex+1 < (playback?.episodes.length || 0)) {
+                        if (host.preferences.autoNext && episodeIndex+1 < (playback?.episodes.length || 0)) {
                             engine.stop()
                             adjacent(1)
                         }
@@ -599,9 +641,9 @@ Item {
                     onClicked: {
                         if (docked) {mode="window";setControls()}
                         else if (!controlsVisible) setControls()
-                        else {engine.toggle();setControls()}
+                        else singleClick.restart()
                     }
-                    onDoubleClicked: if (!docked) toggleFullscreen()
+                    onDoubleClicked:{singleClick.stop();if(!docked) toggleFullscreen()}
                 }
                 Item {
                     anchors.fill:parent
@@ -654,6 +696,12 @@ Item {
                             FilmButton {text:"Выбрать поток";visible:choices.length>0;onClicked:pick("Поток")}
                         }
                     }
+                    Rectangle {
+                        visible:!!playbackHint
+                        anchors.horizontalCenter:parent.horizontalCenter;anchors.top:parent.top;anchors.topMargin:75
+                        width:shortcutHint.implicitWidth+26;height:34;radius:12;color:"#ee26212d"
+                        Text {id:shortcutHint;anchors.centerIn:parent;text:playbackHint;color:ink;font.pixelSize:14}
+                    }
                     ColumnLayout {
                         anchors.bottom:parent.bottom; anchors.left:parent.left; anchors.right:parent.right
                         anchors.margins:18; spacing:9
@@ -666,6 +714,7 @@ Item {
                             Layout.fillWidth:true
                             implicitHeight:transportBody.implicitHeight+20
                             radius:18;color:"#ed15141b";border.color:"#665f6877"
+                            HoverHandler {id:transportHover;onHoveredChanged:setControls()}
 
                             ColumnLayout {
                                 id:transportBody
@@ -677,8 +726,8 @@ Item {
                                     enabled:engine.ready && engine.duration>0
                                     from:0;to:Math.max(1,engine.duration);value:engine.position
                                     live:false
-                                    onPressedChanged: if(!pressed && engine.ready) {engine.seek(value);setControls()}
-                                    onMoved: if(!pressed){engine.seek(value);setControls()}
+                                    onPressedChanged:if(!pressed && engine.ready) seekTo(value,true)
+                                    onMoved:if(!pressed) seekTo(value,true)
                                     ToolTip.visible: pressed
                                     ToolTip.text: host.time(value)
                                     background:Rectangle {
@@ -707,8 +756,8 @@ Item {
                                 RowLayout {
                                     Layout.fillWidth:true;spacing:6
                                     FilmButton {glyph:engine.paused?"play":"pause";text:engine.paused?"Воспроизвести":"Пауза";round:true;implicitWidth:40;enabled:engine.ready;onClicked:{engine.toggle();setControls()}}
-                                    FilmButton {text:"−10";implicitWidth:45;enabled:engine.ready;onClicked:{engine.seek(engine.position-10);setControls()}}
-                                    FilmButton {text:"+10";implicitWidth:45;enabled:engine.ready;onClicked:{engine.seek(engine.position+10);setControls()}}
+                                    FilmButton {text:"−"+seekStep;implicitWidth:45;enabled:engine.ready;onClicked:seekTo(engine.position-seekStep,true)}
+                                    FilmButton {text:"+"+seekStep;implicitWidth:45;enabled:engine.ready;onClicked:seekTo(engine.position+seekStep,true)}
                                     FilmButton {glyph:engine.volume>0?"speaker":"muted";text:engine.volume>0?"Выключить звук":"Включить звук";round:true;visible:transport.width>=520;onClicked:screen.toggleSound()}
                                     Slider {
                                         Layout.preferredWidth:67;visible:transport.width>=720

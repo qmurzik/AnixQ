@@ -1,5 +1,8 @@
 #include "service.hpp"
 
+#include <QClipboard>
+#include <QGuiApplication>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonDocument>
@@ -85,4 +88,8 @@ protected:
 
 QNetworkAccessManager *CoverNetwork::create(QObject *parent) {
     return new CoverManager(parent);
+}
+
+void Service::copyText(const QString &text) {
+    QGuiApplication::clipboard()->setText(text);
 }

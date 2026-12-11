@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
     qmlRegisterType<Player>("AnixQ.Native", 1, 0, "Video");
     QCommandLineParser cli;
     cli.addHelpOption();
+    cli.addVersionOption();
     cli.addPositionalArgument("video", "Открыть локальный видеофайл.", "[video]");
     cli.process(app);
     Service service;
@@ -43,6 +44,7 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&covers);
     engine.rootContext()->setContextProperty("nativeService", &service);
+    engine.rootContext()->setContextProperty("appVersion", app.applicationVersion());
     engine.rootContext()->setContextProperty("appUpdater", &updater);
     if (!cli.positionalArguments().isEmpty()) {
         engine.setInitialProperties({{"initialVideo", QUrl::fromLocalFile(QFileInfo(cli.positionalArguments().first()).absoluteFilePath())}});

@@ -45,6 +45,6 @@ if (Test-Path $qtLicense) {
 } else {
     Invoke-WebRequest 'https://code.qt.io/cgit/qt/qtbase.git/plain/LICENSES/LGPL-3.0-only.txt?h=v6.8.3' -OutFile "$licenses/Qt-LGPL-3.0.txt"
 }
-Copy-Item "$project/README.md" "$stage/README.md"
+Copy-Item "$project/README.md", "$project/IMPROVEMENTS.md" $stage
 Compress-Archive -Path $stage -DestinationPath $bundle -Force
 Write-Output $bundle

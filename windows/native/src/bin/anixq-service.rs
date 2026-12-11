@@ -201,14 +201,18 @@ impl State {
             "library" => return Ok(state.snapshot()),
             "pair" => return Self::settings_pair(state),
             "remoteStart" => {
-                let ip = field::<String>(args, "address")?.parse()?;
                 let weak = Arc::downgrade(state);
                 let mut slot = state.remote.lock().unwrap();
-                let remote = Remote::start(ip, move |cmd| {
+                let command = move |cmd: &str| {
                     if let Some(state) = weak.upgrade() {
                         emit(&state.output, json!({"event":"remote","command":cmd}));
                     }
-                })?;
+                };
+                let remote = if args["mode"] == "internet" {
+                    Remote::internet(command)?
+                } else {
+                    Remote::start(field::<String>(args, "address")?.parse()?, command)?
+                };
                 let result = json!({"qr":qr_png(&remote.url)?,"url":remote.url});
                 *slot = Some(remote);
                 return Ok(result);
@@ -222,7 +226,9 @@ impl State {
                 let active = slot
                     .as_ref()
                     .is_some_and(|remote| remote.update(args.clone()));
-                return Ok(json!(active));
+                return Ok(
+                    json!({"active":active,"online":slot.as_ref().is_some_and(Remote::online)}),
+                );
             }
             "cancelPair" => {
                 if let Some(pair) = state.pair.lock().unwrap().take() {

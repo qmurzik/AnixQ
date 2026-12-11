@@ -9,6 +9,9 @@ Dialog {
     property string url: ""
     property string qr: ""
     property string error: ""
+    property string connectionMode: "internet"
+    property bool online: false
+    property int waitSeconds: 0
     property bool busy: false
     property var addresses: []
     anchors.centerIn: parent
@@ -25,9 +28,10 @@ Dialog {
     function start() {
         busy=true
         error=""
-        host.rpc("remoteStart",{address:address.currentText},(data,problem)=>{
+        host.rpc("remoteStart",{mode:connectionMode,address:address.currentText},(data,problem)=>{
             busy=false
             if(problem || !data){error=problem || "Пульт недоступен";return}
+            waitSeconds=0
             url=data.url
             qr=data.qr
             publish()
@@ -37,13 +41,20 @@ Dialog {
         host.rpc("remoteStop",{})
         url=""
         qr=""
+        online=false
+        waitSeconds=0
     }
     function publish() {
         if(!url) return
         const current=url
         host.rpc("remoteState",viewer.remoteState(),(active,problem)=>{
-            if(url===current && (!active || problem)) {
-                qr="";url="";error=problem || "Сеанс закончился. Создайте новый QR-код."
+            if(url===current) {
+                online=!!active?.online
+                if(online) waitSeconds=0
+                else ++waitSeconds
+                if(!active?.active || problem) {
+                    qr="";url="";error=problem || "Сеанс закончился. Создайте новый QR-код."
+                }
             }
         })
     }
@@ -52,18 +63,32 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: 12
         Text {
-            text:"Подключите телефон к той же сети, что и ПК, и наведите камеру на QR-код."
+            text:remote.connectionMode==="internet" ? "Телефон и компьютер могут быть в разных сетях. Наведите камеру телефона на QR-код."
+                : "Подключите телефон к той же сети, что и ПК, и наведите камеру на QR-код."
             color:remote.host.muted;wrapMode:Text.WordWrap;Layout.fillWidth:true
         }
         RowLayout {
+            Layout.fillWidth:true;visible:!remote.url
+            FilmButton {text:"Через интернет";Layout.fillWidth:true;chosen:remote.connectionMode==="internet"
+                enabled:!remote.busy;onClicked:{remote.connectionMode="internet";remote.error=""}}
+            FilmButton {text:"По Wi-Fi";Layout.fillWidth:true;chosen:remote.connectionMode==="local"
+                enabled:!remote.busy;onClicked:{remote.connectionMode="local";remote.error=""}}
+        }
+        RowLayout {
             visible:!remote.url;Layout.fillWidth:true
-            ComboBox {id:address;model:remote.addresses;Layout.fillWidth:true}
-            FilmButton {text:"Включить пульт";primary:true;enabled:!remote.busy && address.count>0;onClicked:remote.start()}
+            ComboBox {id:address;model:remote.addresses;Layout.fillWidth:true;visible:remote.connectionMode==="local"}
+            FilmButton {text:"Включить пульт";primary:true;Layout.fillWidth:remote.connectionMode==="internet"
+                enabled:!remote.busy && (remote.connectionMode==="internet" || address.count>0);onClicked:remote.start()}
         }
         Text {
-            visible:!!remote.error || !remote.addresses.length && !remote.url
+            visible:!!remote.error || remote.connectionMode==="local" && !remote.addresses.length && !remote.url
             text:remote.error || "Локальный IPv4-адрес недоступен."
             color:"#ffb2c5";wrapMode:Text.WordWrap;Layout.fillWidth:true
+        }
+        Text {
+            visible:!!remote.url && remote.connectionMode==="internet"
+            text:remote.online?"Ретранслятор подключён":remote.waitSeconds>=8?"Ретранслятор пока недоступен. Повторяем подключение…":"Подключаемся к ретранслятору…"
+            color:remote.host.muted;wrapMode:Text.WordWrap;Layout.fillWidth:true
         }
         Image {
             visible:!!remote.qr;source:remote.qr;smooth:false
@@ -73,6 +98,12 @@ Dialog {
             visible:!!remote.url;Layout.fillWidth:true
             FilmButton {text:"Копировать ссылку";Layout.fillWidth:true;onClicked:remote.host.copyDesktopText(remote.url)}
             FilmButton {text:"Отключить";Layout.fillWidth:true;onClicked:remote.stop()}
+        }
+        FilmButton {
+            text:"Перейти на Wi-Fi"
+            visible:!!remote.url && remote.connectionMode==="internet" && !remote.online && remote.waitSeconds>=8
+            Layout.alignment:Qt.AlignHCenter
+            onClicked:{remote.stop();remote.connectionMode="local"}
         }
     }
 }

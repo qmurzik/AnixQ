@@ -163,7 +163,7 @@ impl Pairing {
     }
 }
 
-fn connect() -> Result<WebSocket<MaybeTlsStream<TcpStream>>> {
+pub(crate) fn connect() -> Result<WebSocket<MaybeTlsStream<TcpStream>>> {
     let proxy = std::env::var("HTTPS_PROXY")
         .or_else(|_| std::env::var("https_proxy"))
         .ok()
@@ -254,11 +254,11 @@ pub fn open(key: &[u8; 32], value: &[u8]) -> Result<Value> {
         .map_err(|_| anyhow!("Неверная подпись пакета"))?;
     Ok(serde_json::from_slice(&clear)?)
 }
-fn mqtt_string(data: &mut Vec<u8>, text: &str) {
+pub(crate) fn mqtt_string(data: &mut Vec<u8>, text: &str) {
     data.extend((text.len() as u16).to_be_bytes());
     data.extend(text.as_bytes());
 }
-fn connect_packet(id: &str) -> Vec<u8> {
+pub(crate) fn connect_packet(id: &str) -> Vec<u8> {
     let mut data = vec![];
     mqtt_string(&mut data, "MQTT");
     data.extend([4, 0xc2, 0, 30]);
@@ -267,13 +267,13 @@ fn connect_packet(id: &str) -> Vec<u8> {
     mqtt_string(&mut data, "public");
     data
 }
-fn publish_packet(topic: &str, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn publish_packet(topic: &str, payload: &[u8]) -> Vec<u8> {
     let mut data = vec![];
     mqtt_string(&mut data, topic);
     data.extend(payload);
     data
 }
-fn write_packet(
+pub(crate) fn write_packet(
     socket: &mut WebSocket<MaybeTlsStream<TcpStream>>,
     header: u8,
     body: &[u8],
@@ -292,7 +292,7 @@ fn write_packet(
     socket.send(Message::Binary(data.into()))?;
     Ok(())
 }
-fn decode_packets(mut body: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+pub(crate) fn decode_packets(mut body: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     std::iter::from_fn(move || {
         let kind = body.first()? >> 4;
         let mut len = 0;
@@ -315,7 +315,7 @@ fn decode_packets(mut body: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
         Some((kind, packet))
     })
 }
-fn split_publish(data: &[u8]) -> Option<(&str, &[u8])> {
+pub(crate) fn split_publish(data: &[u8]) -> Option<(&str, &[u8])> {
     let size = u16::from_be_bytes(data.get(..2)?.try_into().ok()?) as usize;
     Some((
         std::str::from_utf8(data.get(2..2 + size)?).ok()?,

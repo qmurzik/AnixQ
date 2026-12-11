@@ -22,6 +22,12 @@ pub struct Bookmark {
     pub status: Option<i64>,
     pub at: f64,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PinnedTitle {
+    pub title: Title,
+    pub at: f64,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
@@ -43,6 +49,8 @@ pub struct Library {
     pub progress: BTreeMap<String, Progress>,
     pub bookmarks: BTreeMap<String, Bookmark>,
     pub hidden: BTreeMap<String, f64>,
+    pub restored_history: BTreeMap<String, f64>,
+    pub pinned_titles: BTreeMap<String, PinnedTitle>,
     pub source: Source,
     pub appearance: Appearance,
     pub volume: Option<f64>,
@@ -100,22 +108,46 @@ impl Library {
                     .max_by(|a, b| a.at.total_cmp(&b.at))
             })
     }
-    pub fn recent(&self) -> Vec<&Progress> {
-        let mut latest = BTreeMap::new();
-        let mut all: Vec<_> = self
+    pub fn is_history_hidden(&self, entry: &Progress) -> bool {
+        let key = entry.title.key();
+        self.hidden.get(&key).is_some_and(|hidden_at| {
+            *hidden_at >= entry.at
+                && self
+                    .restored_history
+                    .get(&key)
+                    .is_none_or(|restored_at| restored_at <= hidden_at)
+        })
+    }
+
+    fn latest_by_title(&self, filter: impl Fn(&Progress) -> bool) -> Vec<&Progress> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut entries: Vec<_> = self
             .progress
             .values()
-            .filter(|entry| {
-                let key = entry.title.key();
-                self.bookmarks
-                    .get(&key)
-                    .is_none_or(|v| v.status != Some(24))
-                    && self.hidden.get(&key).is_none_or(|at| *at < entry.at)
-            })
+            .filter(|entry| filter(entry))
             .collect();
-        all.sort_by(|a, b| b.at.total_cmp(&a.at));
-        all.into_iter()
-            .filter(|entry| latest.insert(entry.title.key(), ()).is_none())
+        entries.sort_by(|a, b| b.at.total_cmp(&a.at));
+        entries
+            .into_iter()
+            .filter(|entry| seen.insert(entry.title.key()))
+            .collect()
+    }
+
+    pub fn recent(&self) -> Vec<&Progress> {
+        self.latest_by_title(|entry| {
+            self.bookmarks
+                .get(&entry.title.key())
+                .is_none_or(|v| v.status != Some(24))
+        })
+        .into_iter()
+        .filter(|entry| !self.is_history_hidden(entry))
+        .collect()
+    }
+
+    pub fn hidden_history(&self) -> Vec<&Progress> {
+        self.latest_by_title(|_| true)
+            .into_iter()
+            .filter(|entry| self.is_history_hidden(entry))
             .collect()
     }
 }

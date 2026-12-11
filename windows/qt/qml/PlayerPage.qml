@@ -45,6 +45,7 @@ Item {
     property string lastFailure: ""
     property var communityMarkers: []
     property bool openingSkipped: false
+    property bool endingSkipped: false
     property int episodeGeneration: 0
     property var streamSet: null
     property int mirror: 0
@@ -108,20 +109,23 @@ Item {
     }
     function skipMarker() {
         if (!marker) return
-        if (marker.opening) openingSkipped = true
+        if(marker.opening) openingSkipped=true
+        else endingSkipped=true
         engine.seek(marker.to)
         setControls()
     }
-    function checkOpening() {
-        if (openingSkipped || !host.library.autoSkipOpening || !marker?.opening || engine.paused || engine.waiting) return
-        const own = officialMarkers.some(s => s.opening && s.from === marker.from && s.to === marker.to)
-        const safe = own || (marker.duration && Math.abs(marker.duration-engine.duration) <= 8)
-        if (safe) {
-            openingSkipped=true
-            engine.seek(marker.to)
-        }
+    function checkChapter() {
+        if (!marker || engine.paused || engine.waiting) return
+        const enabled=marker.opening ? host.library.autoSkipOpening && !openingSkipped
+            : host.preferences.autoSkipEnding && !endingSkipped
+        if (!enabled) return
+        const own=officialMarkers.some(s=>s.opening===marker.opening && s.from===marker.from && s.to===marker.to)
+        if (!own && !(marker.duration && Math.abs(marker.duration-engine.duration)<=8)) return
+        if(marker.opening) openingSkipped=true
+        else endingSkipped=true
+        engine.seek(marker.to)
     }
-    onMarkerChanged: checkOpening()
+    onMarkerChanged:checkChapter()
     function toggleSound() {
         if (engine.volume > 0) { unmutedVolume=engine.volume;engine.setVolume(0) }
         else engine.setVolume(unmutedVolume)
@@ -163,7 +167,7 @@ Item {
         playback = details
         qualityWanted = host.library.quality || 0
         mode = "window"
-        openEpisode(index, details.episodes[index].position, false)
+        openEpisode(index, episodeStart(details.episodes[index]), false)
     }
     function openFile(filename) {
         save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
@@ -174,12 +178,13 @@ Item {
         message = ""; setControls()
         engine.load(filename.toString(),"",0,false,[])
     }
+    function episodeStart(item) { return Math.max(0,(item.position || 0)-host.preferences.resumeBack) }
     function openEpisode(index, start, paused) {
         if (!playback || index < 0 || index >= playback.episodes.length) return
         save(false)
         const token = ++requestToken
         ++episodeGeneration
-        communityMarkers=[]; openingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
+        communityMarkers=[]; openingSkipped=false; endingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
         episodeIndex=index; group=0; pendingGroup=0; incomingChoices=[]
         selected=null; choices=[]; streamSet=null; supplementsDone=false
         resetRace(!pinned)
@@ -323,10 +328,10 @@ Item {
         } else {
             lastFailure=error || "Видеосервер не ответил. Выберите другой источник."
             if (automatic) {
+                const failed=selected
+                if(failed && !failedBalancers.some(choice=>PlaybackChoices.sameBalancer(choice,failed)))
+                    failedBalancers=failedBalancers.concat([failed])
                 if (confirmed) {
-                    const failed = selected
-                    if(failed && !failedBalancers.some(choice=>PlaybackChoices.sameBalancer(choice,failed)))
-                        failedBalancers=failedBalancers.concat([failed])
                     ++requestToken
                     resetRace(true)
                     lastFailure=error
@@ -354,7 +359,7 @@ Item {
     }
     function adjacent(delta) {
         const index=episodeIndex+delta
-        if (playback && index>=0 && index<playback.episodes.length) openEpisode(index,playback.episodes[index].position,false)
+        if (playback && index>=0 && index<playback.episodes.length) openEpisode(index,episodeStart(playback.episodes[index]),false)
     }
     function collapse() {
         if (full) toggleFullscreen()
@@ -454,10 +459,22 @@ Item {
                 {value:"Субтитры",title:"Субтитры",extra:engine.subtitles?"Включены":"Выключены"},
                 {value:"Сервер",title:"Видеосервер",extra:activeMirror?.host || ""},
                 {value:"Картинка и звук",title:"Картинка и звук"},
+                {value:"Сведения о воспроизведении",title:"Сведения о воспроизведении"},
                 {value:"Заполнение",title:fill?"Вписать видео":"Заполнить экран"},
                 {value:"Таймер сна",title:"Таймер сна",extra:sleepMinutes?sleepMinutes+" мин":"Выключен"}]
                 .filter(row => row.value==="Качество" ? !!streamSet : row.value==="Сервер" ? (streamSet?.mirrors.length || 0)>1
                     : row.value==="Отмена перемотки" ? seekOrigin>=0 : true)
+        case "Сведения о воспроизведении": {
+            const info=engine.streamInfo
+            return [
+                {title:"Разрешение",extra:info.width && info.height ? info.width+" × "+info.height : ""},
+                {title:"Частота кадров",extra:info["container-fps"] ? Number(info["container-fps"]).toFixed(2)+" кадр/с" : ""},
+                {title:"Видеокодек",extra:info["video-codec"] || ""},
+                {title:"Аудиокодек",extra:info["audio-codec-name"] || ""},
+                {title:"Декодирование",extra:info["hwdec-current"]==="no" ? "Программное" : info["hwdec-current"] || ""},
+                {title:"Видеосервер",extra:activeMirror?.host || ""}
+            ].filter(row=>!!row.extra)
+        }
         case "Качество":
             options = streamSet?.qualities || []
             if (options.length > 1 && !options.some(q => q.value === 0))
@@ -476,6 +493,7 @@ Item {
         }
     }
     function apply(value) {
+        if (pane==="Сведения о воспроизведении") return
         if (pane === "Поток") { browse(value); return }
         if (pane === "Настройки плеера") {
             if(value==="Отмена перемотки") {chooser.close();undoSeek();return}
@@ -488,7 +506,7 @@ Item {
         const stop = engine.ready ? engine.paused : resumePaused
         switch (pane) {
         case "Серии":
-            if (value !== episodeIndex) openEpisode(value,playback.episodes[value].position,false)
+            if (value !== episodeIndex) openEpisode(value,episodeStart(playback.episodes[value]),false)
             break
         case "Качество": pickQuality(value); break
         case "Скорость": engine.setSpeed(value); break
@@ -516,6 +534,11 @@ Item {
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
 
+    Shortcut {sequence:"Ctrl+I";enabled:mode==="window"&&!chooser.opened;onActivated:pick("Сведения о воспроизведении")}
+    Shortcut {sequence:"Home";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(0,true)}
+    Shortcut {sequence:"End";enabled:mode==="window"&&!chooser.opened;onActivated:seekTo(Math.max(0,engine.duration-15),true)}
+    Shortcut {sequence:"Alt+Left";enabled:mode==="window"&&!chooser.opened;onActivated:adjacent(-1)}
+    Shortcut {sequence:"Alt+Right";enabled:mode==="window"&&!chooser.opened;onActivated:adjacent(1)}
     Shortcut {sequence:"M";enabled:mode==="window"&&!chooser.opened;onActivated:toggleSound()}
     Shortcut {sequence:"S";enabled:mode==="window"&&!!marker&&!chooser.opened;onActivated:skipMarker()}
     Shortcut {sequence:"Space";enabled:mode==="window"&&!chooser.opened;onActivated:{engine.toggle();setControls()}}
@@ -559,7 +582,7 @@ Item {
                         required property int index
                         required property var modelData
                         width: sideEpisodes.width; height:62; hoverEnabled:true
-                        onClicked: if(index!==episodeIndex)openEpisode(index,modelData.position,false)
+                        onClicked: if(index!==episodeIndex)openEpisode(index,episodeStart(modelData),false)
                         background:Rectangle {radius:12;color:sideRow.index===episodeIndex?"#2d202b":sideRow.hovered?"#25232a":"transparent";border.width:sideRow.visualFocus?1:0;border.color:accent}
                         contentItem:RowLayout {
                             spacing:9
@@ -621,7 +644,7 @@ Item {
                             }
                             if (position > 1) resumePosition = position
                             resumePaused = paused
-                            checkOpening()
+                            checkChapter()
                         }
                         if(paused && screen.visible) controlsVisible=true
                     }
@@ -650,7 +673,7 @@ Item {
                     visible: opacity > 0
                     enabled: visible
                     opacity: !docked && (controlsVisible || !engine.ready || chooser.opened) ? 1 : 0
-                    Behavior on opacity {NumberAnimation{duration:180}}
+                    Behavior on opacity {NumberAnimation{duration:host.preferences.reduceMotion?0:180}}
                     Rectangle {
                         anchors.fill:parent
                         gradient:Gradient {
@@ -806,15 +829,15 @@ Item {
         height: Math.min(host.height-42, pane==="Поток"?520:pane==="Картинка и звук"?390:450)
         padding: 16
         background:Rectangle {radius:21;color:"#1b1922";border.color:"#524655";border.width:1}
-        enter:Transition {NumberAnimation{property:"opacity";from:0;to:1;duration:150}}
-        exit:Transition {NumberAnimation{property:"opacity";from:1;to:0;duration:130}}
+        enter:Transition {NumberAnimation{property:"opacity";from:0;to:1;duration:host.preferences.reduceMotion?0:150}}
+        exit:Transition {NumberAnimation{property:"opacity";from:1;to:0;duration:host.preferences.reduceMotion?0:130}}
         onClosed:setControls()
         contentItem:ColumnLayout {
             spacing:10
             RowLayout {
                 Layout.fillWidth:true
                 FilmButton {glyph:"back";text:"К настройкам";round:true;visible:pane!=="Поток" && pane!=="Серии" && pane!=="Настройки плеера";onClicked:pane="Настройки плеера"}
-                Text{Layout.fillWidth:true;text:pane;color:ink;font.pixelSize:22;font.weight:Font.Bold}
+                Text{Layout.fillWidth:true;text:pane;color:ink;font.pixelSize:20;elide:Text.ElideRight;font.weight:Font.Bold}
                 FilmButton{glyph:"close";round:true;text:"Закрыть";implicitWidth:40;onClicked:chooser.close()}
             }
             RowLayout {
@@ -854,7 +877,7 @@ Item {
                         }
                         onClicked:screen.apply(modelData.value)
                     }
-                    Text {anchors.centerIn:parent;visible:options.count===0;color:gray;text:"Варианты пока недоступны"}
+                    Text {anchors.centerIn:parent;visible:options.count===0;color:gray;text:pane==="Сведения о воспроизведении"?"Данные появятся после запуска видео":"Варианты пока недоступны"}
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:pane==="Картинка и звук";spacing:7

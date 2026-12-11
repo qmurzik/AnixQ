@@ -125,6 +125,37 @@ fn progress_uses_catalog_namespaces_and_continues_across_verified_titles() {
 }
 
 #[test]
+fn restoring_hidden_history_keeps_progress_and_newer_hides_take_precedence() {
+    let title = title(Source::AnimeLib, Some(16498));
+    let episode = Episode {
+        id: "31".into(),
+        number: "1".into(),
+        name: String::new(),
+    };
+    let key = title.key();
+    let mut library = Library::default();
+    library.save_position(Progress {
+        title: title.clone(),
+        episode: episode.clone(),
+        seconds: 120.0,
+        duration: 900.0,
+        at: 10.0,
+        team_id: None,
+        dub: String::new(),
+        completed: false,
+    });
+    library.hidden.insert(key.clone(), 20.0);
+    assert!(library.recent().is_empty());
+    assert_eq!(library.hidden_history().len(), 1);
+    library.restored_history.insert(key.clone(), 30.0);
+    assert_eq!(library.recent()[0].seconds, 120.0);
+    assert!(library.hidden_history().is_empty());
+    library.hidden.insert(key, 40.0);
+    assert!(library.recent().is_empty());
+    assert_eq!(library.position(&title, &episode).unwrap().seconds, 120.0);
+}
+
+#[test]
 fn sync_preserves_other_client_fields_and_remote_newer_bookmarks() {
     let remote = json!({"v":1, "otherClient":{"enabled":true}, "bookmarks":{"42":{"status":24,"at":30}},
         "watched":{"42":{"eps":[1],"at":30}}});

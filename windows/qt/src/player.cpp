@@ -130,7 +130,9 @@ Player::Player(QQuickItem *parent) : QQuickFramebufferObject(parent), session(st
     struct Watched { const char *name; mpv_format format; };
     const Watched properties[] = {{"time-pos", MPV_FORMAT_DOUBLE}, {"duration", MPV_FORMAT_DOUBLE},
         {"demuxer-cache-time", MPV_FORMAT_DOUBLE}, {"pause", MPV_FORMAT_FLAG},
-        {"paused-for-cache", MPV_FORMAT_FLAG}, {"sub-visibility", MPV_FORMAT_FLAG}};
+        {"paused-for-cache", MPV_FORMAT_FLAG}, {"sub-visibility", MPV_FORMAT_FLAG},
+        {"width", MPV_FORMAT_INT64}, {"height", MPV_FORMAT_INT64}, {"container-fps", MPV_FORMAT_DOUBLE},
+        {"video-codec", MPV_FORMAT_STRING}, {"audio-codec-name", MPV_FORMAT_STRING}, {"hwdec-current", MPV_FORMAT_STRING}};
     for (const auto &p : properties) session->observe_property(session->handle, 0, p.name, p.format);
 }
 
@@ -164,6 +166,8 @@ void Player::load(const QString &url, const QString &referer, double start, bool
         return;
     }
     pendingSubs = subs;
+    details.clear();
+    emit streamInfoChanged();
     isReady = false;
     isWaiting = true;
     isPaused = paused;
@@ -252,8 +256,24 @@ void Player::events() {
             }
         } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             auto *data = static_cast<mpv_event_property *>(event->data);
-            if (!data || !data->data) continue;
+            if (!data) continue;
             const QByteArray name(data->name);
+            const bool descriptive = name == "width" || name == "height" || name == "container-fps" ||
+                name == "video-codec" || name == "audio-codec-name" || name == "hwdec-current";
+            if (descriptive) {
+                QVariant value;
+                if (data->data && hasRequest) {
+                    if (data->format == MPV_FORMAT_INT64) value = QVariant::fromValue(*static_cast<int64_t *>(data->data));
+                    if (data->format == MPV_FORMAT_DOUBLE) value = *static_cast<double *>(data->data);
+                    if (data->format == MPV_FORMAT_STRING)
+                        value = QString::fromUtf8(*static_cast<char **>(data->data));
+                }
+                if (value.isValid()) details.insert(QString::fromLatin1(name),value);
+                else details.remove(QString::fromLatin1(name));
+                emit streamInfoChanged();
+                continue;
+            }
+            if (!data->data) continue;
             if (data->format == MPV_FORMAT_DOUBLE && hasRequest) {
                 const auto value = *static_cast<double *>(data->data);
                 if (name == "time-pos" && isReady) seconds = value;

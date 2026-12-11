@@ -2,12 +2,14 @@
 
 #include <QQuickFramebufferObject>
 #include <QVariantList>
+#include <QVariantMap>
 #include <memory>
 
 struct MpvSession;
 
 class Player : public QQuickFramebufferObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap streamInfo READ streamInfo NOTIFY streamInfoChanged)
     Q_PROPERTY(double position READ position NOTIFY playbackChanged)
     Q_PROPERTY(double duration READ duration NOTIFY playbackChanged)
     Q_PROPERTY(double buffered READ buffered NOTIFY playbackChanged)
@@ -23,6 +25,7 @@ public:
     ~Player() override;
     Renderer *createRenderer() const override;
 
+    QVariantMap streamInfo() const { return details; }
     double position() const { return seconds; }
     double duration() const { return length; }
     double buffered() const { return ahead; }
@@ -47,6 +50,7 @@ public:
     Q_INVOKABLE void setPicture(int brightness, int contrast, int saturation);
 signals:
     void playbackChanged();
+    void streamInfoChanged();
     void failed(QString error);
     void ended();
 private:
@@ -62,6 +66,7 @@ private:
     qint64 entry = -1;
     bool fileLoaded = false;
     QVariantList pendingSubs;
+    QVariantMap details;
     QString pendingUrl, pendingReferer;
     bool hasVideoRenderer = false;
     friend class VideoRenderer;

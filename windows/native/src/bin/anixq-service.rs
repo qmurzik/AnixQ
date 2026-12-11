@@ -2,7 +2,7 @@
 use anixq::pairing::Pairing;
 use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
-    library::{self, Bookmark, Library, PlaybackPreference, Progress, now},
+    library::{self, Bookmark, Library, PinnedTitle, PlaybackPreference, Progress, now},
     playback::{Choice, Quality, probe_mirrors, rank_mirrors, select_quality},
     sync,
 };
@@ -112,23 +112,28 @@ impl State {
 
     fn snapshot(&self) -> Value {
         let library = self.library.lock().unwrap();
-        let recent: Vec<_> = library
-            .recent()
+        let progress_row = |p: &Progress| {
+            json!({"title":visible_title(&p.title),"episode":p.episode,"position":p.seconds,
+                "duration":p.duration,"finished":p.completed,"at":p.at})
+        };
+        let recent: Vec<_> = library.recent().into_iter().map(progress_row).collect();
+        let hidden: Vec<_> = library
+            .hidden_history()
             .into_iter()
-            .map(|p| {
-                json!({
-                    "title": visible_title(&p.title), "episode": p.episode, "position": p.seconds,
-                    "duration": p.duration, "finished": p.completed
-                })
-            })
+            .map(progress_row)
+            .collect();
+        let pins: Vec<_> = library
+            .pinned_titles
+            .values()
+            .map(|pin| json!({"title":visible_title(&pin.title),"at":pin.at}))
             .collect();
         let bookmarks: Vec<_> = library
             .bookmarks
             .values()
             .filter(|b| b.status.is_some())
-            .map(|b| json!({"title": visible_title(&b.title), "status": b.status}))
+            .map(|b| json!({"title": visible_title(&b.title), "status": b.status,"at":b.at}))
             .collect();
-        json!({"recent":recent,"bookmarks":bookmarks,
+        json!({"recent":recent,"bookmarks":bookmarks,"pins":pins,"hidden":hidden,
             "volume":library.volume.unwrap_or(80.0),"quality":library.quality.unwrap_or(0),
             "source":library.source.wire(),"autoSkipOpening":library.auto_skip_opening})
     }
@@ -222,7 +227,7 @@ impl State {
                 library.save(&state.directory.join("library.json"))?;
                 return Ok(Value::Null);
             }
-            "record" | "bookmark" | "hideHistory" => {
+            "record" | "bookmark" | "hideHistory" | "restoreHistory" | "pinTitle" => {
                 let title: Title = field(args, "title")?;
                 let mut library = state.library.lock().unwrap();
                 if method == "record" {
@@ -244,6 +249,16 @@ impl State {
                     }
                 } else if method == "hideHistory" {
                     library.hidden.insert(title.key(), now());
+                } else if method == "restoreHistory" {
+                    library.restored_history.insert(title.key(), now());
+                } else if method == "pinTitle" {
+                    if field(args, "enabled")? {
+                        library
+                            .pinned_titles
+                            .insert(title.key(), PinnedTitle { title, at: now() });
+                    } else {
+                        library.pinned_titles.remove(&title.key());
+                    }
                 } else {
                     let status = field(args, "status")?;
                     library.bookmarks.insert(
@@ -600,6 +615,8 @@ fn main() -> Result<()> {
                     | "source"
                     | "bookmark"
                     | "hideHistory"
+                    | "restoreHistory"
+                    | "pinTitle"
                     | "rememberPlayback"
                     | "autoSkipOpening"
             )

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtQuick.Window
 import QtCore
 import "DesktopState.js" as DesktopState
 
@@ -13,7 +14,14 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: "AnixQ"
-    color: "#09090b"
+    color:desktopPreferences.highContrast?"#050507":"#09090b"
+    palette.windowText:ink
+    palette.text:ink
+    palette.highlight:pink
+    onWidthChanged:if(windowReady && visibility===Window.Windowed && !player.full) geometryClock.restart()
+    onHeightChanged:if(windowReady && visibility===Window.Windowed && !player.full) geometryClock.restart()
+    onVisibilityChanged:if(windowReady && !player.full && (visibility===Window.Windowed || visibility===Window.Maximized))
+        desktopPreferences.maximized=visibility===Window.Maximized
     property url initialVideo: ""
     property string tab: "home"
     property string source: "animelib"
@@ -21,7 +29,11 @@ ApplicationWindow {
     property var browseCache: ({})
     property var nextPages: ({})
     property string loadedBrowseKey: ""
-    property bool failedPage: false
+    property var failedPages: ({})
+    property var providerStates: ({})
+    property string libraryOrder: "recent"
+    property string episodeQuery: ""
+    property bool windowReady: false
     property string libraryQuery: ""
     property int bookmarkFilter: 0
     property bool unwatched: false
@@ -33,8 +45,8 @@ ApplicationWindow {
     readonly property int railWidth: wideNavigation ? 186 : 0
     readonly property int bottomInset: wideNavigation ? 0 : 64
     readonly property var visibleLibrary: DesktopState.libraryItems(library[shelf] || [], libraryQuery,
-        shelf === "bookmarks" ? bookmarkFilter : 0)
-    readonly property var visibleEpisodes: DesktopState.episodeItems(detail?.episodes || [],unwatched,reverseEpisodes)
+        shelf === "bookmarks" ? bookmarkFilter : 0, libraryOrder)
+    readonly property var visibleEpisodes: DesktopState.episodeItems(detail?.episodes || [],unwatched,reverseEpisodes,episodeQuery)
     readonly property var preferences: desktopPreferences
     readonly property var searchHistory: DesktopState.readSearchHistory(desktopPreferences.savedSearches)
 
@@ -47,6 +59,15 @@ ApplicationWindow {
         property int seekStep: 10
         property int controlsTimeout: 3
         property string savedSearches:"[]"
+        property int savedWidth:1370
+        property int savedHeight:860
+        property bool maximized:false
+        property string startTab:"home"
+        property bool highContrast:false
+        property bool reduceMotion:false
+        property bool autoPages:false
+        property int resumeBack:0
+        property bool autoSkipEnding:false
     }
     property string query: ""
     property string sort: "popular"
@@ -78,9 +99,9 @@ ApplicationWindow {
     property string toastMessage: ""
     property var replies: ({})
     readonly property color ink: "#ffffff"
-    readonly property color muted: "#a6a4ae"
-    readonly property color pink: "#ff4d7a"
-    readonly property color surface: "#18181b"
+    readonly property color muted:desktopPreferences.highContrast?"#dedbe4":"#a6a4ae"
+    readonly property color pink:desktopPreferences.highContrast?"#ff86a6":"#ff4d7a"
+    readonly property color surface:desktopPreferences.highContrast?"#27232d":"#18181b"
     readonly property var sources: [
         {key:"animelib",name:"AnimeLib"},{key:"yummy",name:"YummyAnime"},
         {key:"shiki",name:"Шикимори"},{key:"libria",name:"AniLibria"}]
@@ -135,11 +156,13 @@ ApplicationWindow {
         const cached=browseCache[key]
         ++_browseId
         loadedBrowseKey=key
-        busy=false; browseError=""; failedPage=false
+        busy=false; browseError=""; failedPages=({});providerStates=({})
         if (cached) {
             if (tab==="home") {home=cached.items;_hero=0}
             else titles=cached.items
             nextPages=cached.pages;more=Object.keys(nextPages).length>0
+            failedPages=cached.failed;providerStates=cached.states
+            if (Object.keys(failedPages).length) browseError="Часть каталогов недоступна"
             Qt.callLater(() => {if (loadedBrowseKey===key && !seed) browser.contentY=cached.scroll})
         } else {
             if(tab==="home") {home=[];_hero=0}
@@ -179,7 +202,7 @@ ApplicationWindow {
         sort="popular";filter=0;formatFilter=0
         showBrowse()
     }
-    function loadBrowse(reset) {
+    function loadBrowse(reset, retryOnly) {
         if (tab==="library") {
             rpc("library",{},(data,error)=>{if(error) toast(error);else if(data) library=data})
             return
@@ -189,39 +212,34 @@ ApplicationWindow {
         if (currentTab==="search" && term.length<2) return
         const keys=currentTab==="search" && searchSource==="all" ? sources.map(row=>row.key)
             : [currentTab==="search"?searchSource:source]
-        const requested=reset ? {} : nextPages
-        if (reset) for (const key of keys) requested[key]=1
+        const requested=retryOnly ? failedPages : reset ? {} : nextPages
+        if (reset) for (const provider of keys) requested[provider]=1
         const active=Object.keys(requested)
         if (!active.length) return
+        const previous=currentTab==="home"?home:titles
         const ticket=++_browseId
         loadedBrowseKey=key
-        busy=true;browseError="";failedPage=false
-        const batches={}
-        const pages={}
-        const errors=[]
+        busy=true;browseError=""
+        const errors=reset ? {} : Object.assign({},failedPages)
+        const states=reset ? {} : Object.assign({},providerStates)
+        const pages=retryOnly ? Object.assign({},nextPages) : {}
+        let result=reset?[]:previous
         let pending=active.length
+        let anySuccess=false
         let primaryMessage=""
+        for (const provider of active) states[provider]="loading"
+        providerStates=Object.assign({},states)
         function finish() {
-            if (ticket!==_browseId || key!==browseKey()) return
             busy=false
-            let incoming=[]
-            for (const provider of active) incoming=incoming.concat(batches[provider] || [])
-            const previous=currentTab==="home"?home:titles
-            const anySuccess=Object.keys(batches).length>0
-            const result=anySuccess?DesktopState.mergeTitles(reset?[]:previous,incoming):previous
-            if (currentTab==="home") {
-                home=result
-                if (_hero>=Math.min(home.length,5)) _hero=0
-            } else titles=result
             nextPages=pages
-            more=currentTab!=="home" && active.some(k=>pages[k]!==undefined)
-            failedPage=errors.length>0 && !reset
-            if (errors.length)
-                browseError=anySuccess ? "Часть каталогов недоступна · "+errors.map(nameOf).join(", ")
-                    : primaryMessage
-            if (anySuccess) {
+            more=currentTab!=="home" && Object.keys(pages).length>0
+            failedPages=errors
+            const failed=Object.keys(errors)
+            if (failed.length)
+                browseError=anySuccess || result.length ? "Каталоги недоступны · "+failed.map(nameOf).join(", ") : primaryMessage
+            if (anySuccess || browseCache[key]) {
                 delete browseCache[key]
-                browseCache[key]={items:result,pages:pages,scroll:Math.max(0,browser.contentY)}
+                browseCache[key]={items:anySuccess?result:previous,pages:pages,failed:errors,states:states,scroll:Math.max(0,browser.contentY)}
                 const cachedKeys=Object.keys(browseCache)
                 if(cachedKeys.length>24) delete browseCache[cachedKeys[0]]
             }
@@ -232,15 +250,37 @@ ApplicationWindow {
                 status:currentTab==="catalog"?filter:0,kind:currentTab==="catalog"?formatFilter:0},
                 (data,error) => {
                     if (ticket!==_browseId || key!==browseKey()) return
-                    if (error) {errors.push(provider);primaryMessage=error;pages[provider]=target}
-                    else {batches[provider]=data || [];if (currentTab!=="home" && batches[provider].length>=20) pages[provider]=target+1}
+                    if (error) {
+                        states[provider]="error"
+                        errors[provider]=target
+                        primaryMessage=error
+                    } else {
+                        const items=data || []
+                        anySuccess=true
+                        states[provider]=items.length?"ready":"empty"
+                        delete errors[provider]
+                        if (currentTab!=="home" && items.length>=20) pages[provider]=target+1
+                        result=currentTab==="search" && searchSource==="all"
+                            ? DesktopState.preferredTitles(result,items,keys)
+                            : DesktopState.mergeTitles(result,items)
+                        if (currentTab==="home") {
+                            home=result
+                            if (_hero>=Math.min(home.length,5)) _hero=0
+                        } else titles=result
+                    }
+                    providerStates=Object.assign({},states)
                     if (--pending===0) finish()
                 })
         }
     }
     function refresh() { loadBrowse(true) }
-    function removeHistory(title) {
-        rpc("hideHistory",{title:title},(data,error)=>{if(error) toast(error);else if(data) library=data})
+    function updateLibrary(method,title,extra) {
+        rpc(method,Object.assign({title:title},extra || {}),(data,error)=>{if(error) toast(error);else if(data) library=data})
+    }
+    function isPinned(title) { return !!title && (library.pins||[]).some(row=>row.title.key===title.key) }
+    function resumeLast() {
+        const last=library.recent[0]
+        if(last) openTitle(last.title,true)
     }
     function shiftHero(step) {
         const count=Math.min(home.length,5)
@@ -257,7 +297,7 @@ ApplicationWindow {
     function openTitle(item, resume) {
         if (!item) return
         if(!seed) detailRestore=browser.contentY
-        unwatched=false; synopsisExpanded=false
+        unwatched=false; synopsisExpanded=false;episodeQuery=""
         seed = item; detail = null; detailError = ""; detailLoading = true; resumeWhenOpened = !!resume
         detailsScroll.contentY = 0
         const ticket = ++_detailId
@@ -315,6 +355,11 @@ ApplicationWindow {
         function onProblem(message) { root.toast(message) }
     }
     Component.onCompleted: {
+        width=Math.max(minimumWidth,Math.min(desktopPreferences.savedWidth,Screen.desktopAvailableWidth))
+        height=Math.max(minimumHeight,Math.min(desktopPreferences.savedHeight,Screen.desktopAvailableHeight))
+        tab=tabs.some(row=>row.key===desktopPreferences.startTab)?desktopPreferences.startTab:"home"
+        if(desktopPreferences.maximized && !initialVideo.toString()) showMaximized()
+        windowReady=true
         rpc("init", {}, (data,error) => {
             if (error) { toast(error); return }
             library = data.library; accounts = data.accounts
@@ -325,13 +370,20 @@ ApplicationWindow {
         })
         if (initialVideo.toString()) player.openFile(initialVideo)
     }
-    onClosing: { player.save(false); nativeService.flush() }
+    onClosing:{saveWindowSize();player.save(false);nativeService.flush()}
+    function saveWindowSize() {
+        if(visibility===Window.Windowed && !player.full) {
+            desktopPreferences.savedWidth=width;desktopPreferences.savedHeight=height
+        }
+    }
+    Timer {id:geometryClock;interval:300;onTriggered:saveWindowSize()}
+    Timer {id:pageClock;interval:330;onTriggered:if(desktopPreferences.autoPages && browser.atYEnd && !busy && more && !seed) loadBrowse(false)}
     Timer { id: searchDelay; interval: 310; onTriggered: {if(tab==="search") root.showBrowse()} }
     Timer { id: toastClock; interval: 4600; onTriggered: toastMessage = "" }
     Timer { id:writeSyncClock; onTriggered:{syncScheduled=false;syncLibrary(false)} }
     Timer { interval: 120000; running: accounts.github === true; repeat: true; onTriggered: syncLibrary() }
     Timer {
-        interval: 8000; repeat: true; running: desktopPreferences.heroRotation && tab === "home" && !seed && !heroHover.hovered && home.length > 1 && player.mode !== "window"
+        interval: 8000; repeat: true; running: desktopPreferences.heroRotation && !desktopPreferences.reduceMotion && tab === "home" && !seed && !heroHover.hovered && home.length > 1 && player.mode !== "window"
         onTriggered: shiftHero(1)
     }
     Shortcut {
@@ -342,6 +394,9 @@ ApplicationWindow {
 
     Shortcut {sequence:"Ctrl+K";enabled:player.mode!=="window" && !settings.opened
         onActivated:{chooseTab("search");searchInput.forceActiveFocus();searchInput.selectAll()}}
+    Shortcut {sequence:"Ctrl+,";enabled:!settings.opened && !help.opened && player.mode!=="window";onActivated:settings.open()}
+    Shortcut {sequence:"F1";enabled:!settings.opened && !help.opened;onActivated:help.open()}
+    Shortcut {sequence:"Ctrl+Shift+P";enabled:player.mode!=="window" && !settings.opened && !help.opened && !!library.recent.length;onActivated:resumeLast()}
     Shortcut {sequence:"Ctrl+O";enabled:!settings.opened;onActivated:filePicker.open()}
     Shortcut {sequence:"Ctrl+R";enabled:!seed && player.mode!=="window" && !settings.opened && !busy;onActivated:refresh()}
     Repeater {
@@ -368,6 +423,8 @@ ApplicationWindow {
         visible: !seed
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        onAtYEndChanged:if(atYEnd && (tab==="catalog" || tab==="search") && !seed
+            && contentHeight>height && desktopPreferences.autoPages && more && !busy) pageClock.restart()
         Column {
             id: body
             x:(browser.width-width)/2
@@ -381,6 +438,7 @@ ApplicationWindow {
                     color: ink; font.pixelSize: 33; font.weight: Font.Black
                     Layout.fillWidth: true
                 }
+                FilmButton {glyph:"play";text:"Продолжить";visible:tab==="home" && !!library.recent.length;onClicked:resumeLast()}
                 FilmButton { glyph:"search"; text:"Поиск";visible:tab!=="search";onClicked:chooseTab("search") }
                 FilmButton { glyph:"refresh"; text:"Обновить";round:true;enabled:!busy;onClicked:refresh() }
                 FilmButton { glyph:"settings";text:"Настройки";visible:!wideNavigation;onClicked:settings.open() }
@@ -424,7 +482,7 @@ ApplicationWindow {
                                 required property int index
                                 width: _hero === index ? 17 : 7; height: 7; radius: 4
                                 color: _hero === index ? "#ffffff" : "#8e8793"
-                                Behavior on width { NumberAnimation { duration: 160 } }
+                                Behavior on width { NumberAnimation { duration: desktopPreferences.reduceMotion?0:160 } }
                                 TapHandler { onTapped: _hero = parent.index }
                             }
                         }
@@ -485,10 +543,10 @@ ApplicationWindow {
                     }
                 }
                 Flow {
-                    visible:tab==="search" && !query.trim() && searchHistory.length>0
+                    visible:tab==="search" && searchInput.activeFocus && DesktopState.searchSuggestions(searchHistory,query).length>0
                     width:parent.width;spacing:7
                     Repeater {
-                        model:searchHistory
+                        model:DesktopState.searchSuggestions(searchHistory,query)
                         FilmButton {required property string modelData;text:modelData;onClicked:chooseSearch(modelData,true)}
                     }
                     FilmButton {text:"Очистить недавние";onClicked:desktopPreferences.savedSearches="[]"}
@@ -531,6 +589,18 @@ ApplicationWindow {
                     }
                     FilmButton {text:"Сбросить";visible:sort!=="popular" || filter!==0 || formatFilter!==0;onClicked:resetFilters()}
                 }
+                Flow {
+                    width:parent.width;spacing:10;visible:tab==="search" && searchSource==="all" && Object.keys(providerStates).length>0
+                    Repeater {
+                        model:sources.filter(row=>providerStates[row.key])
+                        Text {
+                            required property var modelData
+                            readonly property string providerState:providerStates[modelData.key]
+                            text:modelData.name+" · "+({loading:"поиск",ready:"готово",empty:"пусто",error:"ошибка"})[providerState]
+                            color:providerState==="error"?pink:muted;font.pixelSize:12
+                        }
+                    }
+                }
                 Text {
                     visible:tab==="search" && query.trim().length>=2 && titles.length>0
                     text:"Найдено "+titles.length+(more?" и ещё":"");color:muted;font.pixelSize:13
@@ -547,6 +617,8 @@ ApplicationWindow {
                 FilmButton { visible: tab === "home"; text: "Весь каталог"; onClicked: chooseTab("catalog") }
                 FilmButton {visible: tab === "library"; text: "История"; chosen: shelf === "recent"; onClicked: shelf = "recent"}
                 FilmButton {visible: tab === "library"; text: "Закладки"; chosen: shelf === "bookmarks"; onClicked: shelf = "bookmarks"}
+                FilmButton {visible: tab === "library"; text:"Закреплённые";chosen:shelf==="pins";onClicked:shelf="pins"}
+                FilmButton {visible: tab === "library"; text:"Скрытые";chosen:shelf==="hidden";onClicked:shelf="hidden"}
             }
 
             RowLayout {
@@ -561,6 +633,7 @@ ApplicationWindow {
                     currentIndex:[0,22,23,24].indexOf(bookmarkFilter)
                     onActivated:bookmarkFilter=[0,22,23,24][currentIndex]
                 }
+                ComboBox {model:["Недавние","По названию"];currentIndex:libraryOrder==="title"?1:0;onActivated:libraryOrder=currentIndex?"title":"recent"}
             }
 
             Column {
@@ -576,7 +649,7 @@ ApplicationWindow {
                     text: browseError || (tab === "library" ? (libraryQuery || (shelf==="bookmarks" && bookmarkFilter) ? "Ничего не найдено" : "Здесь появятся сохранённые тайтлы") :
                         (tab==="search" && query.trim().length < 2 ? "Введите название тайтла" : "Ничего не найдено"))
                 }
-                FilmButton { visible: !!browseError; text: "Повторить"; anchors.horizontalCenter: parent.horizontalCenter; onClicked:loadBrowse(!failedPage) }
+                FilmButton { visible: !!browseError; text: "Повторить"; anchors.horizontalCenter: parent.horizontalCenter; onClicked:loadBrowse(false,true) }
             }
 
             Grid {
@@ -597,7 +670,7 @@ ApplicationWindow {
                         background: Rectangle { radius: 13; color: tile.hovered ? "#19171e" : "transparent"; border.width: tile.visualFocus ? 1 : 0; border.color: pink }
                         onClicked:{
                             if(tab==="search") rememberQuery()
-                            openTitle(modelData.title,tab==="library" && shelf==="recent")
+                            openTitle(modelData.title,false)
                         }
                         contentItem: Item {
                             Poster {
@@ -613,6 +686,15 @@ ApplicationWindow {
                                     anchors.bottom:parent.bottom;width:parent.width;height:4;color:"#564350"
                                     visible:Number(tile.modelData.duration)>0
                                     Rectangle {height:parent.height;width:parent.width*Math.min(1,tile.modelData.position/Math.max(1,tile.modelData.duration));color:pink}
+                                }
+                            }
+                            FilmButton {
+                                anchors.right:cover.right;anchors.bottom:cover.bottom;anchors.margins:7
+                                round:true;glyph:shelf==="hidden"?"restore":"play";text:shelf==="hidden"?"Вернуть в историю":"Продолжить"
+                                visible:tab==="library" && (shelf==="recent" || shelf==="hidden")
+                                onClicked:{
+                                    if(shelf==="hidden") updateLibrary("restoreHistory",tile.modelData.title)
+                                    else openTitle(tile.modelData.title,true)
                                 }
                             }
                             Text {
@@ -645,11 +727,13 @@ ApplicationWindow {
             id: titleBody
             x:(detailsScroll.width-width)/2;width:Math.min(1600,detailsScroll.width-52);spacing:17
             RowLayout {
-                height: 63; width: parent.width
+                height:63;width:parent.width
                 FilmButton {glyph:"back";text:"Назад";onClicked:clearTitle()}
                 Item {Layout.fillWidth:true}
-                FilmButton {text:"Скрыть из истории";visible:library.recent.some(row=>row.title.key===seed?.key);onClicked:removeHistory(seed)}
-                FilmButton {text:seed?.url?"Копировать ссылку":"Копировать название";glyph:"link";visible:!!seed
+                FilmButton {text:"Скрыть из истории";visible:library.recent.some(row=>row.title.key===seed?.key);onClicked:updateLibrary("hideHistory",seed)}
+                FilmButton {glyph:"pin";round:true;text:isPinned(seed)?"Открепить":"Закрепить";chosen:isPinned(seed)
+                    onClicked:updateLibrary("pinTitle",seed,{enabled:!isPinned(seed)})}
+                FilmButton {round:true;text:seed?.url?"Копировать ссылку":"Копировать название";glyph:"link";visible:!!seed
                     onClicked:{nativeService.copyText(seed.url || seed.name);toast(seed.url?"Ссылка скопирована":"Название скопировано")}}
             }
             Item {
@@ -676,6 +760,8 @@ ApplicationWindow {
                         titleBanner.item?.rating ? "★ "+Number(titleBanner.item.rating).toFixed(1) : "",
                         titleBanner.item?.age].filter(Boolean).join(" · ");font.pixelSize:14 }
                     Text { width:parent.width;color:ink;font.weight:Font.Black;font.pixelSize:34;text:titleBanner.item?.name || "";wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight }
+                    FilmButton {text:"Копировать оригинальное название";visible:!!titleBanner.item?.original && titleBanner.item.original!==titleBanner.item.name
+                        onClicked:{nativeService.copyText(titleBanner.item.original);toast("Название скопировано")}}
                     Flow {
                         width: parent.width; spacing: 8
                         FilmButton {
@@ -714,18 +800,35 @@ ApplicationWindow {
                 FilmButton {text:"Непросмотренные";chosen:unwatched;onClicked:unwatched=!unwatched}
                 FilmButton {text:reverseEpisodes?"Сначала новые":"Сначала старые";onClicked:reverseEpisodes=!reverseEpisodes}
             }
-            Text {text:"Все серии просмотрены";color:muted;visible:unwatched && !visibleEpisodes.length}
+            RowLayout {
+                width:parent.width;visible:!!detail?.episodes.length
+                TextField {Layout.fillWidth:true;placeholderText:"Номер или название серии";text:episodeQuery;onTextEdited:episodeQuery=text}
+                FilmButton {
+                    text:"К непросмотренной серии";visible:detail?.episodes.some(ep=>!ep.finished) || false
+                    onClicked:{
+                        episodeQuery=""
+                        const index=detail.episodes.findIndex(ep=>!ep.finished)
+                        Qt.callLater(()=>{const card=episodeRepeater.itemAt(visibleEpisodes.findIndex(row=>row.index===index))
+                            if(card){detailsScroll.contentY=Math.min(detailsScroll.contentHeight-detailsScroll.height,episodesGrid.y+card.y-12);card.forceActiveFocus()}})
+                    }
+                }
+            }
+            Text {text:"Нет подходящих серий";color:muted;visible:!!detail?.episodes.length && !visibleEpisodes.length}
             Grid {
                 id: episodesGrid
                 width:parent.width;spacing:8;columns:Math.max(3,Math.floor(width/166))
                 Repeater {
+                    id:episodeRepeater
                     model:visibleEpisodes
                     delegate: ItemDelegate {
                         required property var modelData
                         readonly property var episode:modelData.episode
                         width:(episodesGrid.width-(episodesGrid.columns-1)*8)/episodesGrid.columns;height:55
                         onClicked:player.openTitle(root.detail,modelData.index)
-                        background:Rectangle {radius:12;color:parent.hovered?"#302832":surface;border.color:pink;border.width:parent.visualFocus?1:0}
+                        background:Rectangle {
+                            radius:12;color:parent.hovered?"#302832":surface;border.color:pink;border.width:parent.visualFocus?1:0
+                            Rectangle {anchors.bottom:parent.bottom;width:parent.width*Math.min(1,episode.finished?1:episode.position/Math.max(1,episode.duration));height:3;radius:2;color:pink}
+                        }
                         contentItem: RowLayout {
                             spacing: 8
                             Text {text:"Серия "+episode.number;color:ink;font.pixelSize:14;font.weight:Font.DemiBold;Layout.fillWidth:true;elide:Text.ElideRight}
@@ -743,6 +846,14 @@ ApplicationWindow {
             }
             FilmButton {text:synopsisExpanded?"Свернуть описание":"Читать полностью";visible:synopsis.visible && (synopsis.truncated || synopsisExpanded);onClicked:synopsisExpanded=!synopsisExpanded}
         }
+    }
+
+    FilmButton {
+        anchors.right:parent.right;anchors.rightMargin:22
+        anchors.bottom:parent.bottom;anchors.bottomMargin:bottomInset+17
+        z:5;glyph:"up";text:"К началу";round:true
+        visible:!seed && browser.contentY>browser.height && player.mode==="closed"
+        onClicked:browser.contentY=0
     }
 
     Rectangle {
@@ -830,6 +941,34 @@ ApplicationWindow {
     }
 
     Dialog {
+        id:help
+        anchors.centerIn:parent
+        title:"Клавиши AnixQ"
+        modal:true;standardButtons:Dialog.Close
+        width:Math.min(570,root.width-32);height:Math.min(485,root.height-52)
+        palette.windowText:ink
+        background:Rectangle {radius:19;color:surface}
+        contentItem:ScrollView {
+            contentWidth:availableWidth;clip:true
+            Column {
+                width:parent?parent.width:0;spacing:5
+                Repeater {
+                    model:[["Alt+1…4","Разделы"],["Ctrl+K","Поиск"],["Ctrl+Shift+P","Продолжить последнее"],["Ctrl+,","Настройки"],
+                        ["Ctrl+R","Обновить"],["Ctrl+O","Открыть файл"],["Пробел","Пауза"],["← / →","Перемотка"],["Ctrl+Z","Отмена перемотки"],
+                        ["Home / End","Начало / последние 15 секунд"],["Alt+← / →","Предыдущая / следующая серия"],["S","Пропустить фрагмент"],
+                        ["M","Звук"],["Ctrl+I","Сведения о воспроизведении"],["F11","Полный экран"]]
+                    RowLayout {
+                        width:parent.width;spacing:10
+                        required property var modelData
+                        Text {text:modelData[0];color:pink;Layout.preferredWidth:154;font.pixelSize:13}
+                        Text {text:modelData[1];color:ink;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:13}
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
         id:settings
         anchors.centerIn:parent
         title:"Настройки AnixQ"
@@ -861,8 +1000,21 @@ ApplicationWindow {
                             Text {text:"Размер постеров";color:ink;Layout.fillWidth:true}
                             ComboBox {model:["Обычный","Компактный","Крупный"];currentIndex:desktopPreferences.posterDensity;onActivated:desktopPreferences.posterDensity=currentIndex}
                         }
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Открывать при запуске";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:tabs.map(row=>row.name);currentIndex:tabs.findIndex(row=>row.key===desktopPreferences.startTab)
+                                onActivated:desktopPreferences.startTab=tabs[currentIndex].key}
+                        }
+                        Switch {text:"Повышенный контраст";checked:desktopPreferences.highContrast;onToggled:desktopPreferences.highContrast=checked}
+                        Switch {text:"Сократить анимации";checked:desktopPreferences.reduceMotion;onToggled:desktopPreferences.reduceMotion=checked}
+                        Switch {text:"Подгружать страницы при прокрутке";checked:desktopPreferences.autoPages;onToggled:desktopPreferences.autoPages=checked}
                         Switch {text:"Листать витрину автоматически";checked:desktopPreferences.heroRotation;onToggled:desktopPreferences.heroRotation=checked}
-                        FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
+                        Row {
+                            spacing:8
+                            FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
+                            FilmButton {text:"Клавиши";onClicked:{settings.close();help.open()}}
+                        }
                         Row {
                             spacing:8;visible:appUpdater.supported
                             FilmButton {text:"Проверить обновления";enabled:!appUpdater.busy;onClicked:appUpdater.check()}
@@ -883,6 +1035,13 @@ ApplicationWindow {
                                     if(error){library=Object.assign({},library,{autoSkipOpening:old});toast(error)}
                                 })
                             }
+                        }
+                        Switch {text:"Автоматически пропускать эндинг";checked:desktopPreferences.autoSkipEnding;onToggled:desktopPreferences.autoSkipEnding=checked}
+                        RowLayout {
+                            width:parent.width
+                            Text {text:"Отступ при продолжении";color:ink;Layout.fillWidth:true}
+                            ComboBox {model:["Точный таймкод","5 секунд назад","10 секунд назад","20 секунд назад"];currentIndex:[0,5,10,20].indexOf(desktopPreferences.resumeBack)
+                                onActivated:desktopPreferences.resumeBack=[0,5,10,20][currentIndex]}
                         }
                         RowLayout {
                             width:parent.width

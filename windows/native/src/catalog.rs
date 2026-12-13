@@ -1400,7 +1400,12 @@ impl Services {
                     .and_then(|bytes| String::from_utf8(bytes).ok())
                     .unwrap_or_default()
             };
-            if let Some(link) = https(&decoded, url.as_str()).filter(permitted_stream) {
+            if let Some(link) = https(&decoded, url.as_str()).filter(|link| {
+                permitted_stream(link)
+                    || link
+                        .host_str()
+                        .is_some_and(|host| inside(host, "solodcdn.com"))
+            }) {
                 links.insert(Quality(height), vec![Stream::new(link, None)]);
             }
         }
@@ -1709,9 +1714,14 @@ mod kodik_tests {
             let fields: HashMap<_, _> = url::form_urlencoded::parse(body.as_bytes()).collect();
             assert_eq!(fields["ref"], "https://anilib.me/?q=A+B&page=2");
             assert_eq!(fields["d_sign"], "signature%25");
-            request.respond(Response::from_string(
-                r#"{"links":{"720":[{"src":"https://kodik-cdn.com/720.mp4:hls:manifest.m3u8"}]}}"#,
-            )).unwrap();
+            request
+                .respond(Response::from_string(
+                    r#"{"links":{
+                    "720":[{"src":"https://p12.solodcdn.com/720.mp4:hls:manifest.m3u8"}],
+                    "480":[{"src":"https://solodcdn.com.example.net/480.m3u8"}]
+                }}"#,
+                ))
+                .unwrap();
         });
         let mut services = Services::new(Accounts::default()).unwrap();
         services.client = Client::builder()
@@ -1724,8 +1734,9 @@ mod kodik_tests {
         let result = result.unwrap();
         assert_eq!(
             result[&Quality(720)][0].url.host_str(),
-            Some("kodik-cdn.com")
+            Some("p12.solodcdn.com")
         );
+        assert!(!result.contains_key(&Quality(480)));
     }
 }
 

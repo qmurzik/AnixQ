@@ -843,6 +843,15 @@ Item {
                         Row {
                             anchors.horizontalCenter:parent.horizontalCenter;spacing:8;visible:!!message && !localFile
                             FilmButton {text:"Повторить";onClicked:retry()}
+                            FilmButton {
+                                visible:message.startsWith("Kodik ·")
+                                text:"Скопировать ошибку"
+                                onClicked:{
+                                    const source=selected || pinned
+                                    host.copyDesktopText(["AnixQ Windows "+appVersion, titleLabel,
+                                        episode ? "Серия "+episode.number : "", source?.provider, source?.dub, message].filter(Boolean).join(" · "))
+                                }
+                            }
                             FilmButton {text:"Выбрать поток";visible:choices.length>0;onClicked:pick("Поток")}
                         }
                     }

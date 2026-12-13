@@ -1,7 +1,10 @@
 use crate::playback::{Choice, Quality, Segment, Stream};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
-use reqwest::blocking::{Client, Response};
+use reqwest::{
+    StatusCode,
+    blocking::{Client, Response},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -1243,10 +1246,12 @@ impl Services {
             }
             Some("Kodik") => self.kodik(
                 url,
-                if title.source == Source::AnimeLib {
-                    ANIME
-                } else {
-                    YUMMY
+                match choice.source {
+                    Source::AnimeLib => ANIME,
+                    Source::AnimeGo => ANIME_GO,
+                    Source::Shiki => SHIKI,
+                    Source::Libria => "https://anilibria.top/",
+                    Source::Yummy => "https://yani.tv/",
                 },
             )?,
             Some("Rutube") => {
@@ -1304,8 +1309,33 @@ impl Services {
             .unwrap_or_default())
     }
     fn kodik(&self, url: &Url, parent: &str) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+        let result = self.kodik_request(url, parent, false);
+        if result.as_ref().is_err_and(|error| {
+            error
+                .downcast_ref::<KodikHttpFailure>()
+                .is_some_and(|failure| matches!(failure.status.as_u16(), 500 | 502 | 503 | 504))
+        }) {
+            return self.kodik_request(url, parent, true);
+        }
+        result
+    }
+
+    fn kodik_request(
+        &self,
+        url: &Url,
+        parent: &str,
+        refresh: bool,
+    ) -> Result<BTreeMap<Quality, Vec<Stream>>> {
         use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
-        let response = self.request(url.as_str(), &[("Referer", parent)])?;
+        let mut request = self
+            .client
+            .get(url.clone())
+            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+            .header("Referer", parent);
+        if refresh {
+            request = request.header("Cache-Control", "no-cache");
+        }
+        let response = kodik_http(request.send()?, url, "страница плеера", refresh)?;
         let cookies = response
             .headers()
             .get_all("set-cookie")
@@ -1366,16 +1396,18 @@ impl Services {
                 }
             }
         }
-        let reply: Value = self
+        let endpoint = url.join(&path)?;
+        let response = self
             .client
-            .post(url.join(&path)?)
+            .post(endpoint.clone())
             .header("Referer", url.as_str())
             .header("Cookie", cookies)
             .header("X-Requested-With", "XMLHttpRequest")
             .form(&data)
-            .send()?
-            .error_for_status()?
-            .json()?;
+            .send()?;
+        let reply: Value = kodik_http(response, &endpoint, "запрос потоков", refresh)?
+            .json()
+            .map_err(|_| anyhow::anyhow!("Kodik: ответ на запрос потоков не распознан."))?;
         let mut links = BTreeMap::new();
         for (height, values) in reply["links"].as_object().into_iter().flatten() {
             let Ok(height) = height.parse::<u16>() else {
@@ -1411,6 +1443,51 @@ impl Services {
         }
         Ok(links)
     }
+}
+
+#[derive(Debug)]
+struct KodikHttpFailure {
+    host: String,
+    stage: &'static str,
+    status: StatusCode,
+    retried: bool,
+}
+
+impl std::fmt::Display for KodikHttpFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Kodik · {} · {} · HTTP {}{}",
+            self.host,
+            self.stage,
+            self.status.as_u16(),
+            if self.retried {
+                " после повторного запроса"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
+impl std::error::Error for KodikHttpFailure {}
+
+fn kodik_http(
+    response: Response,
+    url: &Url,
+    stage: &'static str,
+    retried: bool,
+) -> Result<Response> {
+    if !response.status().is_success() {
+        return Err(KodikHttpFailure {
+            host: url.host_str().unwrap_or("Kodik").into(),
+            stage,
+            status: response.status(),
+            retried,
+        }
+        .into());
+    }
+    Ok(response)
 }
 
 fn query(path: &str, params: &[(&str, String)]) -> String {
@@ -1676,6 +1753,68 @@ fn shiki_list_page(data: &Value) -> Result<Value> {
 mod kodik_tests {
     use super::*;
     use tiny_http::{Header, Response, Server};
+
+    #[test]
+    fn kodik_reloads_the_iframe_and_uses_fresh_cookies_after_a_server_error() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/video/test", server.server_addr())).unwrap();
+        let worker = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let get = server
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(get.url(), "/video/test");
+                assert_eq!(
+                    get.headers()
+                        .iter()
+                        .any(|header| header.field.equiv("Cache-Control")
+                            && header.value.as_str() == "no-cache"),
+                    attempt == 1
+                );
+                let body = format!(
+                    r#"<script>var urlParams='{{"ref":"https%3A%2F%2Fanilib.me"}}';
+                    videoInfo.type='seria'; videoInfo.hash='test{attempt}'; videoInfo.id='7';</script>"#
+                );
+                let cookie = format!("session=test{attempt}");
+                get.respond(
+                    Response::from_string(body)
+                        .with_header(Header::from_bytes("Set-Cookie", cookie.clone()).unwrap()),
+                )
+                .unwrap();
+                let mut post = server
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(post.url(), "/ftor");
+                assert!(
+                    post.headers()
+                        .iter()
+                        .any(|header| header.field.equiv("Cookie")
+                            && header.value.as_str() == cookie)
+                );
+                let mut form = String::new();
+                post.as_reader().read_to_string(&mut form).unwrap();
+                assert!(form.contains(&format!("hash=test{attempt}")));
+                post.respond(
+                    Response::from_string(
+                        r#"{"links":{"720":[{"src":"https://p12.solodcdn.com/720.m3u8"}]}}"#,
+                    )
+                    .with_status_code(if attempt == 0 { 500 } else { 200 }),
+                )
+                .unwrap();
+            }
+        });
+        let mut services = Services::new(Accounts::default()).unwrap();
+        services.client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let result = services.kodik(&url, ANIME);
+        worker.join().unwrap();
+        assert!(result.unwrap().contains_key(&Quality(720)));
+    }
 
     #[test]
     fn kodik_posts_the_iframe_referer_with_exactly_one_layer_of_form_encoding() {

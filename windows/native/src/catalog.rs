@@ -1337,9 +1337,17 @@ impl Services {
                 field(&pattern).context("Kodik: параметры эпизода отсутствуют")?,
             ));
         }
-        for key in ["d", "d_sign", "pd", "pd_sign", "ref_sign", "ref"] {
+        for key in ["d", "d_sign", "pd", "pd_sign", "ref_sign"] {
             data.push((key, string(&params[key])));
         }
+        // The iframe already form-encodes ref. Decode it once before reqwest encodes the form.
+        // Escape literal ampersands so this remains a single value even on older iframe pages.
+        let encoded_ref = format!("ref={}", string(&params["ref"]).replace('&', "%26"));
+        let referer = url::form_urlencoded::parse(encoded_ref.as_bytes())
+            .next()
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        data.push(("ref", referer));
         let mut path = "/ftor".to_string();
         if let Some(script) = field(r#"src=["']([^"']*/assets/js/app\.player_single[^"']+)["']"#)
             .and_then(|script| url.join(&script).ok())
@@ -1657,6 +1665,68 @@ fn shiki_list_page(data: &Value) -> Result<Value> {
         Some(json!({"title":title_value,"status":status,"watched":episodes,"total":total,"score": row["score"]}))
     }).collect();
     Ok(json!({"items":items,"more":rows.len()>=100}))
+}
+
+#[cfg(test)]
+mod kodik_tests {
+    use super::*;
+    use tiny_http::{Header, Response, Server};
+
+    #[test]
+    fn kodik_posts_the_iframe_referer_with_exactly_one_layer_of_form_encoding() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/video/test", server.server_addr())).unwrap();
+        let worker = std::thread::spawn(move || {
+            let request = server
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.url(), "/video/test");
+            let iframe = r#"<script>
+                var urlParams = '{"d":"kodikplayer.com","d_sign":"signature%25","ref":"https%3A%2F%2Fanilib.me%2F%3Fq%3DA%2BB%26page%3D2"}';
+                videoInfo.type = 'seria'; videoInfo.hash = 'fixture'; videoInfo.id = '7';
+            </script>"#;
+            request
+                .respond(Response::from_string(iframe).with_header(
+                    Header::from_bytes("Set-Cookie", "session=fixture; Path=/").unwrap(),
+                ))
+                .unwrap();
+            let mut request = server
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.url(), "/ftor");
+            assert!(
+                request
+                    .headers()
+                    .iter()
+                    .any(|header| header.field.equiv("Cookie")
+                        && header.value.as_str() == "session=fixture")
+            );
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            assert!(body.contains("ref=https%3A%2F%2Fanilib.me%2F%3Fq%3DA%2BB%26page%3D2"));
+            let fields: HashMap<_, _> = url::form_urlencoded::parse(body.as_bytes()).collect();
+            assert_eq!(fields["ref"], "https://anilib.me/?q=A+B&page=2");
+            assert_eq!(fields["d_sign"], "signature%25");
+            request.respond(Response::from_string(
+                r#"{"links":{"720":[{"src":"https://kodik-cdn.com/720.mp4:hls:manifest.m3u8"}]}}"#,
+            )).unwrap();
+        });
+        let mut services = Services::new(Accounts::default()).unwrap();
+        services.client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let result = services.kodik(&url, ANIME);
+        worker.join().unwrap();
+        let result = result.unwrap();
+        assert_eq!(
+            result[&Quality(720)][0].url.host_str(),
+            Some("kodik-cdn.com")
+        );
+    }
 }
 
 #[cfg(test)]

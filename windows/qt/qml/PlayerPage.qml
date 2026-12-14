@@ -192,13 +192,18 @@ Item {
         setControls()
     }
     function remoteState() {
-        return {active:visible,ready:visible && engine.ready && !comparison.opened,paused:engine.paused,
+        return {active:visible,seek:true,ready:visible && engine.ready && !comparison.opened,paused:engine.paused,
             title:titleLabel,episode:episode?.number || "",volume:Math.round(engine.volume),
             position:visible ? engine.position : 0,duration:visible ? engine.duration : 0,
             previous:episodeIndex>0,next:episodeIndex+1<(playback?.episodes.length || 0)}
     }
     function remoteCommand(command) {
         if(!visible || !engine.ready || comparison.opened) return
+        if(command.startsWith("seek:")) {
+            const seconds = Number(command.slice(5))
+            if(Number.isFinite(seconds) && seconds >= 0 && engine.duration > 0) seekTo(Math.min(seconds,engine.duration),true)
+            return
+        }
         switch(command) {
         case "toggle": engine.toggle();setControls();break
         case "back": seekTo(engine.position-seekStep,true);break

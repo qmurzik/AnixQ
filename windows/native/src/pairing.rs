@@ -164,6 +164,10 @@ impl Pairing {
 }
 
 pub(crate) fn connect() -> Result<WebSocket<MaybeTlsStream<TcpStream>>> {
+    connect_with_read_timeout(Duration::from_millis(750))
+}
+
+pub(crate) fn connect_with_read_timeout(read_timeout: Duration) -> Result<WebSocket<MaybeTlsStream<TcpStream>>> {
     let proxy = std::env::var("HTTPS_PROXY")
         .or_else(|_| std::env::var("https_proxy"))
         .ok()
@@ -219,11 +223,11 @@ pub(crate) fn connect() -> Result<WebSocket<MaybeTlsStream<TcpStream>>> {
     let (mut socket, _) = client_tls(request, connection)?;
     match socket.get_mut() {
         MaybeTlsStream::Plain(stream) => {
-            stream.set_read_timeout(Some(Duration::from_millis(750)))?
+            stream.set_read_timeout(Some(read_timeout))?
         }
         MaybeTlsStream::NativeTls(stream) => stream
             .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(750)))?,
+            .set_read_timeout(Some(read_timeout))?,
         _ => {}
     }
     Ok(socket)

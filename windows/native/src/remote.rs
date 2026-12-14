@@ -1,5 +1,5 @@
 use crate::pairing::{
-    connect, connect_packet, decode_packets, mqtt_string, open, publish_packet, seal,
+    connect_with_read_timeout, connect_packet, decode_packets, mqtt_string, open, publish_packet, seal,
     split_publish, write_packet,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -42,7 +42,7 @@ impl Remote {
             while !stop.load(Ordering::Acquire) && Instant::now() < until {
                 let _ = relay_session(&channel, &key, &playback, &online, &stop, until, &command);
                 online.store(false, Ordering::Release);
-                for _ in 0..15 {
+                for _ in 0..5 {
                     if stop.load(Ordering::Acquire) || Instant::now() >= until {
                         break;
                     }
@@ -196,12 +196,15 @@ fn relay_session(
     until: Instant,
     command: &impl Fn(&str),
 ) -> Result<()> {
-    let mut connection = connect()?;
+    let mut connection = connect_with_read_timeout(Duration::from_millis(120))?;
     let cmd_topic = format!("anixq/windows-remote/{channel}/cmd");
     let state_topic = format!("anixq/windows-remote/{channel}/state");
     write_packet(&mut connection, 0x10, &connect_packet(&channel[..16]))?;
     let mut challenge = random_channel()?;
     let mut seen = HashSet::new();
+    let mut previous_seen = HashSet::new();
+    let mut previous_challenge = None;
+    let mut previous_playback = Value::Null;
     let mut rotated = Instant::now();
     let mut ping = Instant::now();
     let mut last_packet = Instant::now();
@@ -216,20 +219,27 @@ fn relay_session(
             ping = Instant::now();
         }
         if rotated.elapsed() >= Duration::from_secs(25) {
-            challenge = random_channel()?;
-            seen.clear();
+            previous_challenge = Some(std::mem::replace(&mut challenge, random_channel()?));
+            previous_seen = std::mem::take(&mut seen);
             rotated = Instant::now();
             sent_state = None;
         }
-        if subscribed && sent_state.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(2)) {
-            let state = json!({"kind":"state","challenge":challenge,"playback":playback.lock().unwrap().clone()});
-            let encrypted = seal(key, &state)?;
-            write_packet(
-                &mut connection,
-                0x30,
-                &publish_packet(&state_topic, encrypted.as_bytes()),
-            )?;
-            sent_state = Some(Instant::now());
+        if subscribed {
+            let current = playback.lock().unwrap().clone();
+            let changed = current != previous_playback;
+            if sent_state.is_none_or(|t: Instant| {
+                t.elapsed() >= Duration::from_secs(2)
+                    || (changed && t.elapsed() >= Duration::from_millis(500))
+            }) {
+                let state = json!({"kind":"state","challenge":challenge,"playback":current});
+                let encrypted = seal(key, &state)?;
+                write_packet(
+                    &mut connection, 0x30,
+                    &publish_packet(&state_topic, encrypted.as_bytes()),
+                )?;
+                previous_playback = current;
+                sent_state = Some(Instant::now());
+            }
         }
         match connection.read() {
             Ok(Message::Binary(data)) => {
@@ -261,8 +271,21 @@ fn relay_session(
                             let Ok(message) = open(key, payload) else {
                                 continue;
                             };
-                            if let Some(cmd) = accepted_command(&message, &challenge, &mut seen) {
+                            let accepted = if message["challenge"] == challenge {
+                                accepted_command(&message, &challenge, &mut seen)
+                            } else if let Some(previous) = previous_challenge.as_deref()
+                                && rotated.elapsed() <= Duration::from_secs(4)
+                            {
+                                accepted_command(&message, previous, &mut previous_seen)
+                            } else {
+                                None
+                            };
+                            if let Some(cmd) = accepted {
                                 command(cmd);
+                                let ack = seal(key, &json!({
+                                    "kind":"ack", "challenge":challenge, "id":message["id"],
+                                }))?;
+                                write_packet(&mut connection, 0x30, &publish_packet(&state_topic, ack.as_bytes()))?;
                             }
                         }
                         _ => {}
@@ -276,8 +299,8 @@ fn relay_session(
             _ => {}
         }
     }
-    if subscribed {
-        let message = seal(key, &json!({"kind":"closed","challenge":challenge}))?;
+    if subscribed && (stop.load(Ordering::Acquire) || Instant::now() >= until) {
+        let message = seal(key, &json!({"kind":"closed","reason":"stopped","challenge":challenge}))?;
         let _ = write_packet(
             &mut connection,
             0x30,
@@ -289,6 +312,11 @@ fn relay_session(
 }
 
 fn valid_command(command: &str) -> bool {
+    if let Some(position) = command.strip_prefix("seek:") {
+        return !position.is_empty() && position.len() <= 6
+            && position.bytes().all(|byte| byte.is_ascii_digit())
+            && position.parse::<u32>().is_ok_and(|seconds| seconds <= 86_400);
+    }
     matches!(
         command,
         "toggle" | "back" | "forward" | "previous" | "next" | "quieter" | "louder" | "fullscreen"
@@ -316,6 +344,15 @@ mod tests {
             accepted_command(&message, "current", &mut HashSet::new()),
             None
         );
+    }
+
+    #[test]
+    fn validates_absolute_seek() {
+        assert!(valid_command("seek:0"));
+        assert!(valid_command("seek:1723"));
+        for bad in ["seek:", "seek:-1", "seek:1.5", "seek:+1", "seek:86401", "seek:1234567"] {
+            assert!(!valid_command(bad), "{bad}");
+        }
     }
 
     #[test]

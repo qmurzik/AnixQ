@@ -11,7 +11,7 @@ Dialog {
     property string error: ""
     property string connectionMode: "internet"
     property bool online: false
-    property int waitSeconds: 0
+    property real waitSeconds: 0
     property bool busy: false
     property var addresses: []
     anchors.centerIn: parent
@@ -51,14 +51,14 @@ Dialog {
             if(url===current) {
                 online=!!active?.online
                 if(online) waitSeconds=0
-                else ++waitSeconds
+                else waitSeconds += 0.4
                 if(!active?.active || problem) {
                     qr="";url="";error=problem || "Сеанс закончился. Создайте новый QR-код."
                 }
             }
         })
     }
-    Timer {interval:1000;repeat:true;running:!!remote.url;onTriggered:remote.publish()}
+    Timer {interval:400;repeat:true;running:!!remote.url;onTriggered:remote.publish()}
 
     contentItem: ColumnLayout {
         spacing: 12

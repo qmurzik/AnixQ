@@ -13,6 +13,8 @@ Dialog {
     property bool online: false
     property real waitSeconds: 0
     property bool busy: false
+    property int missedUpdates: 0
+    property string publishingUrl: ""
     property var addresses: []
     anchors.centerIn: parent
     width: Math.min(440,host.width-32)
@@ -32,6 +34,7 @@ Dialog {
             busy=false
             if(problem || !data){error=problem || "Пульт недоступен";return}
             waitSeconds=0
+            missedUpdates=0
             url=data.url
             qr=data.qr
             publish()
@@ -45,19 +48,27 @@ Dialog {
         waitSeconds=0
     }
     function publish() {
-        if(!url) return
+        if (!url || publishingUrl===url) return
         const current=url
+        publishingUrl=current
         host.rpc("remoteState",viewer.remoteState(),(active,problem)=>{
-            if(url===current) {
-                online=!!active?.online
-                if(online) waitSeconds=0
-                else waitSeconds += 0.4
-                if(!active?.active || problem) {
-                    qr="";url="";error=problem || "Сеанс закончился. Создайте новый QR-код."
-                }
+            if (publishingUrl===current) publishingUrl=""
+            if (url!==current) return
+            if (problem) {
+                ++missedUpdates
+                if (missedUpdates>=3) online=false
+                return
+            }
+            missedUpdates=0
+            online=!!active?.online
+            if (online) waitSeconds=0
+            else waitSeconds += .4
+            if (!active?.active) {
+                qr="";url="";error="Сеанс закончился. Создайте новый QR-код."
             }
         })
     }
+
     Timer {interval:400;repeat:true;running:!!remote.url;onTriggered:remote.publish()}
 
     contentItem: ColumnLayout {

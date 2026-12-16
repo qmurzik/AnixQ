@@ -12,9 +12,10 @@ function nextCandidate(choices, attempted, preferred, dub, source) {
     let candidate = null
     let best = -1
     for (const choice of choices) {
-        if (attempted.some(item => sameBalancer(item, choice))) continue
-        const score = (sameVoice(choice, preferred) ? 128 : sameBalancer(choice, preferred) ? 64 : 0)
-            + (!attempted.some(item => item.source === choice.source) ? 32 : 0)
+        if (attempted.some(item => item.index === choice.index && sameVoice(item, choice))) continue
+        const score = (sameVoice(choice, preferred) ? 128 : sameBalancer(choice, preferred) && !attempted.some(item => sameBalancer(item, choice)) ? 64 : 0)
+            + (!attempted.some(item => sameBalancer(item, choice)) ? 32 : 0)
+            + (!attempted.some(item => item.source === choice.source) ? 12 : 0)
             + (dub && choice.dub === dub ? 16 : 0)
             + (choice.source === source ? 8 : 0)
             + (choice.direct ? 4 : 0)

@@ -32,7 +32,9 @@ Item {
     property string browseSource: ""
     property string browseBalancer: ""
     property var stagedChoice: null
-    property string streamTab: "Источник"
+    property string streamTab: "Все"
+    property string streamQuery: ""
+    property var streamFailures: ({})
     property bool episodePanel: true
     property real unmutedVolume: 80
     property real seekOrigin: -1
@@ -192,7 +194,7 @@ Item {
         setControls()
     }
     function remoteState() {
-        return {active:visible,seek:true,ready:visible && engine.ready && !comparison.opened,paused:engine.paused,
+        return {skip:!!marker,full:full,active:visible,seek:true,ready:visible && engine.ready && !comparison.opened,paused:engine.paused,
             title:titleLabel,episode:episode?.number || "",volume:Math.round(engine.volume),
             position:visible ? engine.position : 0,duration:visible ? engine.duration : 0,
             previous:episodeIndex>0,next:episodeIndex+1<(playback?.episodes.length || 0)}
@@ -205,6 +207,8 @@ Item {
             return
         }
         switch(command) {
+        case "skip": skipMarker();break
+        case "mute": toggleSound();break
         case "toggle": engine.toggle();setControls();break
         case "back": seekTo(engine.position-seekStep,true);break
         case "forward": seekTo(engine.position+seekStep,true);break
@@ -274,7 +278,7 @@ Item {
         preparePlayback()
         const token = ++requestToken
         ++episodeGeneration
-        communityMarkers=[]; openingSkipped=false; endingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[]
+        communityMarkers=[]; openingSkipped=false; endingSkipped=false; preferred=null;seekOrigin=-1;failedBalancers=[];streamFailures=({})
         episodeIndex=index; group=0; pendingGroup=0; incomingChoices=[]
         selected=null; choices=[]; streamSet=null; supplementsDone=false
         videoUrl="";videoReferer=""
@@ -313,10 +317,8 @@ Item {
             const match = choices.find(c => matches(c,pinned))
             if (match) { choose(match,resumePosition,resumePaused); return }
             if (!supplementsDone) return
-            const otherDub=choices.find(c => PlaybackChoices.sameBalancer(c,pinned))
-            if (otherDub) { choose(otherDub,resumePosition,resumePaused); return }
             resolving=false
-            message="Закреплённый балансер недоступен для этой серии."
+            message="Закреплённая озвучка недоступна для этой серии. Выберите другой поток."
             return
         }
         if (!attempted.length && choices.length && !supplementsDone && !choices.some(c => matches(c,preferred))) {
@@ -326,10 +328,11 @@ Item {
         raceDelay.stop()
         fillRace()
     }
+    property bool linkRefreshed: false
     function resetRace(auto) {
         raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop()
         automatic=auto; attempted=[]; resolved=[]; inFlight=0
-        confirmed=false; lastFailure=""; resumeForAttempt=false
+        confirmed=false; lastFailure=""; resumeForAttempt=false; linkRefreshed=false
     }
     function fillRace() {
         if (!automatic || confirmed || !group) return
@@ -348,22 +351,29 @@ Item {
             if (token !== requestToken) return
             --inFlight
             if (confirmed) return
-            if (error || !data?.mirrors?.length) lastFailure=error || "Видеопоток недоступен."
-            else resolved=resolved.concat([{choice:choice,streams:data}])
+            if (error || !data?.mirrors?.length) {
+                lastFailure=error || "Видеопоток недоступен."
+                streamFailures=Object.assign({},streamFailures,{[choice.index]:lastFailure})
+            } else {
+                const remaining=Object.assign({},streamFailures)
+                delete remaining[choice.index]
+                streamFailures=remaining
+                resolved=resolved.concat([{choice:choice,streams:data}])
+            }
             if (automatic) fillRace()
             else advanceRace()
         })
     }
     function advanceRace(allowUnverified) {
         if (selected) {
-            if (automatic && !engine.ready && resolved.some(c => c.streams.reachable))
+            if (automatic && !engine.ready && !alternateDeadline.running && resolved.some(c => c.streams.reachable))
                 alternateDeadline.start()
             return
         }
         let index = resolved.findIndex(c => c.streams.reachable)
         if (index < 0 && resolved.length) {
             if (!automatic || !inFlight || allowUnverified) index=0
-            else softDeadline.start()
+            else if (!softDeadline.running) softDeadline.start()
         }
         if (index >= 0) {
             softDeadline.stop()
@@ -421,7 +431,7 @@ Item {
             lastFailure=error || "Видеосервер не ответил. Выберите другой источник."
             if (automatic) {
                 const failed=selected
-                if(failed && !failedBalancers.some(choice=>PlaybackChoices.sameBalancer(choice,failed)))
+                if(failed && !failedBalancers.some(choice=>choice.index===failed.index))
                     failedBalancers=failedBalancers.concat([failed])
                 if (confirmed) {
                     ++requestToken
@@ -430,6 +440,10 @@ Item {
                     attempted=failedBalancers.slice()
                 }
                 selected=null; streamSet=null; engine.stop(); fillRace()
+            } else if (selected && !selected.direct && !linkRefreshed) {
+                const choice = selected
+                choose(choice,resumePosition,resumePaused)
+                linkRefreshed=true
             } else {
                 message=lastFailure
                 resolving=false; engine.stop(); setControls()
@@ -445,7 +459,7 @@ Item {
         if (localFile || !episode || !engine.ready || engine.duration <= 0 || engine.position < 3) return
         host.rpc("record", {title:playback.title,episode:episode,seconds:engine.position,
             duration:engine.duration,volume:engine.volume,quality:qualityWanted,
-            dub:selected?.dub || "",team:selected?.syncTeam ?? null,completed:done}, (_,error) => {
+            dub:selected?.dub || "",team:selected?.source === playback.title.source ? selected.syncTeam : null,completed:done}, (_,error) => {
                 if (!error) host.syncAfterPlayback()
             })
     }
@@ -454,6 +468,8 @@ Item {
         if (playback && index>=0 && index<playback.episodes.length) openEpisode(index,episodeStart(playback.episodes[index]),false)
     }
     function collapse() {
+        save(false)
+        host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
         if (full) toggleFullscreen()
         chooser.close()
         mode="mini"; setControls()
@@ -483,13 +499,20 @@ Item {
             stagedChoice=selected || pinned || choices[0] || null
             browseSource=stagedChoice?.source || ""
             browseBalancer=stagedChoice?.balancer || ""
-            streamTab="Источник"
+            streamQuery=""
+            streamTab="Все"
         }
         pane=title
         if (!chooser.opened) chooser.open()
         setControls()
     }
     function browse(value) {
+        if (streamTab === "Все") {
+            stagedChoice=value
+            browseSource=value.source
+            browseBalancer=value.balancer
+            return
+        }
         if (streamTab === "Источник") {
             browseSource=value.source
             const same=choices.find(c => c.source === browseSource && c.balancer === browseBalancer)
@@ -535,6 +558,13 @@ Item {
             value:i,title:"Серия "+p.number,extra:p.name || (p.finished?"Просмотрено":p.position>0?host.time(p.position):""),
             checked:episodeIndex===i}))
         case "Поток":
+            if (streamTab === "Все") {
+                const filter=streamQuery.trim().toLocaleLowerCase()
+                return choices.filter(c=>[c.dub,c.provider,c.balancer].join(" ").toLocaleLowerCase().includes(filter))
+                    .map(c=>({value:c,title:c.dub,extra:[c.provider,c.balancer,
+                        c.index===selected?.index && engine.ready ? "Сейчас играет" : streamFailures[c.index] ? "Ошибка подключения" : ""]
+                        .filter(Boolean).join(" · "),checked:c.index===stagedChoice?.index}))
+            }
             if (streamTab === "Источник")
                 return sets(choices,"source").map(c=>({value:c,title:c.provider,checked:c.source===browseSource,
                     extra:sets(choices.filter(x => x.source===c.source),"balancer").map(x=>x.balancer).join(" · ")}))
@@ -835,29 +865,60 @@ Item {
                         visible:engine.ready && engine.paused && !engine.waiting && !message
                         onClicked:{engine.toggle();setControls()}
                     }
-                    Column {
-                        anchors.centerIn:parent
-                        width:Math.min(460,parent.width-46)
-                        visible: !!message || resolving || engine.waiting || (!engine.ready && !localFile && !supplementsDone)
-                        spacing:12
-                        BusyIndicator {anchors.horizontalCenter:parent.horizontalCenter;running:!message;visible:running}
-                        Text {
-                            width:parent.width;color:ink;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;font.pixelSize:16
-                            text:message || (resolving || !engine.ready ? "Открываем видео…" : "Буферизация…")
-                        }
-                        Row {
-                            anchors.horizontalCenter:parent.horizontalCenter;spacing:8;visible:!!message && !localFile
-                            FilmButton {text:"Повторить";onClicked:retry()}
-                            FilmButton {
-                                visible:message.startsWith("Kodik ·")
-                                text:"Скопировать ошибку"
-                                onClicked:{
-                                    const source=selected || pinned
-                                    host.copyDesktopText(["AnixQ Windows "+appVersion, titleLabel,
-                                        episode ? "Серия "+episode.number : "", source?.provider, source?.dub, message].filter(Boolean).join(" · "))
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: Math.min(490, parent.width - 24)
+                        height: playbackStatus.implicitHeight + 36
+                        radius: 20
+                        color: "#f01c1924"
+                        border.color: "#514658"
+                        visible: !!message || resolving || engine.waiting || (!engine.ready && (!!videoUrl || (!localFile && !supplementsDone)))
+                        ColumnLayout {
+                            id: playbackStatus
+                            anchors.fill: parent
+                            anchors.margins: 18
+                            spacing: 10
+                            BusyIndicator {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredHeight: 34
+                                Layout.preferredWidth: 34
+                                running: parent.parent.visible && !message
+                                visible: running
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                color: ink
+                                wrapMode: Text.Wrap
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pixelSize: 17
+                                font.weight: Font.DemiBold
+                                text: message ? (message === "Серия просмотрена" ? message : "Возникла проблема с воспроизведением")
+                                              : engine.waiting && engine.ready ? "Буферизация" : "Подключаем видео"
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                color: gray
+                                wrapMode: Text.Wrap
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: !!text
+                                text: message === "Серия просмотрена" ? "" : message || [selected?.balancer, selected?.dub, activeMirror?.host].filter(Boolean).join(" · ")
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: childrenRect.height
+                                spacing: 8
+                                visible: !!message && !localFile && message !== "Серия просмотрена"
+                                FilmButton {text:"Повторить";onClicked:retry()}
+                                FilmButton {text:"Выбрать поток";primary:true;visible:choices.length>0;onClicked:pick("Поток")}
+                                FilmButton {
+                                    text:"Скопировать ошибку"
+                                    onClicked:{
+                                        const source=selected || pinned
+                                        host.copyDesktopText(["AnixQ Windows "+appVersion, titleLabel,
+                                            episode ? "Серия "+episode.number : "", source?.balancer, source?.dub, message].filter(Boolean).join(" · "))
+                                    }
                                 }
                             }
-                            FilmButton {text:"Выбрать поток";visible:choices.length>0;onClicked:pick("Поток")}
                         }
                     }
                     Rectangle {
@@ -1004,13 +1065,28 @@ Item {
             RowLayout {
                 Layout.fillWidth:true;visible:pane==="Поток";spacing:7
                 Repeater {
-                    model:["Источник","Балансер","Озвучка"]
+                    model:["Все","Источник","Балансер","Озвучка"]
                     FilmButton {
                         required property string modelData
                         Layout.fillWidth:true;text:modelData;chosen:streamTab===modelData
-                        enabled:modelData==="Источник" || !!browseSource
+                        enabled:modelData==="Все" || modelData==="Источник" || !!browseSource
                         onClicked:streamTab=modelData
                     }
+                }
+            }
+            TextField {
+                Layout.fillWidth: true
+                visible: pane==="Поток" && streamTab==="Все"
+                text: screen.streamQuery
+                onTextEdited: screen.streamQuery=text
+                placeholderText: "Поиск по озвучке, каталогу или балансеру"
+                color: ink
+                placeholderTextColor: gray
+                selectByMouse: true
+                background: Rectangle {
+                    radius: 10
+                    color: "#292530"
+                    border.color: parent.activeFocus ? accent : "#4c4251"
                 }
             }
             Item {
@@ -1038,7 +1114,7 @@ Item {
                         }
                         onClicked:screen.apply(modelData.value)
                     }
-                    Text {anchors.centerIn:parent;visible:options.count===0;color:gray;text:pane==="Сведения о воспроизведении"?"Данные появятся после запуска видео":"Варианты пока недоступны"}
+                    Text {anchors.centerIn:parent;visible:options.count===0;color:gray;text:pane==="Сведения о воспроизведении"?"Данные появятся после запуска видео":pane==="Поток" && !!streamQuery.trim()?"Ничего не найдено":"Варианты пока недоступны"}
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:pane==="Размер и положение" || pane==="Синхронизация дорожек";spacing:8

@@ -1,6 +1,6 @@
 use crate::pairing::{
-    connect_with_read_timeout, connect_packet, decode_packets, mqtt_string, open, publish_packet, seal,
-    split_publish, write_packet,
+    connect_packet, connect_with_read_timeout, decode_packets, mqtt_string, open, publish_packet,
+    seal, split_publish, write_packet,
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -234,7 +234,8 @@ fn relay_session(
                 let state = json!({"kind":"state","challenge":challenge,"playback":current});
                 let encrypted = seal(key, &state)?;
                 write_packet(
-                    &mut connection, 0x30,
+                    &mut connection,
+                    0x30,
                     &publish_packet(&state_topic, encrypted.as_bytes()),
                 )?;
                 previous_playback = current;
@@ -282,10 +283,17 @@ fn relay_session(
                             };
                             if let Some(cmd) = accepted {
                                 command(cmd);
-                                let ack = seal(key, &json!({
-                                    "kind":"ack", "challenge":challenge, "id":message["id"],
-                                }))?;
-                                write_packet(&mut connection, 0x30, &publish_packet(&state_topic, ack.as_bytes()))?;
+                                let ack = seal(
+                                    key,
+                                    &json!({
+                                        "kind":"ack", "challenge":challenge, "id":message["id"],
+                                    }),
+                                )?;
+                                write_packet(
+                                    &mut connection,
+                                    0x30,
+                                    &publish_packet(&state_topic, ack.as_bytes()),
+                                )?;
                             }
                         }
                         _ => {}
@@ -300,7 +308,10 @@ fn relay_session(
         }
     }
     if subscribed && (stop.load(Ordering::Acquire) || Instant::now() >= until) {
-        let message = seal(key, &json!({"kind":"closed","reason":"stopped","challenge":challenge}))?;
+        let message = seal(
+            key,
+            &json!({"kind":"closed","reason":"stopped","challenge":challenge}),
+        )?;
         let _ = write_packet(
             &mut connection,
             0x30,
@@ -313,13 +324,25 @@ fn relay_session(
 
 fn valid_command(command: &str) -> bool {
     if let Some(position) = command.strip_prefix("seek:") {
-        return !position.is_empty() && position.len() <= 6
+        return !position.is_empty()
+            && position.len() <= 6
             && position.bytes().all(|byte| byte.is_ascii_digit())
-            && position.parse::<u32>().is_ok_and(|seconds| seconds <= 86_400);
+            && position
+                .parse::<u32>()
+                .is_ok_and(|seconds| seconds <= 86_400);
     }
     matches!(
         command,
-        "toggle" | "back" | "forward" | "previous" | "next" | "quieter" | "louder" | "fullscreen"
+        "toggle"
+            | "back"
+            | "forward"
+            | "previous"
+            | "next"
+            | "quieter"
+            | "louder"
+            | "fullscreen"
+            | "mute"
+            | "skip"
     )
 }
 
@@ -348,9 +371,18 @@ mod tests {
 
     #[test]
     fn validates_absolute_seek() {
+        assert!(valid_command("skip"));
+        assert!(valid_command("mute"));
         assert!(valid_command("seek:0"));
         assert!(valid_command("seek:1723"));
-        for bad in ["seek:", "seek:-1", "seek:1.5", "seek:+1", "seek:86401", "seek:1234567"] {
+        for bad in [
+            "seek:",
+            "seek:-1",
+            "seek:1.5",
+            "seek:+1",
+            "seek:86401",
+            "seek:1234567",
+        ] {
             assert!(!valid_command(bad), "{bad}");
         }
     }

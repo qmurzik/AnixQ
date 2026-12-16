@@ -391,7 +391,7 @@ impl State {
                 &services.prefer_anime_lib(field(args, "title")?),
             )),
             "detail" => {
-                let title = services.detail(field(args, "title")?)?;
+                let title = services.detail_with_fallback(field(args, "title")?)?;
                 let library = state.library.lock().unwrap();
                 let progress: Vec<_> = title
                     .episodes
@@ -634,21 +634,25 @@ fn main() -> Result<()> {
             .context("Укажите рабочий каталог")?
     };
     let state = Arc::new(State::new(directory)?);
-    let (writer, queue) = mpsc::sync_channel::<Value>(24);
-    let queue = Arc::new(Mutex::new(queue));
-    for _ in 0..4 {
-        let state = Arc::clone(&state);
-        let queue = Arc::clone(&queue);
-        std::thread::spawn(move || {
-            loop {
-                let next = queue.lock().unwrap().recv();
-                let Ok(command) = next else {
-                    break;
-                };
-                respond(&state, &command);
-            }
-        });
-    }
+    // Slow stream probes must not starve navigation, synchronization or the phone remote.
+    let start_workers = |count, capacity| {
+        let (writer, queue) = mpsc::sync_channel::<Value>(capacity);
+        let queue = Arc::new(Mutex::new(queue));
+        for _ in 0..count {
+            let state = Arc::clone(&state);
+            let queue = Arc::clone(&queue);
+            std::thread::spawn(move || {
+                loop {
+                    let next = queue.lock().unwrap().recv();
+                    let Ok(command) = next else { break };
+                    respond(&state, &command);
+                }
+            });
+        }
+        writer
+    };
+    let writer = start_workers(4, 24);
+    let resolve_writer = start_workers(3, 10);
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         if line.len() > 262_144 {
@@ -669,12 +673,18 @@ fn main() -> Result<()> {
                     | "pinTitle"
                     | "rememberPlayback"
                     | "autoSkipOpening"
+                    | "remoteState"
             )
         ) {
             respond(&state, &value);
             continue;
         }
-        if writer.try_send(value).is_err() {
+        let queue = if value["method"] == "resolve" {
+            &resolve_writer
+        } else {
+            &writer
+        };
+        if queue.try_send(value).is_err() {
             emit(
                 &state.output,
                 json!({"id":id,"error":"Слишком много запросов. Повторите ещё раз."}),

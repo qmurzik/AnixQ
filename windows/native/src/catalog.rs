@@ -1,5 +1,6 @@
 use crate::playback::{Choice, Quality, Segment, Stream};
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use regex::Regex;
 use reqwest::{
     StatusCode,
@@ -771,7 +772,7 @@ impl Services {
                             })
                             .collect::<BTreeMap<_, Vec<_>>>();
                         let resolver = https(&string(&row["src"]), ANIME)
-                            .filter(|url| provider(url.as_str()) == Some("Kodik"));
+                            .filter(|url| provider(url.as_str()).is_some());
                         if groups.is_empty() && resolver.is_none() {
                             return None;
                         }
@@ -779,7 +780,7 @@ impl Services {
                             id: format!("al:{}", number(&row["id"]).unwrap_or(i as i64)),
                             source: title.source,
                             balancer: if groups.is_empty() {
-                                "Kodik".into()
+                                provider(resolver.as_ref()?.as_str())?.into()
                             } else {
                                 "AnimeLib".into()
                             },
@@ -897,15 +898,79 @@ impl Services {
                 .collect(),
         })
     }
+    fn matching_title(&self, source: Source, title: &Title) -> Result<Option<Title>> {
+        let Some(id) = title.shiki else {
+            return Ok(None);
+        };
+        let mut candidates: Vec<Title> = match source {
+            Source::Shiki => vec![
+                title_of(
+                    source,
+                    &self.external(source, &format!("/api/animes/{id}"), &[])?,
+                )
+                .context("Тайтл не найден")?,
+            ],
+            Source::Yummy => rows(&self.external(
+                source,
+                "/anime",
+                &[("shikimori_ids", id.to_string()), ("limit", "30".into())],
+            )?)
+            .filter_map(|v| title_of(source, v))
+            .collect(),
+            _ => self.catalog(source, &title.name, 1)?,
+        }
+        .into_iter()
+        .filter(|candidate| same_title(title, candidate))
+        .collect();
+        Ok(if candidates.len() == 1 {
+            candidates.pop()
+        } else {
+            None
+        })
+    }
+
+    pub fn detail_with_fallback(&self, seed: Title) -> Result<Detail> {
+        let original = self.detail(seed.clone());
+        if seed.shiki.is_none()
+            || original
+                .as_ref()
+                .is_ok_and(|detail| !detail.episodes.is_empty())
+        {
+            return original;
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        for source in Source::ALL
+            .into_iter()
+            .filter(|source| *source != seed.source)
+        {
+            let svc = self.clone();
+            let seed = seed.clone();
+            let send = send.clone();
+            std::thread::spawn(move || {
+                if let Ok(Some(title)) = svc.matching_title(source, &seed) {
+                    if let Ok(detail) = svc.detail(title) {
+                        if !detail.episodes.is_empty() {
+                            let _ = send.send(detail);
+                        }
+                    }
+                }
+            });
+        }
+        drop(send);
+        receive
+            .recv_timeout(Duration::from_secs(8))
+            .map_or(original, Ok)
+    }
+
     pub fn other_choices(
         &self,
         title: &Title,
         episode: &Episode,
         mut on_choices: impl FnMut(Vec<Choice>),
     ) {
-        let Some(id) = title.shiki else {
+        if title.shiki.is_none() {
             return;
-        };
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         {
             let tx = tx.clone();
@@ -926,30 +991,10 @@ impl Services {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let load = || -> Result<Vec<Choice>> {
-                    let candidates: Vec<Title> = match source {
-                        Source::Shiki => vec![
-                            title_of(
-                                source,
-                                &svc.external(source, &format!("/api/animes/{id}"), &[])?,
-                            )
-                            .context("Тайтл не найден")?,
-                        ],
-                        Source::Yummy => rows(&svc.external(
-                            source,
-                            "/anime",
-                            &[("shikimori_ids", id.to_string()), ("limit", "30".into())],
-                        )?)
-                        .filter_map(|v| title_of(source, v))
-                        .collect(),
-                        _ => svc.catalog(source, &title.name, 1)?,
-                    }
-                    .into_iter()
-                    .filter(|candidate| same_title(&title, candidate))
-                    .collect();
-                    if candidates.len() != 1 {
+                    let Some(candidate) = svc.matching_title(source, &title)? else {
                         return Ok(vec![]);
-                    }
-                    let detail = svc.detail(candidates[0].clone())?;
+                    };
+                    let detail = svc.detail(candidate)?;
                     let Some(ep) = detail
                         .episodes
                         .iter()
@@ -1056,11 +1101,6 @@ impl Services {
         let mut variants = Vec::new();
         let mut seasons = std::collections::BTreeSet::new();
         for row in rows(&doc["sources"]).filter(|row| row["kind"] == "iframe") {
-            let balancer = match row["key"].as_str() {
-                Some("aksor") => "Aksor",
-                Some("kodik") => "Kodik",
-                _ => continue,
-            };
             for voice in rows(&row["translations"]) {
                 let key = string(&voice["id"]);
                 let name = string(&voice["name"]);
@@ -1071,9 +1111,10 @@ impl Services {
                     let Some(season) = number(&entry["season"]).filter(|n| *n >= 0) else {
                         continue;
                     };
-                    let Some(url) = https(&string(&entry["link"]), ANIME_GO)
-                        .filter(|url| provider(url.as_str()) == Some(balancer))
-                    else {
+                    let Some(url) = https(&string(&entry["link"]), ANIME_GO) else {
+                        continue;
+                    };
+                    let Some(balancer) = provider(url.as_str()) else {
                         continue;
                     };
                     if season > 0 {
@@ -1144,7 +1185,27 @@ impl Services {
                 .and_then(|mut segments| segments.next_back())
                 .unwrap_or_default()
         };
+        let parent = match choice.source {
+            Source::AnimeLib => ANIME,
+            Source::AnimeGo => ANIME_GO,
+            Source::Shiki => SHIKI,
+            Source::Libria => "https://anilibria.top/",
+            Source::Yummy => "https://yani.tv/",
+        };
         output.groups = match provider(url.as_str()) {
+            Some("Прямой поток") => {
+                BTreeMap::from([(Quality::AUTO, vec![Stream::new(url.clone(), Some(parent))])])
+            }
+            Some("Zedfilm") => {
+                let page = self
+                    .request(
+                        url.as_str(),
+                        &[("Referer", parent), ("Accept", "text/html")],
+                    )?
+                    .text()?;
+                zedfilm_streams(&page, url)?
+            }
+
             Some("Aksor") => {
                 let hash = parts();
                 ensure!(valid_slug(hash), "Aksor: неверная ссылка");
@@ -1237,23 +1298,17 @@ impl Services {
                             }
                         }
                         if permitted_stream(link) {
-                            map.entry(Quality(height))
-                                .or_insert_with(|| vec![Stream::new(link.clone(), None)]);
+                            insert_stream(
+                                &mut map,
+                                Quality(height),
+                                Stream::new(link.clone(), None),
+                            );
                         }
                     }
                 }
                 map
             }
-            Some("Kodik") => self.kodik(
-                url,
-                match choice.source {
-                    Source::AnimeLib => ANIME,
-                    Source::AnimeGo => ANIME_GO,
-                    Source::Shiki => SHIKI,
-                    Source::Libria => "https://anilibria.top/",
-                    Source::Yummy => "https://yani.tv/",
-                },
-            )?,
+            Some("Kodik") => self.kodik(url, parent)?,
             Some("Rutube") => {
                 let id = Regex::new(r"(?i)[a-f0-9]{32}")?
                     .find(url.path())
@@ -1272,19 +1327,25 @@ impl Services {
             }
             Some("VK Видео") | Some("Sibnet") => {
                 let page = self
-                    .request(url.as_str(), &[("Referer", "https://yani.tv/")])?
+                    .request(
+                        url.as_str(),
+                        &[("Referer", parent), ("Accept", "text/html")],
+                    )?
                     .text()?
                     .replace("\\/", "/")
                     .replace("&amp;", "&");
                 let pattern = Regex::new(
                     r#"(?i)["']((?:https:)?//[^"'\s]+\.(?:mp4|m3u8|mpd)(?:\?[^"']*)?)["']"#,
                 )?;
-                let link = pattern
-                    .captures(&page)
-                    .and_then(|m| https(&m[1], url.as_str()))
-                    .filter(permitted_stream)
-                    .context("Балансер не предоставил прямой поток")?;
-                BTreeMap::from([(Quality::AUTO, vec![Stream::new(link, Some(referer))])])
+                let links = pattern
+                    .captures_iter(&page)
+                    .filter_map(|m| https(&m[1], url.as_str()))
+                    .filter(permitted_stream);
+                let mut groups = BTreeMap::new();
+                for link in links.take(12) {
+                    insert_stream(&mut groups, Quality::AUTO, Stream::new(link, Some(referer)));
+                }
+                groups
             }
             _ => bail!("Этот балансер не предоставляет поддерживаемый поток"),
         };
@@ -1297,7 +1358,10 @@ impl Services {
     }
     fn aksor_fallback(&self, url: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
         let page = self
-            .request(url.as_str(), &[("Referer", "https://yani.tv/")])?
+            .request(
+                url.as_str(),
+                &[("Referer", "https://yani.tv/"), ("Accept", "text/html")],
+            )?
             .text()?;
         let match_url =
             Regex::new(r#"(?i)<meta\b[^>]*name=["']video_url["'][^>]*content=["']([^"']+)"#)?
@@ -1587,6 +1651,8 @@ fn permitted_stream(url: &Url) -> bool {
         "userapi.com",
         "mycdn.me",
         "okcdn.ru",
+        "zedfilm.ru",
+        "hlamer.ru",
     ];
     url.host_str()
         .is_some_and(|host| domains.into_iter().any(|d| inside(host, d)))
@@ -1594,6 +1660,15 @@ fn permitted_stream(url: &Url) -> bool {
 fn provider(link: &str) -> Option<&'static str> {
     let url = https(link, YUMMY)?;
     let host = url.host_str()?;
+    if permitted_stream(&url) && media_path(&url) {
+        return Some("Прямой поток");
+    }
+    if ["zedfilm.ru", "hlamer.ru"]
+        .into_iter()
+        .any(|d| inside(host, d))
+    {
+        return Some("Zedfilm");
+    }
     if inside(host, "aksor.tv") {
         return Some("Aksor");
     }
@@ -1753,6 +1828,31 @@ fn shiki_list_page(data: &Value) -> Result<Value> {
 mod kodik_tests {
     use super::*;
     use tiny_http::{Header, Response, Server};
+
+    #[test]
+    fn public_player_metadata_keeps_alternate_streams_and_rejects_non_media() {
+        let embed = Url::parse("https://zedfilm.ru/embed/123").unwrap();
+        let data = serde_json::json!({"url":"/stream/episode.m3u8","url2":"https://hlamer.ru/episode.mp4"});
+        let page = format!("video_Init('{}');", STANDARD.encode(data.to_string()));
+        let streams = zedfilm_streams(&page, &embed).unwrap();
+        assert_eq!(streams[&Quality::AUTO].len(), 2);
+        assert_eq!(
+            streams[&Quality::AUTO][0].url.as_str(),
+            "https://hlamer.ru/stream/episode.m3u8"
+        );
+        assert_eq!(
+            streams[&Quality::AUTO][0].referer.as_deref(),
+            Some(embed.as_str())
+        );
+        assert_eq!(
+            provider("https://hlamer.ru/episode.mp4?token=redacted"),
+            Some("Прямой поток")
+        );
+        assert_eq!(
+            provider("https://hlamer.ru.other.example/episode.mp4"),
+            None
+        );
+    }
 
     #[test]
     fn kodik_reloads_the_iframe_and_uses_fresh_cookies_after_a_server_error() {
@@ -2190,6 +2290,54 @@ fn select_cvh(doc: &Value, number: &str, params: &HashMap<String, String>) -> Op
         .then(|| string(&matches[0]["vkId"]))
         .filter(|s| !s.is_empty())
 }
+fn media_path(url: &Url) -> bool {
+    let path = url.path().to_ascii_lowercase();
+    [".m3u8", ".mpd", ".mp4", ".webm", ".mkv"]
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
+}
+
+fn insert_stream(groups: &mut BTreeMap<Quality, Vec<Stream>>, quality: Quality, stream: Stream) {
+    let items = groups.entry(quality).or_default();
+    if !items
+        .iter()
+        .any(|item| item.url == stream.url && item.referer == stream.referer)
+    {
+        items.push(stream);
+    }
+}
+
+// Public player metadata. Protocol reference in windows/src/licenses/YummyTV-NOTICE.
+fn zedfilm_streams(page: &str, embed: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+    let pattern = Regex::new(r#"(?i)video_Init\(\s*["']([a-z0-9+/=]+)["']"#)?;
+    let fields = pattern
+        .captures(page)
+        .context("Zedfilm: отсутствуют данные плеера")?;
+    let payload: Value = serde_json::from_slice(&STANDARD.decode(&fields[1])?)?;
+    let base = "https://hlamer.ru/";
+    let mut groups = BTreeMap::new();
+    for field in ["url", "url2"] {
+        let raw = string(&payload[field])
+            .replace("\\/", "/")
+            .replace("&amp;", "&");
+        let parent = if raw.starts_with('/') && !raw.starts_with("//") {
+            base
+        } else {
+            embed.as_str()
+        };
+        if let Some(url) =
+            https(&raw, parent).filter(|url| permitted_stream(url) && media_path(url))
+        {
+            insert_stream(
+                &mut groups,
+                Quality::AUTO,
+                Stream::new(url, Some(embed.as_str())),
+            );
+        }
+    }
+    Ok(groups)
+}
+
 fn quality_map(
     doc: &Value,
     keys: &[(&str, u16)],
@@ -2199,9 +2347,7 @@ fn quality_map(
     let mut result = BTreeMap::new();
     for (field, height) in keys {
         if let Some(url) = https(&string(&doc[*field]), base).filter(permitted_stream) {
-            result
-                .entry(Quality(*height))
-                .or_insert_with(|| vec![Stream::new(url, referer)]);
+            insert_stream(&mut result, Quality(*height), Stream::new(url, referer));
         }
     }
     result

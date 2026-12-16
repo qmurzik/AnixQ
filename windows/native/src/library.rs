@@ -77,7 +77,7 @@ impl Library {
             .unwrap_or_else(|| number.to_string());
         format!("{}:{normalized}", title.key())
     }
-    pub fn save_position(&mut self, progress: Progress) {
+    pub fn save_position(&mut self, mut progress: Progress) {
         if progress.seconds < 3.0
             || !progress.seconds.is_finite()
             || !progress.duration.is_finite()
@@ -86,12 +86,11 @@ impl Library {
             return;
         }
         let key = Self::key(&progress.title, &progress.episode.number);
-        if self
-            .progress
-            .get(&key)
-            .is_some_and(|old| old.at > progress.at)
-        {
-            return;
+        if let Some(old) = self.progress.get(&key) {
+            if old.at > progress.at {
+                return;
+            }
+            progress.completed |= old.completed;
         }
         self.progress.insert(key, progress);
     }

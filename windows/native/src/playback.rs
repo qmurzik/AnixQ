@@ -160,10 +160,21 @@ pub fn probe_mirrors(streams: Vec<Stream>) -> (Vec<Stream>, bool) {
             let valid = probe.send().ok().is_some_and(|response| {
                 response.status().is_success()
                     && response.headers().get("content-type").is_none_or(|value| {
-                        value
-                            .to_str()
-                            .ok()
-                            .is_none_or(|value| !value.to_ascii_lowercase().contains("text/html"))
+                        value.to_str().ok().is_none_or(|value| {
+                            let mime = value
+                                .split(';')
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_ascii_lowercase();
+                            !matches!(
+                                mime.as_str(),
+                                "text/html"
+                                    | "application/json"
+                                    | "application/problem+json"
+                                    | "application/xhtml+xml"
+                            )
+                        })
                     })
             });
             let _ = tx.send(valid.then_some(index));

@@ -146,6 +146,8 @@ ApplicationWindow {
     property string syncStatus: ""
     property double lastWriteSync: 0
     property bool syncScheduled: false
+    property int libraryChanges: 0
+    property int syncFailures: 0
     property var detail: null
     property var titleTrail: []
     property var titleShelves: ({})
@@ -412,7 +414,7 @@ ApplicationWindow {
     function loadBrowse(reset, retryOnly) {
         if(tab==="shiki") {if(shikiPage===0 && !shikiBusy) loadShiki(true);return}
         if (tab==="library") {
-            rpc("library",{},(data,error)=>{if(error) toast(error);else if(data) library=data})
+            rpc("library",{},(data,error)=>{if(error) toast(error);else if(data) {library=data;syncAfterPlayback()}})
             return
         }
         const currentTab=tab, key=browseKey()
@@ -568,25 +570,36 @@ ApplicationWindow {
     function playSuggested() { if (detail && detail.episodes.length) player.openTitle(detail,suggested()) }
     function syncLibrary(interactive) {
         if (!accounts.github || syncing) return
+        writeSyncClock.stop()
         syncScheduled=false
+        const revision=libraryChanges
         syncing=true
         syncStatus="Синхронизация…"
         rpc("sync", {}, (data,error) => {
             syncing=false
-            syncStatus=error || "Синхронизировано"
             if (error) {
+                ++syncFailures
+                syncStatus="Обновление в облаке отложено. " + error
                 if (interactive) toast(error)
+                scheduleSync(Math.min(120000, 5000 * Math.pow(2,Math.min(syncFailures-1,5))))
             } else if (data) {
+                syncFailures=0
+                syncStatus="Синхронизировано в " + Qt.formatTime(new Date(), "hh:mm")
                 lastWriteSync=Date.now()
                 library=data
+                if (libraryChanges !== revision) scheduleSync(1500)
             }
         })
     }
-    function syncAfterPlayback() {
-        if (!accounts.github || syncScheduled) return
+    function scheduleSync(delay) {
+        if (!accounts.github || syncing || syncScheduled) return
         syncScheduled=true
-        writeSyncClock.interval=Math.max(1000,60000-(Date.now()-lastWriteSync))
+        writeSyncClock.interval=delay
         writeSyncClock.start()
+    }
+    function syncAfterPlayback() {
+        ++libraryChanges
+        scheduleSync(Math.max(1000,60000-(Date.now()-lastWriteSync)))
     }
 
     Connections {
@@ -1064,6 +1077,21 @@ ApplicationWindow {
                 width:parent.width; color:"#ffa4bc"; wrapMode:Text.Wrap
                 text:detailError || detail?.issue || ""
             }
+            Rectangle {
+                visible: !!detail?.title && !!seed && detail.title.source !== seed.source
+                width: parent.width
+                height: fallbackMessage.implicitHeight + 24
+                radius: 12
+                color: root.surface
+                Text {
+                    id: fallbackMessage
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    text: "Эпизоды из " + (detail?.title.provider || detail?.title.source || "")
+                    color: root.muted
+                    wrapMode: Text.Wrap
+                }
+            }
             FilmButton { visible: !!detailError; text:"Повторить"; onClicked: openTitle(seed,false,true) }
             Flow {
                 width:parent.width; spacing:8
@@ -1288,7 +1316,7 @@ ApplicationWindow {
                         const status = modelData.id
                         rpc("bookmark",{title:detail.title,status:status},(data,error)=>{
                             if (error) toast(error)
-                            else { library=data; if (detail) detail=Object.assign({},detail,{bookmark:status}) }
+                            else { library=data; syncAfterPlayback(); if (detail) detail=Object.assign({},detail,{bookmark:status}) }
                         })
                         bookMenu.close()
                     }

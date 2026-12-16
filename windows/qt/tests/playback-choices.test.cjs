@@ -26,5 +26,6 @@ test("race respects the remembered balancer and includes an independent catalog"
     assert.equal(nextCandidate(choices, [], cvhOther, "StudioBand", "yummy"), cvhOther);
     assert.equal(nextCandidate(choices, [cvhOther], cvhOther, "StudioBand", "yummy"), shiki);
     assert.equal(nextCandidate(choices, [cvhOther, shiki], cvhOther, "StudioBand", "yummy"), aksor);
-    assert.equal(nextCandidate(choices, [cvhOther, shiki, aksor], cvhOther, "StudioBand", "yummy"), null);
+    assert.equal(nextCandidate(choices, [cvhOther, shiki, aksor], cvhOther, "StudioBand", "yummy"), cvh);
+    assert.equal(nextCandidate(choices, [cvhOther, shiki, aksor, cvh], cvhOther, "StudioBand", "yummy"), null);
 });

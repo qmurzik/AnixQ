@@ -48,7 +48,8 @@ struct MpvSession {
             {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"},
             {"idle", "yes"}, {"keep-open", "yes"}, {"cache", "yes"}, {"network-timeout", "10"},
             {"demuxer-readahead-secs", "18"}, {"volume-max", "100"}, {"ytdl", "no"},
-            {"user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AnixQ"}
+            // Match the user agent used by the Rust mirror probe.
+            {"user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
         };
         for (const auto &option : options) set_option_string(handle, option.first, option.second);
         return initialize(handle) >= 0;

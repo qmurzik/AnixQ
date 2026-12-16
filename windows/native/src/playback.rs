@@ -4,6 +4,10 @@ use std::fmt;
 use std::time::Duration;
 use url::Url;
 
+// Keep the media probe and libmpv user agents identical.
+const MEDIA_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Quality(pub u16);
 impl Quality {
@@ -138,6 +142,7 @@ pub fn probe_mirrors(streams: Vec<Stream>) -> (Vec<Stream>, bool) {
         return (streams, false);
     }
     let Ok(client) = reqwest::blocking::Client::builder()
+        .user_agent(MEDIA_USER_AGENT)
         .connect_timeout(Duration::from_millis(1000))
         .timeout(Duration::from_millis(1600))
         .redirect(reqwest::redirect::Policy::none())

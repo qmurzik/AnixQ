@@ -1174,6 +1174,44 @@ impl Services {
         );
         Ok(())
     }
+    pub fn public_video(&self, address: &str) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+        let address = address.trim();
+        ensure!(
+            address.len() <= 8192 && Url::parse(address).is_ok(),
+            "Введите полную HTTPS-ссылку на видео"
+        );
+        let url =
+            https(address, "https://ok.ru/").context("Введите полную HTTPS-ссылку на видео")?;
+        match provider(url.as_str()) {
+            Some("OK Видео") => self.ok_video(&url, "https://ok.ru/"),
+            Some("Прямой поток") => Ok(BTreeMap::from([(
+                Quality::AUTO,
+                vec![Stream::new(url, None)],
+            )])),
+            _ => {
+                bail!("Поддерживаются ссылки на OK Видео и прямые потоки известных видеохостингов")
+            }
+        }
+    }
+
+    fn ok_video(&self, link: &Url, parent: &str) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+        let number = link
+            .path_segments()
+            .and_then(|parts| parts.filter(|part| !part.is_empty()).last())
+            .filter(|value| {
+                (1..=20).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .context("OK Видео: не удалось определить номер видео")?;
+        let embed = Url::parse(&format!("https://ok.ru/videoembed/{number}"))?;
+        let html = self
+            .request(
+                embed.as_str(),
+                &[("Referer", parent), ("Accept", "text/html")],
+            )?
+            .text()?;
+        ok_streams(&html, &embed)
+    }
+
     pub fn resolve(&self, choice: &Choice, episode: &Episode, title: &Title) -> Result<Choice> {
         let Some(url) = &choice.resolver else {
             return Ok(choice.clone());
@@ -1196,6 +1234,7 @@ impl Services {
             Some("Прямой поток") => {
                 BTreeMap::from([(Quality::AUTO, vec![Stream::new(url.clone(), Some(parent))])])
             }
+            Some("OK Видео") => self.ok_video(url, parent)?,
             Some("Zedfilm") => {
                 let page = self
                     .request(
@@ -1325,27 +1364,33 @@ impl Services {
                     url.as_str(),
                 )
             }
-            Some("VK Видео") | Some("Sibnet") => {
-                let page = self
+            Some("VK Видео") => {
+                let read_page = |link: &Url, referer: &str| {
+                    self.request(
+                        link.as_str(),
+                        &[("Referer", referer), ("Accept", "text/html")],
+                    )?
+                    .text()
+                    .context("VK Видео: не удалось прочитать страницу плеера")
+                };
+                let page = normalized_player_page(&read_page(url, parent)?);
+                if let Some(embed) = vk_embed(&page, url)? {
+                    vk_streams(
+                        &normalized_player_page(&read_page(&embed, referer)?),
+                        &embed,
+                    )?
+                } else {
+                    vk_streams(&page, url)?
+                }
+            }
+            Some("Sibnet") => {
+                let html = self
                     .request(
                         url.as_str(),
                         &[("Referer", parent), ("Accept", "text/html")],
                     )?
-                    .text()?
-                    .replace("\\/", "/")
-                    .replace("&amp;", "&");
-                let pattern = Regex::new(
-                    r#"(?i)["']((?:https:)?//[^"'\s]+\.(?:mp4|m3u8|mpd)(?:\?[^"']*)?)["']"#,
-                )?;
-                let links = pattern
-                    .captures_iter(&page)
-                    .filter_map(|m| https(&m[1], url.as_str()))
-                    .filter(permitted_stream);
-                let mut groups = BTreeMap::new();
-                for link in links.take(12) {
-                    insert_stream(&mut groups, Quality::AUTO, Stream::new(link, Some(referer)));
-                }
-                groups
+                    .text()?;
+                sibnet_streams(&normalized_player_page(&html), url)?
             }
             _ => bail!("Этот балансер не предоставляет поддерживаемый поток"),
         };
@@ -1651,6 +1696,8 @@ fn permitted_stream(url: &Url) -> bool {
         "userapi.com",
         "mycdn.me",
         "okcdn.ru",
+        "ok.ru",
+        "odnoklassniki.ru",
         "zedfilm.ru",
         "hlamer.ru",
     ];
@@ -1668,6 +1715,13 @@ fn provider(link: &str) -> Option<&'static str> {
         .any(|d| inside(host, d))
     {
         return Some("Zedfilm");
+    }
+    if ["ok.ru", "odnoklassniki.ru"]
+        .into_iter()
+        .any(|d| inside(host, d))
+        && (url.path().starts_with("/video/") || url.path().starts_with("/videoembed/"))
+    {
+        return Some("OK Видео");
     }
     if inside(host, "aksor.tv") {
         return Some("Aksor");
@@ -1695,9 +1749,9 @@ fn provider(link: &str) -> Option<&'static str> {
     if host == "video.sibnet.ru" {
         return Some("Sibnet");
     }
-    if ["vk.com", "vkvideo.ru", "vkvideo.com", "vk.ru"]
-        .into_iter()
-        .any(|d| inside(host, d))
+    if vk_host(host)
+        || ((inside(host, "yummyani.me") || inside(host, "yani.tv"))
+            && url.path().to_ascii_lowercase().contains("iframevk"))
     {
         return Some("VK Видео");
     }
@@ -1828,6 +1882,48 @@ fn shiki_list_page(data: &Value) -> Result<Value> {
 mod kodik_tests {
     use super::*;
     use tiny_http::{Header, Response, Server};
+
+    #[test]
+    fn public_players_keep_quality_referer_and_declared_failovers() {
+        let embed = Url::parse("https://ok.ru/videoembed/123").unwrap();
+        let metadata = serde_json::json!({
+            "hlsManifestUrl": "https://ok6-5.vkuser.net/manifest.m3u8",
+            "failoverHosts": ["vd710.okcdn.ru", "fake.okcdn.ru.example"],
+            "videos": [{"name":"hd","url":"https://ok6-5.vkuser.net/video?token=redacted"}]
+        });
+        let options = serde_json::json!({"flashvars":{"metadata":metadata.to_string()}});
+        let page = format!(
+            "<div data-options=\"{}\">",
+            options.to_string().replace('"', "&quot;")
+        );
+        let streams = ok_streams(&page, &embed).unwrap();
+        assert_eq!(streams[&Quality(720)].len(), 2);
+        assert_eq!(streams[&Quality(720)][0].label(), "vd710.okcdn.ru");
+        assert_eq!(
+            streams[&Quality::AUTO][0].referer.as_deref(),
+            Some(embed.as_str())
+        );
+
+        let vk = Url::parse("https://vkvideo.ru/video_ext.php?id=1").unwrap();
+        let redirect = vk_embed(
+            r#"<iframe src="//vkvideo.ru/video_ext.php?id=1">"#,
+            &Url::parse("https://ru.yummyani.me/iframeVK").unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(redirect, vk);
+        let video = r#"{"url720":"https://video.vkuser.net/a.mp4","hls":"https://video.vkuser.net/b.m3u8"}"#;
+        assert_eq!(vk_streams(video, &vk).unwrap().len(), 2);
+
+        let sibnet = Url::parse("https://video.sibnet.ru/shell.php?videoid=1").unwrap();
+        let video = r#"player.src([{src: "/video/episode.mp4",type:"video/mp4"}]);"#;
+        assert_eq!(
+            sibnet_streams(video, &sibnet).unwrap()[&Quality::AUTO][0]
+                .url
+                .as_str(),
+            "https://video.sibnet.ru/video/episode.mp4"
+        );
+    }
 
     #[test]
     fn public_player_metadata_keeps_alternate_streams_and_rejects_non_media() {
@@ -2290,6 +2386,151 @@ fn select_cvh(doc: &Value, number: &str, params: &HashMap<String, String>) -> Op
         .then(|| string(&matches[0]["vkId"]))
         .filter(|s| !s.is_empty())
 }
+fn ok_streams(page: &str, embed: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+    let attributes = Regex::new(r#"(?i)\bdata-options\s*=\s*(?:"([^"]+)"|'([^']+)')"#)?;
+    let mut groups = BTreeMap::new();
+    for row in attributes.captures_iter(page) {
+        let Some(value) = row.get(1).or_else(|| row.get(2)) else {
+            continue;
+        };
+        let value = value
+            .as_str()
+            .replace("&quot;", "\"")
+            .replace("&#34;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        let Ok(options) = serde_json::from_str::<Value>(&value) else {
+            continue;
+        };
+        let metadata = &options["flashvars"]["metadata"];
+        let doc = if let Some(raw) = metadata.as_str() {
+            serde_json::from_str::<Value>(raw).unwrap_or_default()
+        } else {
+            metadata.clone()
+        };
+        let failovers: Vec<_> = rows(&doc["failoverHosts"])
+            .filter_map(Value::as_str)
+            .filter(|host| inside(host, "okcdn.ru") || inside(host, "mycdn.me"))
+            .take(3)
+            .collect();
+        let mut add_variant = |quality, address: &Value| {
+            let Some(link) = https(&string(address), embed.as_str()).filter(permitted_stream)
+            else {
+                return;
+            };
+            for host in &failovers {
+                let mut mirror = link.clone();
+                if mirror.set_host(Some(host)).is_ok() {
+                    insert_stream(
+                        &mut groups,
+                        Quality(quality),
+                        Stream::new(mirror, Some(embed.as_str())),
+                    );
+                }
+            }
+            insert_stream(
+                &mut groups,
+                Quality(quality),
+                Stream::new(link, Some(embed.as_str())),
+            );
+        };
+        add_variant(0, &doc["hlsManifestUrl"]);
+        for video in rows(&doc["videos"]) {
+            let quality = number(&video["height"])
+                .and_then(|height| u16::try_from(height).ok())
+                .unwrap_or(match video["name"].as_str() {
+                    Some("mobile") => 144,
+                    Some("lowest") => 240,
+                    Some("low") => 360,
+                    Some("sd") => 480,
+                    Some("hd") => 720,
+                    Some("full") => 1080,
+                    Some("quad") => 1440,
+                    Some("ultra") => 2160,
+                    _ => 0,
+                });
+            add_variant(quality, &video["url"]);
+        }
+    }
+    ensure!(
+        !groups.is_empty(),
+        "OK Видео: открытый видеопоток недоступен"
+    );
+    Ok(groups)
+}
+
+fn normalized_player_page(text: &str) -> String {
+    text.replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
+}
+
+fn vk_host(host: &str) -> bool {
+    ["vk.com", "vkvideo.ru", "vkvideo.com", "vk.ru"]
+        .into_iter()
+        .any(|d| inside(host, d))
+}
+
+fn vk_embed(page: &str, current: &Url) -> Result<Option<Url>> {
+    if current.host_str().is_some_and(vk_host) {
+        return Ok(None);
+    }
+    let embeds = Regex::new(r#"(?i)["']((?:https:)?//[^"'\s]+/video_ext\.php\?[^"']+)["']"#)?;
+    Ok(embeds
+        .captures_iter(page)
+        .filter_map(|row| https(&row[1], current.as_str()))
+        .find(|embed| embed.host_str().is_some_and(vk_host) && embed.path() == "/video_ext.php"))
+}
+
+fn vk_streams(page: &str, embed: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+    let fields = Regex::new(
+        r#"(?i)["']?(url\d{3,4}|mp4_\d{3,4}|hls(?:_fmp4)?|dash)["']?\s*[:=]\s*["']([^"']+)["']"#,
+    )?;
+    let mut groups = BTreeMap::new();
+    for row in fields.captures_iter(page) {
+        let Some(stream) = https(&row[2], embed.as_str()).filter(permitted_stream) else {
+            continue;
+        };
+        let height = row[1]
+            .trim_start_matches("url")
+            .trim_start_matches("mp4_")
+            .parse()
+            .unwrap_or(0);
+        insert_stream(
+            &mut groups,
+            Quality(height),
+            Stream::new(stream, Some(embed.as_str())),
+        );
+    }
+    ensure!(
+        !groups.is_empty(),
+        "VK Видео: прямые ссылки недоступны для этого видео"
+    );
+    Ok(groups)
+}
+
+fn sibnet_streams(page: &str, embed: &Url) -> Result<BTreeMap<Quality, Vec<Stream>>> {
+    let sources = Regex::new(r#"(?i)(?:\bsrc\s*:\s*|<source\b[^>]*\bsrc\s*=\s*)["']([^"']+)["']"#)?;
+    let mut groups = BTreeMap::new();
+    for row in sources.captures_iter(page) {
+        if let Some(stream) =
+            https(&row[1], embed.as_str()).filter(|url| permitted_stream(url) && media_path(url))
+        {
+            insert_stream(
+                &mut groups,
+                Quality::AUTO,
+                Stream::new(stream, Some(embed.as_str())),
+            );
+        }
+    }
+    ensure!(
+        !groups.is_empty(),
+        "Sibnet: прямые ссылки недоступны для этого видео"
+    );
+    Ok(groups)
+}
+
 fn media_path(url: &Url) -> bool {
     let path = url.path().to_ascii_lowercase();
     [".m3u8", ".mpd", ".mp4", ".webm", ".mkv"]

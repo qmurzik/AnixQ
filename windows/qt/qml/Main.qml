@@ -680,6 +680,7 @@ ApplicationWindow {
     Shortcut {sequence:"F1";enabled:!settings.opened && !help.opened;onActivated:help.open()}
     Shortcut {sequence:"Ctrl+Shift+P";enabled:player.mode!=="window" && !settings.opened && !help.opened && !!library.recent.length;onActivated:resumeLast()}
     Shortcut {sequence:"Ctrl+O";enabled:!settings.opened;onActivated:filePicker.open()}
+    Shortcut {sequence:"Ctrl+Shift+O";enabled:!settings.opened && !publicVideoDialog.opened;onActivated:publicVideoDialog.open()}
     Shortcut {sequence:"Ctrl+R";enabled:!seed && player.mode!=="window" && !settings.opened && !busy;onActivated:refresh()}
     Repeater {
         model:tabs
@@ -1417,8 +1418,10 @@ ApplicationWindow {
                         Switch {text:"Сократить анимации";checked:desktopPreferences.reduceMotion;onToggled:desktopPreferences.reduceMotion=checked}
                         Switch {text:"Подгружать страницы при прокрутке";checked:desktopPreferences.autoPages;onToggled:desktopPreferences.autoPages=checked}
                         Switch {text:"Листать витрину автоматически";checked:desktopPreferences.heroRotation;onToggled:desktopPreferences.heroRotation=checked}
-                        Row {
+                        Flow {
+                            width:parent.width
                             spacing:8
+                            FilmButton {text:"Видео по ссылке";onClicked:{settings.close();publicVideoDialog.open()}}
                             FilmButton {text:"Открыть видеофайл";onClicked:{settings.close();filePicker.open()}}
                             FilmButton {text:"Клавиши";onClicked:{settings.close();help.open()}}
                             FilmButton {text:"Пульт с телефона";onClicked:{settings.close();openRemote()}}
@@ -1509,6 +1512,82 @@ ApplicationWindow {
                         Text {width:parent.width;text:syncStatus;color:muted;wrapMode:Text.Wrap;visible:!!text}
                         Text {text:lastWriteSync?"Последняя синхронизация "+new Date(lastWriteSync).toLocaleTimeString(Qt.locale(),"HH:mm"):"";color:muted;visible:!!text}
                         FilmButton {text:"Синхронизировать";enabled:!!accounts.github&&!syncing;onClicked:syncLibrary(true)}
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: publicVideoDialog
+        anchors.centerIn: parent
+        width: Math.min(490, root.width-32)
+        modal: true
+        title: "Видео по ссылке"
+        property var variants: []
+        property string problem: ""
+        property bool loading: false
+        property int generation: 0
+        onOpened: videoAddress.forceActiveFocus()
+        onClosed: {
+            ++generation
+            loading=false
+            variants=[]
+            problem=""
+            videoAddress.clear()
+        }
+        function findVideo() {
+            if (loading || !videoAddress.text.trim()) return
+            loading=true
+            problem=""
+            variants=[]
+            const ticket=++generation
+            rpc("publicVideo",{address:videoAddress.text.trim()},(data,error)=>{
+                if (ticket!==generation) return
+                variants=data || []
+                problem=error || ""
+                loading=false
+            })
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            TextField {
+                id: videoAddress
+                Layout.fillWidth: true
+                placeholderText: "Ссылка OK Видео или прямого потока"
+                selectByMouse: true
+                enabled: !publicVideoDialog.loading
+                onTextEdited: {publicVideoDialog.variants=[];publicVideoDialog.problem=""}
+                onAccepted: publicVideoDialog.findVideo()
+            }
+            ComboBox {
+                id: hostedQuality
+                Layout.fillWidth: true
+                model: publicVideoDialog.variants
+                textRole: "label"
+                visible: count>0
+                onCountChanged: currentIndex=count ? 0 : -1
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !!publicVideoDialog.problem
+                text: publicVideoDialog.problem
+                color: "#ffa4bc"
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item {Layout.fillWidth:true}
+                FilmButton {text:"Закрыть";onClicked:publicVideoDialog.close()}
+                FilmButton {
+                    text: publicVideoDialog.loading ? "Проверяем…" : hostedQuality.count ? "Смотреть" : "Проверить ссылку"
+                    enabled: !publicVideoDialog.loading && !!videoAddress.text.trim()
+                    primary: true
+                    onClicked: {
+                        const video=publicVideoDialog.variants[hostedQuality.currentIndex]
+                        if (!video) {publicVideoDialog.findVideo();return}
+                        const variants=publicVideoDialog.variants
+                        publicVideoDialog.close()
+                        player.openFile(video.url,null,video,variants)
                     }
                 }
             }

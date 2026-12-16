@@ -15,6 +15,8 @@ Item {
     property bool fill: false
     property bool resolving: false
     property bool localFile: false
+    property bool onlineFile: false
+    property var publicVariants: []
     property string localName: ""
     property string videoUrl: ""
     property string videoReferer: ""
@@ -230,7 +232,7 @@ Item {
     function sessionCheckpoint() {
         if(!visible) return null
         const layout={mini:docked,full:full,position:Math.floor(engine.ready ? engine.position : resumePosition)}
-        if(localFile) return videoUrl ? Object.assign(layout,{file:videoUrl}) : null
+        if(localFile) return videoUrl && !onlineFile ? Object.assign(layout,{file:videoUrl}) : null
         if(!episode) return null
         return Object.assign(layout,{title:playback.title,id:episode.id,number:episode.number,quality:qualityWanted})
     }
@@ -253,22 +255,30 @@ Item {
         engine.stop()
         if (playback?.title.key !== details.title.key) pinned = null
         localFile = false
+        onlineFile = false
+        publicVariants=[]
         playback = details
         qualityWanted = checkpoint?.quality ?? (host.library.quality || 0)
         mode = "window"
         openEpisode(index, checkpoint?.position ?? episodeStart(details.episodes[index]), !!checkpoint, !!checkpoint)
     }
-    function openFile(filename,checkpoint) {
+    function openFile(filename,checkpoint,networkStream,variants) {
         save(false); ++requestToken; ++episodeGeneration; pendingGroup=0; group=0
         raceDelay.stop(); loadDeadline.stop(); alternateDeadline.stop(); softDeadline.stop(); communityMarkers=[]; pinned=null
         mode = "window"; localFile = true; playback = null; seekOrigin=-1
-        localName = decodeURIComponent(filename.toString().split("/").pop())
+        onlineFile = !!networkStream
+        publicVariants=variants || []
+        localName = networkStream?.host || filename.toString().split("/").pop()
+        if (!onlineFile) {
+            try {localName=decodeURIComponent(localName)} catch (_) {}
+        }
         selected = null; streamSet = null; resolving = false
         message = ""; setControls()
         preparePlayback()
-        videoUrl=filename.toString();videoReferer=""
+        videoUrl=filename.toString();videoReferer=networkStream?.referer || ""
         resumePosition=checkpoint?.position || 0
-        engine.load(videoUrl,"",resumePosition,!!checkpoint,[])
+        if (onlineFile) loadPublicQuality(networkStream,resumePosition,false)
+        else engine.load(videoUrl,videoReferer,resumePosition,!!checkpoint,[])
         if(checkpoint) restorePlayerLayout(checkpoint)
     }
     function episodeStart(item) { return Math.max(0,(item.position || 0)-host.preferences.resumeBack) }
@@ -405,7 +415,19 @@ Item {
     }
     function pickQuality(value) {
         qualityWanted=value
+        if (onlineFile && localFile) {
+            const variant = publicVariants.find(item=>item.value===value)
+            if (variant) loadPublicQuality(variant,engine.ready ? engine.position : resumePosition,engine.ready ? engine.paused : resumePaused)
+            return
+        }
         if (selected) choose(selected,engine.ready ? engine.position : resumePosition,engine.ready ? engine.paused : resumePaused)
+    }
+    function loadPublicQuality(variant, position, paused) {
+        qualityWanted=variant.value
+        streamSet={mirrors:variant.mirrors,selected:variant.value,subtitles:[],
+            qualities:publicVariants.map(item=>({label:item.label,value:item.value}))}
+        mirror=0
+        loadMirror(position,paused)
     }
     function loadMirror(position, paused) {
         if (!activeMirror) { message="Видеосервер недоступен";return }
@@ -418,10 +440,21 @@ Item {
     }
     function attemptRecovery(error) {
         loadDeadline.stop(); alternateDeadline.stop()
-        if (localFile) { message=error; setControls(); return }
+        if (localFile && !onlineFile) { message=error; setControls(); return }
         if (engine.ready && engine.position>1) {
             resumePosition=engine.position
             resumePaused=engine.paused
+        }
+        if (localFile && onlineFile) {
+            if (streamSet && mirror+1<streamSet.mirrors.length) {
+                ++mirror
+                loadMirror(resumePosition,resumePaused)
+            } else {
+                message=error
+                setControls()
+                engine.stop()
+            }
+            return
         }
         if (streamSet && mirror + 1 < streamSet.mirrors.length &&
             (!automatic || (!resolved.length && mirror < 2))) {
@@ -480,7 +513,7 @@ Item {
         if (chooser.opened) chooser.close()
         ++requestToken; ++episodeGeneration; pendingGroup=0; group=0; raceDelay.stop()
         mode="closed";singleClick.stop();engine.stop();loadDeadline.stop();alternateDeadline.stop();softDeadline.stop();sleepClock.stop()
-        sleepMinutes=0;stopAfterEpisode=false;videoUrl="";videoReferer=""
+        sleepMinutes=0;stopAfterEpisode=false;videoUrl="";videoReferer="";publicVariants=[];streamSet=null
         host.rpc("library",{},(data,error)=>{if (!error && data) host.library=data})
     }
     function toggleFullscreen() {
@@ -607,7 +640,7 @@ Item {
         }
         case "Качество":
             options = streamSet?.qualities || []
-            if (options.length > 1 && !options.some(q => q.value === 0))
+            if (!onlineFile && options.length > 1 && !options.some(q => q.value === 0))
                 options = [{value:0,label:"Авто · наивысшее доступное"}].concat(options)
             return options.map(q=>({value:q.value,title:q.label,checked:q.value===qualityWanted}))
         case "Скорость":
@@ -674,7 +707,7 @@ Item {
     Timer {id:singleClick;interval:Qt.application.styleHints.mouseDoubleClickInterval
         onTriggered:{if(screen.visible && !docked){engine.toggle();setControls()}}}
     Timer {id:loadDeadline;interval:17000;onTriggered:if (!engine.ready) attemptRecovery("Сервер не успел открыть поток. Попробуйте другую озвучку.")}
-    Timer {id:bufferDeadline;interval:18000;running: mode!=="closed" && !localFile && engine.ready && engine.waiting && !engine.paused
+    Timer {id:bufferDeadline;interval:18000;running: mode!=="closed" && (!localFile || onlineFile) && engine.ready && engine.waiting && !engine.paused
         onTriggered:attemptRecovery("Загрузка видео остановилась. Попробуйте другой сервер.")}
     Timer {interval:5000;repeat:true;running:mode!=="closed" && engine.ready && !engine.paused;onTriggered:save(false)}
     Timer {id:sleepClock;interval:Math.max(1,sleepMinutes)*60000;onTriggered:{if (!engine.paused) engine.toggle();sleepMinutes=0;setControls()}}
@@ -907,8 +940,8 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: childrenRect.height
                                 spacing: 8
-                                visible: !!message && !localFile && message !== "Серия просмотрена"
-                                FilmButton {text:"Повторить";onClicked:retry()}
+                                visible: !!message && (!localFile || onlineFile) && message !== "Серия просмотрена"
+                                FilmButton {text:"Повторить";onClicked:onlineFile ? pickQuality(qualityWanted) : retry()}
                                 FilmButton {text:"Выбрать поток";primary:true;visible:choices.length>0;onClicked:pick("Поток")}
                                 FilmButton {
                                     text:"Скопировать ошибку"

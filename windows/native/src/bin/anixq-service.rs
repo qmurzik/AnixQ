@@ -348,6 +348,40 @@ impl State {
 
         let services = state.services.lock().unwrap().clone();
         match method {
+            "publicVideo" => {
+                let address: String = field(args, "address")?;
+                let groups = services.public_video(&address).map_err(|error| {
+                    if let Some(network) = error.downcast_ref::<reqwest::Error>() {
+                        if let Some(status) = network.status() {
+                            return anyhow::anyhow!(
+                                "Видеохостинг ответил HTTP {}.",
+                                status.as_u16()
+                            );
+                        }
+                        return anyhow::anyhow!("Не удалось подключиться к видеохостингу.");
+                    }
+                    error
+                })?;
+                let preferred_host = groups.iter().next_back().and_then(|(_, streams)| {
+                    let (ordered, reachable) = probe_mirrors(streams.clone());
+                    reachable.then(|| ordered[0].label().to_owned())
+                });
+                let variants: Vec<_> = groups
+                    .into_iter()
+                    .rev()
+                    .filter_map(|(quality, mut streams)| {
+                        if let Some(index) = streams.iter().position(|stream| Some(stream.label()) == preferred_host.as_deref()) {
+                            streams[..=index].rotate_right(1);
+                        }
+                        let first = streams.first()?;
+                        let mirrors: Vec<_> = streams.iter().map(|stream| {
+                            json!({"host":stream.label(),"url":stream.url.as_str(),"referer":stream.referer})
+                        }).collect();
+                        Some(json!({"label":quality.to_string(),"value":quality.0,"host":first.label(),"url":first.url.as_str(),"referer":first.referer,"mirrors":mirrors}))
+                    })
+                    .collect();
+                Ok(json!(variants))
+            }
             "catalog" => {
                 let source: Source = field(args, "source")?;
                 let search = args["search"].as_str().unwrap_or("").trim();

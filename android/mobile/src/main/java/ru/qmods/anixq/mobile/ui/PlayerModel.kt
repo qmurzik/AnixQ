@@ -81,6 +81,8 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     var index by mutableIntStateOf(0)
     var players by mutableStateOf<List<Player>>(emptyList())
     var player by mutableStateOf<Player?>(null)
+    var ambient by mutableStateOf(mediaPrefsSafe())
+    private fun mediaPrefsSafe() = context.getSharedPreferences("ambient",0).getBoolean("enabled",false)
     var secondTrack by mutableStateOf<List<Caption>>(emptyList())
     val catalog = SourceIds.catalogSource(title.slug)
     private fun capped() = Store.limitMetered(catalog) &&
@@ -397,6 +399,9 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         e.offlineDataSource = if (q == "Скачано" && episodeId != null) { url ->
             ru.qmods.anixq.mobile.data.Downloads.offlineDataSource(episodeId, url)
         } else null
+        e.metadata=androidx.media3.common.MediaMetadata.Builder().setTitle(title.title)
+            .setArtist("Серия ${episode?.number} · ${p.team.name}")
+            .setArtworkUri(title.thumb?.takeIf { it.startsWith("https://") }?.let { android.net.Uri.parse(it) }).build()
         e.load(currentUrl!!, startAt, p.subtitles, 0, p.headers, p.mimeTypes[q])
         e.setAutomaticQuality(q.equals("auto", true) || Store.automaticQuality)
         e.setSubtitles(subtitlesOn)

@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
         requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         Store.init(applicationContext)
+        ru.qmods.anixq.tv.ui.MediaBuffer.start(applicationContext)
         Api.diskDir = cacheDir
         PlaybackHistory.init(applicationContext)
         ContinueWidget.refresh(applicationContext)

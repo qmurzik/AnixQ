@@ -437,6 +437,7 @@ private fun VideoArea(
         m.exo?.let { e -> if (m.native) AndroidView(factory = { e.view }, modifier = Modifier.fillMaxSize()) }
         m.kodik?.let { k -> if (!m.native) AndroidView(factory = { k.view }, modifier = Modifier.fillMaxSize()) }
         if (Pip.videoOnly || minimized) return@Box
+        if (m.native && !listen && m.ambient) Ambient(m)
         if (!listen) DanmakuLayer(m, Modifier.fillMaxSize())
         if (!listen && !minimized && m.secondTrack.isNotEmpty()) {
             val ms = (m.pos * 1000).toLong()
@@ -708,6 +709,14 @@ internal fun Scrubber(
         if (scrub != null) {
             val x = (wPx * (scrub / dur)).toFloat()
             // Frame of that moment above the finger (YouTube-style), when the source allows it.
+            if (wPx > with(androidx.compose.ui.platform.LocalDensity.current) { 420.dp.toPx() }) {
+                for (offset in listOf(-1,1)) {
+                    val near = scrubThumb(m,(scrub + offset*10).coerceIn(0.0,dur))
+                    if (near != null) androidx.compose.foundation.Image(near,null,modifier=Modifier.offset {
+                        IntOffset((x+(if(offset<0) -184.dp.toPx() else 84.dp.toPx())).toInt(),(-105).dp.roundToPx())
+                    }.size(100.dp,56.dp).clip(RoundedCornerShape(8.dp)))
+                }
+            }
             val thumb = scrubThumb(m, scrub)
             if (thumb != null) androidx.compose.foundation.Image(thumb, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.offset { IntOffset((x - 80.dp.toPx()).toInt().coerceIn(0, (wPx - 160.dp.toPx()).toInt().coerceAtLeast(0)), (-122).dp.roundToPx()) }
@@ -895,6 +904,10 @@ private fun TuneContent(m: PlayerModel, context: Context) {
             var cap by remember(m.catalog) { mutableStateOf(Store.limitMetered(m.catalog)) }
             SwitchRow("До 720p при старте · тарифная сеть · ${m.catalog}", cap) { cap = it; Store.limitMetered(m.catalog, it) }
         }
+        item { SwitchRow("Фоновая подсветка Ambilight",m.ambient) {
+            m.ambient=it
+            context.getSharedPreferences("ambient",0).edit().putBoolean("enabled",it).apply()
+        } }
         item { Text(m.streamInfo(), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp)) }
         item { Text("Картинка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {

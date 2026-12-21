@@ -37,7 +37,7 @@ internal fun activityCounts(times: List<Double>, now: Long): IntArray {
     val cal = java.util.Calendar.getInstance()
     fun day(ms: Long): Long {
         cal.timeInMillis = ms
-        return Math.floorDiv(ms + cal.timeZone.getOffset(ms),86400000L)
+        return (ms + cal.timeZone.getOffset(ms)) / 86400000L
     }
     val today = day(now)
     val result = IntArray(84)

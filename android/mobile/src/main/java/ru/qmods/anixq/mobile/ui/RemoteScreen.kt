@@ -93,6 +93,7 @@ fun RemoteScreen(nav: Nav) {
             }
             return@Column
         }
+        EveningQueue(nav,tv)
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { TvSearchBar() }
         if (tv == null) {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {

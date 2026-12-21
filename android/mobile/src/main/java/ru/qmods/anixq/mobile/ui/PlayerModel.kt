@@ -377,6 +377,9 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                 val local = savedPosition(ep)
                 val remote = chosen.serverTimecode?.takeIf { PlaybackHistory.canRecord(title) && it > 5 && (route.episodeId != ep.id || local == null) }
                 var startAt = keepPos ?: (if (!startedOnce) route.startAt else null) ?: local ?: remote ?: 0.0
+                if(sameEpisode && keepPos!=null && previousChoice!=null && previousChoice.team.id!=chosen.team.id) {
+                    startAt=alignedPosition(startAt,previousChoice.segments,chosen.segments)
+                }
                 var recapNote: String? = null
                 if (keepPos == null && route.startAt == null && PlaybackHistory.canRecord(title)) ru.qmods.anixq.tv.data.Recap.adjust(title.id, ep.id, startAt).let { (a, n) -> startAt = a; recapNote = n }
                 startedOnce = true

@@ -25,3 +25,13 @@ internal class RepeatDetector {
         return Segment(mark.kind,pos,pos+mark.remaining)
     }
 }
+
+/** Only apply an offset when both boundaries of the same opening moved together. */
+internal fun alignedPosition(at:Double, old:List<Segment>, fresh:List<Segment>):Double {
+    val a=old.singleOrNull { it.isOpening } ?: return at
+    val b=fresh.singleOrNull { it.isOpening } ?: return at
+    val delta=b.from-a.from
+    if(a.to-a.from !in 30.0..180.0 || kotlin.math.abs(delta) !in .5..25.0 ||
+        kotlin.math.abs((b.to-a.to)-delta)>1.0 || at<a.from) return at
+    return (at+delta).coerceAtLeast(0.0)
+}

@@ -129,7 +129,7 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                 else -> {
                     SheetTitle("Ещё")
                     if (ru.qmods.anixq.mobile.data.PlaybackHistory.canRecord(m.title))
-                        SheetRow(Icons.Default.Edit,"Сохранить момент",fmt(m.pos)) { moment=true }
+                        SheetRow(Icons.Default.Edit,"Сохранить момент",fmt(m.pos)) { m.pause(); moment=true }
                     val line = m.secondTrack.lastOrNull { it.from<=m.pos*1000 && it.until>m.pos*1000 }?.text
                     if(line!=null) SheetRow(Icons.Default.Subtitles,"Перевести реплику",line.take(60)) {
                         val translate=Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")

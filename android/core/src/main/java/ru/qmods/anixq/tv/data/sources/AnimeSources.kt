@@ -2,6 +2,10 @@ package ru.qmods.anixq.tv.data.sources
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -113,6 +117,41 @@ object AnimeSources {
             isolated { SourceIds.shikiId(title)?.let { shiki.players(it, ep.number) } }
         }.orEmpty()
 
+    /** Reels need one native stream, not the complete list used by the dub picker. */
+    suspend fun preview(title: Title, ep: Episode): Player? {
+        val yummyTitle = SourceIds.isYummy(title.slug)
+        val lib = ep.id > 0 && !yummyTitle && !SourceIds.isShiki(title.slug)
+        suspend fun playable(list: List<Player>): Player? {
+            val available = list.filter { supported(it) && !requiresYummyLogin(it) && (it.isNative || it.canResolve) }
+            val preferred = Store.playbackChoice(title, available)
+            val direct = available.filter { it.isNative }
+            if (direct.isNotEmpty()) return preferred?.takeIf { it.isNative } ?: direct.first()
+            val sorted = available.sortedBy { candidate ->
+                if (candidate == preferred) -1 else extractors.indexOfFirst { it.supports(candidate.resolverUrl.orEmpty()) }
+            }
+            for (candidate in sorted.take(2)) {
+                val player = withTimeoutOrNull(3500) { isolated { resolve(candidate, title, ep) } }
+                if (player != null && player.hrefs.isNotEmpty()) return player
+            }
+            return null
+        }
+        val providers = mutableListOf<suspend () -> Player?>()
+        if (lib) providers.add { playable(Api.players(ep.id)) }
+        if (SourceIds.shikiId(title) != null) providers.add {
+            if (lib || yummyTitle) delay(950)
+            playable(shikiPlayers(title,ep))
+        }
+        providers.add {
+            if (!yummyTitle) delay(950)
+            match(title)?.let { playable(yummy.players(it,ep.number)) }
+        }
+        providers.add {
+            delay(1800)
+            playable(animeGo.players(title,ep))
+        }
+        return firstPreview(providers)
+    }
+
     suspend fun players(title: Title, ep: Episode, includeExternal: Boolean = true, preferredTeamId: Int? = null): List<Player> = coroutineScope {
         if (SourceIds.isShiki(title.slug) || preferredTeamId?.let(SourceIds::isShikiTeam) == true ||
             (ep.id <= 0 && !SourceIds.isYummy(title.slug))) {
@@ -182,4 +221,22 @@ object AnimeSources {
     }
     fun supported(player: Player): Boolean = if (player.source == Libria.SOURCE) true else player.resolverUrl?.let { url -> extractors.any { it.supports(url) } } ?: (player.isNative || player.isKodik)
     private suspend fun <T> isolated(block: suspend () -> T): T? = try { block() } catch(e: CancellationException) { throw e } catch (_: Exception) { null }
+}
+
+
+internal suspend fun <T:Any> firstPreview(providers:List<suspend ()->T?>):T? = coroutineScope {
+    val answers=Channel<T?>(providers.size)
+    val jobs=providers.map { provider ->
+        launch {
+            val value=try { provider() } catch(e:CancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                null
+            } catch(_:Exception) { null }
+            answers.trySend(value)
+        }
+    }
+    try {
+        repeat(jobs.size) { answers.receive()?.let { return@coroutineScope it } }
+        null
+    } finally { jobs.forEach { it.cancel() } }
 }

@@ -36,14 +36,7 @@ internal suspend fun resolveClip(title:Title,radio:Boolean):Clip {
     val ep=local?.episode ?: (TitleCache.episodes[title.slug]?.takeIf { it.isNotEmpty() } ?: AnimeSources.episodes(title))
         .firstOrNull { it.id==entry?.episodeId || entry==null } ?: error("Нет серий")
     val p=local?.let { Downloads.offlinePlayer(it.key) } ?: run {
-        // A sample doesn't need the full dub list. Keep the original selection for radio.
-        val fast=if(!radio && ep.id>0 && !SourceIds.isYummy(title.slug) && !SourceIds.isShiki(title.slug))
-            withTimeoutOrNull(3200) {
-                try { Api.players(ep.id).filter { it.isNative && it.hrefs.isNotEmpty() } }
-                catch(e:CancellationException) { throw e }
-                catch(_:Exception) { emptyList() }
-            }.orEmpty() else emptyList()
-        if(fast.isNotEmpty()) Store.playbackChoice(title,fast) ?: fast.first()
+        if (!radio) AnimeSources.preview(title,ep) ?: error("Нет видео")
         else {
             val list=AnimeSources.players(title,ep).filter { it.isNative || it.canResolve }
             val choice=Store.playbackChoice(title,list) ?: list.firstOrNull { it.isNative } ?: list.firstOrNull() ?: error("Нет видео")

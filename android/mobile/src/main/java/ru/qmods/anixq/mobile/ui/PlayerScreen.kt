@@ -120,6 +120,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -434,7 +436,10 @@ private fun VideoArea(
             (activity as? ru.qmods.anixq.mobile.MainActivity)?.setPlayerPipBounds(rect)
         }
     }) {
-        m.exo?.let { e -> if (m.native) AndroidView(factory = { e.view }, modifier = Modifier.fillMaxSize()) }
+        val autoScale=if(m.native && m.smartZoom && land && !minimized && !Pip.videoOnly) zoomFor(m) else 1f
+        m.exo?.let { e -> if (m.native) Box(Modifier.fillMaxSize().clipToBounds()) {
+            AndroidView(factory = { e.view }, modifier = Modifier.fillMaxSize().scale(autoScale))
+        } }
         m.kodik?.let { k -> if (!m.native) AndroidView(factory = { k.view }, modifier = Modifier.fillMaxSize()) }
         if (Pip.videoOnly || minimized) return@Box
         if (m.native && !listen && m.ambient) Ambient(m)
@@ -585,6 +590,7 @@ private fun VideoArea(
             Column(Modifier.align(Alignment.BottomEnd).then(if (land) Modifier.safeDrawingPadding() else Modifier)
                 .padding(end = 14.dp, bottom = if (controls) (if (land) 128.dp else 58.dp) else 16.dp), horizontalAlignment = Alignment.End) {
                 when {
+                    m.repeated!=null -> SkipPill("Пропустить повтор") { m.repeated?.let { m.seekFromTimeline(it.to) } }
                     m.inRecap && !m.recapSkipped -> SkipPill("Пропустить пересказ") { m.skipRecap() }
                     m.inOpening && !m.openingSkipped -> SkipPill("Пропустить опенинг") { m.skipOpening() }
                     m.showNext -> SkipPill(if (m.countdown) "Следующая серия · сейчас" else "Серия ${m.episodes.getOrNull(m.index + 1)?.number ?: ""}", Icons.Default.SkipNext) { m.next() }
@@ -905,6 +911,7 @@ private fun TuneContent(m: PlayerModel, context: Context) {
             var cap by remember(m.catalog) { mutableStateOf(Store.limitMetered(m.catalog)) }
             SwitchRow("До 720p при старте · тарифная сеть · ${m.catalog}", cap) { cap = it; Store.limitMetered(m.catalog, it) }
         }
+        item { SwitchRow("Убирать чёрные полосы в альбомном режиме",m.smartZoom) { m.smartZoom=it } }
         item { SwitchRow("Фоновая подсветка Ambilight",m.ambient) {
             m.ambient=it
             context.getSharedPreferences("ambient",0).edit().putBoolean("enabled",it).apply()

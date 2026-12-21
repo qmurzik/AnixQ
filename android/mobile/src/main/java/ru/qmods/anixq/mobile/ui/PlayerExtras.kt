@@ -130,6 +130,13 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     SheetTitle("Ещё")
                     if (ru.qmods.anixq.mobile.data.PlaybackHistory.canRecord(m.title))
                         SheetRow(Icons.Default.Edit,"Сохранить момент",fmt(m.pos)) { moment=true }
+                    val line = m.secondTrack.lastOrNull { it.from<=m.pos*1000 && it.until>m.pos*1000 }?.text
+                    if(line!=null) SheetRow(Icons.Default.Subtitles,"Перевести реплику",line.take(60)) {
+                        val translate=Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+                            .putExtra(Intent.EXTRA_PROCESS_TEXT,line).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY,true)
+                        runCatching { context.startActivity(Intent.createChooser(translate,"Обработать текст")) }
+                            .onFailure { Toast.makeText(context,"Установите переводчик",Toast.LENGTH_SHORT).show() }
+                    }
                     if (m.secondTrack.isNotEmpty()) SheetRow(Icons.Default.Subtitles,"Повторить реплику") {
                         m.secondTrack.lastOrNull { it.from < (m.pos*1000).toLong()-300 }?.let { m.seekTo(it.from/1000.0) }
                         onClose()

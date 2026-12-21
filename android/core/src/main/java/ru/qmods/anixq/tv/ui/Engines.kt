@@ -39,6 +39,7 @@ interface Engine {
 class ExoEngine(private val context: Context, private val onError: (String) -> Unit) : Engine {
     /** Smart sound (see SoundProcessor): in the audio chain before speed change, switchable live. */
     private val sound = SoundProcessor()
+    val audioPattern get()=sound.pattern
     private val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)

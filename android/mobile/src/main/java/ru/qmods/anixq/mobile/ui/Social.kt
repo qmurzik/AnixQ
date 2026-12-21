@@ -101,6 +101,11 @@ fun RoomPanel(onClose: () -> Unit) {
                         .putExtra(Intent.EXTRA_TEXT, "Смотрим вместе в AnixQ: ${Room.link(rid)}"), null))
                 }) { Icon(Icons.Default.Share, "Позвать", tint = Pal.text) }
             }
+            TextButton(onClick={
+                val voice=java.util.UUID.nameUUIDFromBytes("AnixQ-voice-$rid".toByteArray())
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://meet.jit.si/AnixQ-$voice#config.startWithVideoMuted=true"))) }
+                    .onFailure { android.widget.Toast.makeText(context,"Не удалось открыть голосовую комнату",0).show() }
+            }) { Text("Открыть голосовую комнату в Jitsi") }
             Text(if (people.isEmpty()) "Ждём друзей…" else "В комнате: " + people.values.joinToString { it.first }, fontSize = 13.sp,
                 color = if (people.isEmpty()) Pal.muted else Pal.green, modifier = Modifier.padding(vertical = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

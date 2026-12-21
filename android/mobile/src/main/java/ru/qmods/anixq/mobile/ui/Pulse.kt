@@ -60,7 +60,7 @@ internal fun PulseBar(nav: Nav) {
     val version by Store.version.collectAsState()
     val prefs = remember(profile) { mediaPrefs(context) }
     var tab by remember(profile) { mutableStateOf("") }
-    val labels = listOf("Reels","Радио","Моменты","Паспорт","Моя стена","На вечер","Без сети","Connect")
+    val labels = listOf("Reels","Радио","Моменты","Паспорт","Моя стена","Вспомнить","На вечер","Без сети","Connect")
     LazyRow(contentPadding = PaddingValues(16.dp,8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(labels) { label ->
             val accent = label == labels.first()
@@ -117,6 +117,19 @@ internal fun PulseBar(nav: Nav) {
                                 { play(PlayerRoute(item.title,item.episode.id,item.team.id,Store.positions[item.episode.id]?.pos)) })
                             prefs.getString("summary:"+item.title.slug,null)?.let { Hint(it.take(340)) }
                         }
+                    }
+                }
+                "Вспомнить" -> LazyColumn {
+                    if(history.isEmpty()) item { Hint("После просмотра здесь появятся ваши заметки и сохранённые сцены.") }
+                    items(history) { entry ->
+                        MediaRow(entry.title,"Серия ${entry.ep} · ${fmt(entry.pos)}", { play(PlayerRoute(entry.title,resume=true)) })
+                        val notes=Notes.get(entry.title.id).episodes
+                        val recent=notes.filterKeys { (it.toDoubleOrNull() ?: Double.MAX_VALUE)<(entry.ep.toDoubleOrNull() ?: 0.0) &&
+                            Store.isWatched(entry.title,it) }.entries.sortedByDescending { it.key.toDoubleOrNull() }.take(3)
+                        recent.forEach { Hint("Серия ${it.key} · ${it.value}") }
+                        if(entry.pos>10) Text("▶ Последние 10 секунд",color=Pal.pink,modifier=Modifier.clickable {
+                            play(PlayerRoute(entry.title,entry.episodeId,entry.teamId,entry.pos-10))
+                        }.padding(16.dp))
                     }
                 }
                 "Паспорт" -> LazyColumn {

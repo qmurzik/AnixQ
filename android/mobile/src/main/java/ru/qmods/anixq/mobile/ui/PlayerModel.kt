@@ -81,8 +81,12 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     var index by mutableIntStateOf(0)
     var players by mutableStateOf<List<Player>>(emptyList())
     var player by mutableStateOf<Player?>(null)
+    var smartZoom by mutableStateOf(false)
     var ambient by mutableStateOf(mediaPrefsSafe())
     private fun mediaPrefsSafe() = context.getSharedPreferences("ambient",0).getBoolean("enabled",false)
+    private val detector=RepeatDetector()
+    var repeated by mutableStateOf<Segment?>(null)
+        private set
     var secondTrack by mutableStateOf<List<Caption>>(emptyList())
     val catalog = SourceIds.catalogSource(title.slug)
     private fun capped() = Store.limitMetered(catalog) &&
@@ -306,6 +310,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     fun load(i: Int, teamId: Int? = player?.team?.id, keepPos: Double? = null, preferKodik: Boolean = false, qualityKey: String? = null, selected: Player? = null) {
+        repeated=null
         if (index != i) secondTrack = emptyList()
         if (i !in episodes.indices) return
         saveProgress(force = true)
@@ -528,6 +533,12 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         // An accidental tap into the ending must remain undoable before auto-skip or marking watched.
         if (seekUndo != null) return
         val ep0 = episode
+        if(native && playing && ep0!=null && repeated==null && speed==1f) {
+            exo?.audioPattern?.let { pattern ->
+                repeated=detector.check(ep0.id,pos,dur,segments+listOfNotNull(recap),pattern)
+            }
+        }
+        repeated?.let { if(pos<it.from-1 || pos>=it.to) repeated=null }
         // Opening / ending from every provider (AniLibria, AniSkip…) when the source's own marks miss one of them.
         val own = player?.segments.orEmpty()
         if (ep0 != null && (dur > 60 || (dur <= 0 && pos > 15)) && aniSkipAsked != ep0.id && (own.none { it.isOpening } || own.none { it.isEnding })) {

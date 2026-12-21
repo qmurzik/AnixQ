@@ -75,3 +75,38 @@ internal fun EveningQueue(nav:Nav,tv:TvNow?) {
         if(people) PeopleShelves(id,nav)
     }
 }
+
+internal fun borderZoom(width:Int,height:Int,pixel:(Int,Int)->Int):Float {
+    fun lit(x:Int,y:Int):Boolean {
+        val p=pixel(x,y)
+        return maxOf(p and 255,p shr 8 and 255,p shr 16 and 255)>24
+    }
+    if(width<12 || height<12 || (0 until width).count { lit(it,height/2) }<width/3) return 1f
+    var edge=0
+    while(edge<height/7 && (1 until width-1).none { lit(it,edge) || lit(it,height-edge-1) }) edge++
+    if(edge<2 || (1 until width-1).count { lit(it,edge) }<width/4) return 1f
+    return (height.toFloat()/(height-2*edge)).coerceAtMost(1.30f)
+}
+
+@Composable
+internal fun zoomFor(m:PlayerModel):Float {
+    val engine=m.exo ?: return 1f
+    var zoom by remember(engine,m.index) { mutableFloatStateOf(1f) }
+    LaunchedEffect(engine,m.index,m.playing) {
+        var previous=1f
+        var hits=0
+        while(m.playing) {
+            engine.captureFrame({ frame ->
+                if(frame!=null) {
+                    val ratio=borderZoom(frame.width,frame.height,frame::getPixel)
+                    if(ratio==previous) hits++ else hits=1
+                    previous=ratio
+                    if(hits>=3) zoom=ratio
+                    frame.recycle()
+                }
+            },64,36)
+            delay(1800)
+        }
+    }
+    return androidx.compose.animation.core.animateFloatAsState(zoom,tween(400),label="zoom").value
+}

@@ -48,7 +48,9 @@ internal fun ClipFeed(titles:List<Title>, radio:Boolean, open:(Title)->Unit, pla
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Img(title.poster,Modifier.fillMaxSize(),alpha=.42f)
             if(active) {
-                val player=remember { ExoPlayer.Builder(context).build() }
+                val player=remember { ExoPlayer.Builder(context).build().apply {
+                    setHandleAudioBecomingNoisy(true)
+                } }
                 DisposableEffect(player) { onDispose { player.release() } }
                 SideEffect { player.volume=if(muted) 0f else 1f }
                 if (!radio) AndroidView(factory={ PlayerView(it).apply { useController=false; this.player=player } },modifier=Modifier.fillMaxSize())
@@ -57,7 +59,9 @@ internal fun ClipFeed(titles:List<Title>, radio:Boolean, open:(Title)->Unit, pla
                     try {
                         withTimeout(20000) {
                             val entry=PlaybackHistory.lastEntry(title)
-                            val local=Downloads.items.value.values.firstOrNull { it.title.slug==title.slug && Downloads.localFile(it.key)!=null }
+                            val local=Downloads.items.value.values.filter { it.title.slug==title.slug && Downloads.localFile(it.key)!=null }
+                                .minByOrNull { it.episode.index }?.takeIf { !Store.noSpoilers || it.episode.index==0 || it.key==entry?.episodeId }
+
                             val ep=local?.episode ?: AnimeSources.episodes(title).firstOrNull { it.id==entry?.episodeId || entry==null }
                                 ?: error("Нет серий")
                             val p=local?.let { Downloads.offlinePlayer(it.key) } ?: run {
@@ -96,6 +100,7 @@ internal fun ClipFeed(titles:List<Title>, radio:Boolean, open:(Title)->Unit, pla
                         pager.animateScrollToPage((i+1)%titles.size)
                     } catch(e:Exception) {
                         currentCoroutineContext().ensureActive()
+                        player.stop()
                         info=if(radio) "Нет доступной просмотренной заставки · листайте вверх" else "Фрагмент недоступен · листайте вверх"
                     }
                 }

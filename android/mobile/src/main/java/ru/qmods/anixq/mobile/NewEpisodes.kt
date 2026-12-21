@@ -65,7 +65,10 @@ object NewEpisodes {
         val prefs = context.getSharedPreferences("episodes-known", Context.MODE_PRIVATE)
         val profile = Profiles.current.value?.id
         var checks = 6
-        for (t in candidates()) {
+        val candidates = candidates()
+        val cursor = prefs.getInt("cursor:$profile",0).coerceIn(0,candidates.size)
+        prefs.edit().putInt("cursor:$profile",(cursor+6) % maxOf(candidates.size,1)).apply()
+        for (t in candidates.drop(cursor) + candidates.take(cursor)) {
             if (Profiles.current.value?.id != profile) return
             val eps = try { AnimeSources.episodes(t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { continue }
             if (eps.isEmpty() || profile != Profiles.current.value?.id) continue
@@ -86,9 +89,13 @@ object NewEpisodes {
                         }
                     } == true
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
-                if (!ready || profile != Profiles.current.value?.id) continue
+                if (profile != Profiles.current.value?.id) return
+                if (!ready) {
+                    prefs.edit().putString("waiting:$key",last.number).apply()
+                    continue
+                }
             }
-            prefs.edit().putInt(key, eps.size).apply()
+            prefs.edit().remove("waiting:$key").putInt(key, eps.size).apply()
             notify(context, t, if (eps.size - known == 1) "Вышла серия ${last.number}" else "Вышли серии ${eps[known].number}–${last.number}")
         }
     }

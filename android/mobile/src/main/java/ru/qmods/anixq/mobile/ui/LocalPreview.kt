@@ -12,7 +12,7 @@ private val previewLock = kotlinx.coroutines.sync.Mutex()
 
 @Composable
 internal fun LocalPreview(entry: WatchEntry, modifier: Modifier) {
-    if (Store.noSpoilers || Pip.model != null || entry.pos < 5) return
+    if (!Store.hoverPreview || Store.weakDevice || Store.noSpoilers || Pip.model != null || entry.pos < 5) return
     val file = remember(entry.episodeId) { Downloads.localFile(entry.episodeId) } ?: return
     var frame by remember(file) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(file,entry.pos) {

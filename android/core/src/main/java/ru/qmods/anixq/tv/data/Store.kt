@@ -318,6 +318,7 @@ object Store {
             prefs.edit().putString("library", exportSync().toString()).apply()
         }
         removedEntries = emptyList()
+        dirty = true
         loadedName = n
         positions.clear(); episodeReferences.clear(); referenceIdsByTitle.clear(); history.clear(); watched.clear(); bookmarks.clear(); removedBookmarks.clear(); hiddenHistory.clear()
         dubs = emptyList(); dubsAt = 0.0
@@ -533,7 +534,10 @@ object Store {
 
     fun clearHistory() {
         removedEntries = history.toList()
- history.forEach { hiddenHistory[it.title.id] = now() }; history.clear(); changed() }
+        history.forEach { hiddenHistory[it.title.id] = now() }
+        history.clear()
+        changed()
+    }
 
     /** Remove a title from "Продолжить просмотр" (positions and watched marks stay). */
     fun removeFromHistory(titleId: Int) {

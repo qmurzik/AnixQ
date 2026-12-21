@@ -42,7 +42,7 @@ internal fun PhoneSession() {
             Pip.model?.takeIf { PlaybackHistory.canRecord(it.title) }?.let { m ->
                 info.put("slug",m.title.slug).put("episode",m.episode?.id).put("pos",m.pos)
                     .put("name",m.title.title).put("number",m.episode?.number).put("playing",m.playing)
-                if (m.episode != null) Remote.publishLive(Store.exportFor(m.title.id))
+
             }
             Remote.sendPhone(info)
             delay(15000)
@@ -79,7 +79,8 @@ internal fun PhonePeers(nav: Nav) {
     val last = PlaybackHistory.continueEntries().firstOrNull()
     peers.forEach { (id, info) ->
         val entry = PlaybackHistory.entries().firstOrNull { it.title.slug == info.optString("slug") && it.episodeId == info.optInt("episode") }
-        Text(info.optString("model") + if (entry == null) " · в сети" else " · ${entry.title.title} · серия ${entry.ep}", color = Pal.text)
+        val status = if (info.optBoolean("playing")) "смотрит" else "пауза"
+        Text(info.optString("model") + if (entry == null) " · в сети" else " · $status · ${entry.title.title} · серия ${entry.ep}", color = Pal.text)
         if (entry != null) TextButton({
             nav.play(PlayerRoute(entry.title,entry.episodeId,entry.teamId,info.optDouble("pos",entry.pos).coerceAtLeast(0.0)))
         }) { Text("Продолжить здесь") }

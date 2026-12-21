@@ -186,6 +186,8 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
     var fill by remember { mutableStateOf(false) }
     val roomId by ru.qmods.anixq.tv.data.Room.roomId.collectAsState()
     fun touched() { lastTouch = System.currentTimeMillis() }
+    val browseOrientation = if (activity.resources.configuration.smallestScreenWidthDp >= 600)
+        ActivityInfo.SCREEN_ORIENTATION_USER else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
     fun orientation(o: Int) { activity.requestedOrientation = o }
 
     DisposableEffect(m) {
@@ -207,7 +209,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
         if (minimized) m.saveProgress(force = true)
         if (!Pip.videoOnly) {
             orientation(when {
-                minimized -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                minimized -> browseOrientation
                 Store.playerFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             })
@@ -218,7 +220,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
                 isAppearanceLightStatusBars = Looks.light
                 isAppearanceLightNavigationBars = Looks.light
             }
-            if (!Pip.videoOnly) orientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT)
+            if (!Pip.videoOnly) orientation(browseOrientation)
             activity.window.attributes = activity.window.attributes.apply { screenBrightness = -1f }
         }
     }

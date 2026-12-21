@@ -300,6 +300,7 @@ fun SettingsScreen(nav: Nav) {
             ToggleRow("Перемотка свайпом", Icons.Default.Swipe, Pal.teal, Store.gestureSeek) { Store.gestureSeek = it }
             ToggleRow("Комментарии на видео", Icons.AutoMirrored.Filled.Comment, Pal.purple, Store.danmaku) { Store.danmaku = it }
             ToggleRow("Звук в фоне (экран выключен)", Icons.Default.Headphones, Pal.purple, Store.backgroundAudio) { Store.backgroundAudio = it }
+            if (!Store.weakDevice) ToggleRow("Превью скачанных MP4 в истории", Icons.Default.HighQuality, Pal.blue, Store.hoverPreview) { Store.hoverPreview = it }
             ToggleRow("Без спойлеров", Icons.Default.VisibilityOff, Pal.indigo, Store.noSpoilers) { Store.noSpoilers = it }
             ToggleRow("AniLibria — с их сервера", Icons.Default.Language, Pal.teal, Store.libriaDirect) { Store.libriaDirect = it }
             ToggleRow("Скачивать 3 следующие серии без лимита трафика и удалять просмотренные автозагрузки",

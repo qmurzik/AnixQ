@@ -446,6 +446,7 @@ internal fun CinemaSchedule(nav: Nav) {
     }
     Column(Modifier.fillMaxSize().background(Film.canvas)) {
         CinemaHeader("Расписание", nav::pop)
+        ru.qmods.anixq.mobile.ui.ExpectedDubs(nav)
         Row(Modifier.padding(horizontal = Film.edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CinemaAction("Все серии", { mine = false }, filled = !mine)
             CinemaAction("Мои онгоинги", { mine = true }, filled = mine)

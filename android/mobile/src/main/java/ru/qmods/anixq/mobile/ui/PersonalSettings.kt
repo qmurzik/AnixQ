@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ru.qmods.anixq.tv.data.Profiles
+import ru.qmods.anixq.tv.data.CatalogQuery
 import ru.qmods.anixq.tv.data.Store
 
 internal val shelfLabels = linkedMapOf("updated" to "Новые серии", "ongoing" to "Онгоинги",
@@ -108,8 +109,14 @@ internal fun PersonalSettings(nav: Nav) {
                             profileDialog = false
                             nav.recentTitles.clear()
                             nav.stack.clear()
+                            nav.searchText = ""
+                            nav.searchResult = null
+                            nav.sharedFrame = null
                             Profiles.switchTo(profile)
                             nav.updateDefaultCatalog(Store.defaultCatalog)
+                            nav.catalogQuery = CatalogQuery(source = Store.defaultCatalog)
+                            nav.searchSource = Store.defaultCatalog
+                            ru.qmods.anixq.tv.ui.SoundMode.load()
                             nav.tab = Tab.HOME
                             ru.qmods.anixq.mobile.ContinueWidget.refresh(context)
                         }) { Text(profile.name) }
@@ -172,4 +179,27 @@ internal fun posterTone(url: String?): androidx.compose.ui.graphics.Color {
             value = androidx.compose.ui.graphics.lerp(fallback, androidx.compose.ui.graphics.Color(best), .22f)
         }
     }.value
+}
+
+@Composable
+internal fun ExpectedDubs(nav: Nav) {
+    val context = LocalContext.current
+    val current by Profiles.current.collectAsState()
+    val revision by Store.version.collectAsState()
+    val waiting = remember(current, revision) {
+        val prefs = context.getSharedPreferences("episodes-known",0)
+        val titles = Store.titles(ru.qmods.anixq.tv.data.Bookmark.WATCHING) +
+            ru.qmods.anixq.mobile.data.PlaybackHistory.entries().map { it.title }
+        titles.distinctBy { it.id }.mapNotNull { t ->
+            val number = prefs.getString("waiting:${current?.id}:t${t.id}",null) ?: return@mapNotNull null
+            val voice = Store.lastEntry(t)?.teamName?.takeIf { Store.waitDub && Store.hasPlaybackChoice(t) }
+            val filters = listOfNotNull(voice, "1080p".takeIf { Store.waitHD }).joinToString(" · ")
+            if (filters.isBlank()) null else t to "Ждём $filters · ${t.title} · серия $number"
+        }
+    }
+    if (waiting.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
+        items(waiting) { (title, label) ->
+            TextButton({ nav.open(title) }) { Text(label, color = Pal.pink) }
+        }
+    }
 }

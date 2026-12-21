@@ -57,6 +57,7 @@ fun ScheduleScreen(nav: Nav) {
     val days = shown?.groupBy { dayLabel(it.at) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Расписание", { nav.pop() })
+        ExpectedDubs(nav)
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Capsule("Все", selected = !mine) { mine = false }
             Spacer(Modifier.width(8.dp))

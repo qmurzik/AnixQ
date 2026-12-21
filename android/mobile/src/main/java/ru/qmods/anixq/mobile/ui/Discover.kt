@@ -102,7 +102,7 @@ fun TraceScreen(nav: Nav) {
                     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
                     require(bounds.outWidth > 0 && bounds.outHeight > 0)
-                    val options = android.graphics.BitmapFactory.Options()
+                    val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 1 }
                     while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize > 1600) options.inSampleSize *= 2
                     resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, options) }
                         ?: error("Изображение недоступно")

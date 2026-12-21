@@ -84,9 +84,9 @@ object Remote {
     fun ensureConnected() { if (wanted && ws == null && Store.remoteChannel.isNotEmpty()) connect() }
 
     /** Channel changed (adopted from another device): reconnect on the new topics. */
-    fun restart() { if (wanted) { val c = app; stop(); c?.let { start(it) } } }
+    fun restart() { pendingLive = null; pendingCmds.clear(); if (wanted) { val c = app; stop(); c?.let { start(it) } } }
 
-    fun stop() { wanted = false; tvState.value = null; pendingLive = null; pendingCmds.clear(); pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
+    fun stop() { wanted = false; tvState.value = null; pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
 
     private fun connect() {
         val req = Request.Builder().url("wss://public.cloud.shiftr.io").header("Sec-WebSocket-Protocol", "mqtt").build()

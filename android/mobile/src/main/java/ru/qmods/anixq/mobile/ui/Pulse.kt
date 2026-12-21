@@ -143,6 +143,13 @@ internal fun PulseBar(nav: Nav) {
                             }
                             stats.teams.firstOrNull()?.let { Text("Чаще всего · ${it.first}",color=Color.White,modifier=Modifier.padding(top=16.dp)) }
                         }
+                        history.firstOrNull()?.let { e ->
+                            val accent=posterTone(e.title.thumb, .86f)
+                            Text("Цвет интерфейса по постеру · ${e.title.title}",color=Pal.pink,modifier=Modifier.clickable {
+                                Looks.posterAccent(lerp(accent,if(Looks.light) Color.Black else Color.White,.34f))
+                            }.padding(16.dp))
+                            if(Looks.custom!=null) Text("Вернуть обычную тему",color=Pal.muted,modifier=Modifier.clickable { Looks.posterAccent(null) }.padding(16.dp))
+                        }
                         Hint("Календарь учитывает последнее сохранение каждой серии.")
                     }
                     items(history.take(8)) { e -> MediaRow(e.title,"Серия ${e.ep} · ${fmt(e.pos)}",{open(e.title)}) }

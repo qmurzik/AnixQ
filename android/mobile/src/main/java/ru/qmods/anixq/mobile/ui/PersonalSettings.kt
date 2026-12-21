@@ -156,7 +156,7 @@ internal fun scanWindowsRemote(context: Context) {
 }
 
 @Composable
-internal fun posterTone(url: String?): androidx.compose.ui.graphics.Color {
+internal fun posterTone(url: String?, strength:Float=.22f): androidx.compose.ui.graphics.Color {
     val context = LocalContext.current
     val fallback = Pal.bg
     return produceState(fallback, url, fallback) {
@@ -177,7 +177,7 @@ internal fun posterTone(url: String?): androidx.compose.ui.graphics.Color {
                     if (saturation > score) { best = pixel; score = saturation }
                 }
             }
-            value = androidx.compose.ui.graphics.lerp(fallback, androidx.compose.ui.graphics.Color(best), .22f)
+            value = androidx.compose.ui.graphics.lerp(fallback, androidx.compose.ui.graphics.Color(best), strength)
         }
     }.value
 }

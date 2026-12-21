@@ -1,6 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 
 import android.content.Context
+import androidx.compose.ui.graphics.toArgb
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -44,19 +45,28 @@ object Looks {
     /** Resolved for the current system setting (SYSTEM → light or dark). */
     var light by mutableStateOf(false)
     /** Wallpaper colour for "Material You" (Android 12+). */
+    var custom by mutableStateOf<Color?>(null)
+        private set
+    fun posterAccent(color:Color?) {
+        custom=color
+        app.getSharedPreferences("looks",0).edit().apply {
+            if(color==null) remove("posterAccent") else putInt("posterAccent",color.toArgb())
+        }.apply()
+    }
     var dynamic by mutableStateOf<Color?>(null)
 
     private lateinit var app: Context
     fun init(c: Context) {
         app = c.applicationContext
         val p = app.getSharedPreferences("looks", Context.MODE_PRIVATE)
+        if(p.contains("posterAccent")) custom=Color(p.getInt("posterAccent",0))
         interfaceMode = Interface.entries.firstOrNull { it.name == p.getString("interface", null) } ?: Interface.CLASSIC
         mode = Mode.entries.getOrElse(p.getInt("mode", 0)) { Mode.DARK }
         accent = Accent.entries.getOrElse(p.getInt("accent", 0)) { Accent.ROSE }
         if (Build.VERSION.SDK_INT >= 31) dynamic = Color(app.getColor(android.R.color.system_accent1_400))
     }
     fun set(m: Mode) { mode = m; app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putInt("mode", m.ordinal).apply() }
-    fun set(a: Accent) { accent = a; app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putInt("accent", a.ordinal).apply() }
+    fun set(a: Accent) { posterAccent(null); accent = a; app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putInt("accent", a.ordinal).apply() }
 }
 
 /** Colours of the current look. Read in composition, so a change repaints everything at once. */
@@ -71,7 +81,7 @@ object Pal {
     val text get() = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
     val muted get() = if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
     val faint get() = if (dark) Color(0xFF48484A) else Color(0xFFC7C7CC)
-    val pink: Color get() = if (Looks.accent == Looks.Accent.YOU) Looks.dynamic ?: Looks.accent.color else Looks.accent.color
+    val pink: Color get() = Looks.custom ?: if (Looks.accent == Looks.Accent.YOU) Looks.dynamic ?: Looks.accent.color else Looks.accent.color
     val violet: Color get() = Looks.accent.second
     val gold = Color(0xFFFFD60A)
     val green = Color(0xFF30D158)

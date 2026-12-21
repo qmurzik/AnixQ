@@ -525,6 +525,7 @@ private fun VideoArea(
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!m.failed) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(42.dp))
                 m.message?.let { Text(it, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp, start = 24.dp, end = 24.dp)) }
+                if(m.failed && m.reserve!=null) TextButton({ m.useReserve() }) { Text("Перейти на резерв · ${m.reserve?.source}",color=Color.White) }
                 if (m.failed) TextButton({ m.load(m.index, keepPos = m.pos) }) {
                     Icon(Icons.Default.Refresh, null, tint = Pal.pink); Text(" Повторить", color = Pal.pink)
                 }
@@ -908,6 +909,15 @@ private fun TuneContent(m: PlayerModel, context: Context) {
             m.ambient=it
             context.getSharedPreferences("ambient",0).edit().putBoolean("enabled",it).apply()
         } }
+        item {
+            val prefs=remember { mediaPrefs(context) }
+            SwitchRow("Проверять резерв в безлимитной сети",prefs.getBoolean("reserve",false)) {
+                prefs.edit().putBoolean("reserve",it).apply()
+            }
+            TextButton({ m.checkReserve() }) { Text("Проверить другие источники озвучки",color=Pal.pink) }
+            if(m.checks.isNotEmpty()) Text(m.checks,color=Dim,fontSize=13.sp)
+            m.reserve?.let { p -> TextButton({ m.useReserve() }) { Text("Перейти на ${p.source}",color=Pal.pink) } }
+        }
         item { Text(m.streamInfo(), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp)) }
         item { Text("Картинка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {

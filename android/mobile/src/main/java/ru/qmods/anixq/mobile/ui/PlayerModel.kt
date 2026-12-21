@@ -120,14 +120,37 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     val balancerOptions get() = players.filter { it.source == player?.source && AnimeSources.supported(it) }.mapNotNull { it.balancer }.distinct()
     val dubOptions get() = players.filter { it.source == player?.source && it.balancer == player?.balancer && AnimeSources.supported(it) }
         .groupBy { PlaybackLabels.dubKey(it.team) }.values.map { ps -> ps.firstOrNull { it.team.id == player?.team?.id } ?: ps.firstOrNull { it.isNative } ?: ps.first() }
+    private var reserveJob: Job? = null
+    var reserve by mutableStateOf<Player?>(null)
+        private set
+    var checks by mutableStateOf("")
+        private set
+    fun checkReserve() {
+        val ep=episode ?: return
+        val active=player ?: return
+        val generation=loadGeneration
+        reserveJob?.cancel()
+        reserveJob=scope.launch {
+            checks=""
+            val found=findReserve(title,ep,active,players,networkClass()) { checks+="$it\n" }
+            if (generation==loadGeneration) {
+                reserve=found
+                if(checks.isEmpty()) checks="Других источников этой озвучки пока нет"
+            }
+        }
+    }
+    fun useReserve() {
+        val p=reserve ?: return
+        load(index,p.team.id,keepPos=pos,selected=p)
+    }
     fun selectSource(source: String) {
         val p = AnimeSources.chooseSource(players, player, source) ?: return
-        load(index, p.team.id, keepPos = engine?.position ?: pos)
+        load(index, p.team.id, keepPos = engine?.position ?: pos, selected=p)
     }
     fun selectBalancer(name: String) {
         val choices = players.filter { it.source == player?.source && it.balancer == name && AnimeSources.supported(it) }
         val p = choices.firstOrNull { player?.team?.let { old -> PlaybackLabels.dubKey(it.team) == PlaybackLabels.dubKey(old) } == true } ?: choices.firstOrNull() ?: return
-        load(index, p.team.id, keepPos = engine?.position ?: pos)
+        load(index, p.team.id, keepPos = engine?.position ?: pos, selected=p)
     }
     private var servers: List<String> = emptyList()
     private var serverIdx = 0
@@ -282,10 +305,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         }
     }
 
-    fun load(i: Int, teamId: Int? = player?.team?.id, keepPos: Double? = null, preferKodik: Boolean = false, qualityKey: String? = null) {
+    fun load(i: Int, teamId: Int? = player?.team?.id, keepPos: Double? = null, preferKodik: Boolean = false, qualityKey: String? = null, selected: Player? = null) {
         if (index != i) secondTrack = emptyList()
         if (i !in episodes.indices) return
         saveProgress(force = true)
+        reserveJob?.cancel(); reserve=null; checks=""
         loadJob?.cancel()
         val generation = ++loadGeneration
         val sameEpisode = i == index && episodes.isNotEmpty() && keepPos != null
@@ -321,19 +345,22 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                     ((!includeExternal && title.id > 0 && list.any(AnimeSources::supported) && list.none { it.isExternalEmbed }) ||
                         list.all { it.source == "shiki" })) launch {
                     val extra = AnimeSources.additional(title, ep, includeShiki = list.none { it.source == "shiki" })
-                    if (generation == loadGeneration && episode?.id == ep.id) players = (players + extra).distinctBy { "${it.source}:${it.team.id}" }
+                    if (generation == loadGeneration && episode?.id == ep.id) players = (players + extra).distinctBy { "${it.source}:${it.balancer}:${it.team.id}" }
                 }
                 if (list.isEmpty()) { message = "Для этой серии нет видео"; failed = true; return@launch }
                 val forTeam = { id: Int? -> list.filter { it.team.id == id }.ifEmpty { list.filter { previousChoice != null && it.source == previousChoice.source && it.balancer == previousChoice.balancer && PlaybackLabels.dubKey(it.team) == PlaybackLabels.dubKey(previousChoice.team) } } }
                 val preferredChoice = Store.playbackChoice(title, list)
                 val favourite = list.firstOrNull { p -> Store.dubs.any { it.equals(p.team.name, true) } }?.team?.id
                 val candidates = forTeam(teamId).ifEmpty { preferredChoice?.let { listOf(it) }.orEmpty() }.ifEmpty { forTeam(favourite) }.ifEmpty { list.filter { it.isNative }.ifEmpty { list } }
-                val first = (if (preferKodik) candidates.firstOrNull { it.isKodik } else null)
+                val exact = selected ?: previousChoice?.takeIf { it.team.id==teamId && !preferKodik }?.let { old ->
+                    list.firstOrNull { it.team.id==old.team.id && it.source==old.source && it.balancer==old.balancer && it.isKodik==old.isKodik }
+                }
+                val first = exact ?: (if (preferKodik) candidates.firstOrNull { it.isKodik } else null)
                     ?: candidates.firstOrNull { it.isNative || (it.canResolve && AnimeSources.supported(it)) } ?: candidates.firstOrNull { it.isKodik }
                     ?: list.firstOrNull { it.isNative || (it.canResolve && AnimeSources.supported(it)) } ?: list.firstOrNull { it.isKodik || it.isNative }
                 if (first == null) { message = "Для этой серии нет видео"; failed = true; return@launch }
                 player = first
-                var chosen: Player = first.takeIf { it === offline } ?: AnimeSources.resolve(first, title, ep, cached = previousChoice.takeIf { sameEpisode && qualityKey != null })
+                var chosen: Player = first.takeIf { it === offline || (it === selected && it.isNative) } ?: AnimeSources.resolve(first, title, ep, cached = previousChoice.takeIf { sameEpisode && qualityKey != null })
                 // AniLibria dub: their own servers when they have the episode (no ads, often faster than AnimeLib).
                 if (offline == null && !preferKodik && !avoidLibria && !chosen.isExternalEmbed && !Store.hasPlaybackChoice(title) && Store.libriaDirect && ru.qmods.anixq.tv.data.Libria.isLibria(chosen.team.name)) {
                     ru.qmods.anixq.tv.data.Libria.race(title, ep.number, chosen, probeAt = keepPos ?: savedPosition(ep) ?: 0.0)?.let { chosen = it; if (!sameEpisode) say("AniLibria: видео с их сервера") }
@@ -352,7 +379,16 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                 ru.qmods.anixq.tv.data.Room.sendState()
                 if (recapNote != null) say(recapNote!!) else if (startAt > 5 && keepPos == null) say("Продолжаем с ${fmt(startAt)}")
                 currentCoroutineContext().ensureActive()
-                if (generation == loadGeneration) message = null
+                if (generation == loadGeneration) {
+                    message = null
+                    if(offline==null && mediaPrefs(context).getBoolean("reserve",false) &&
+                        context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered==false) {
+                        reserveJob=scope.launch {
+                            kotlinx.coroutines.delay(6000)
+                            if (generation==loadGeneration) checkReserve()
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -684,7 +720,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     fun changeSpeed(f: Float) { speed = f; exo?.exo?.setPlaybackSpeed(f); say(if (f == 1f) "Обычная скорость" else "Скорость ${f}×") }
     fun toggleSubtitles() { subtitlesOn = !subtitlesOn; Store.subtitles = subtitlesOn; exo?.setSubtitles(subtitlesOn); say(if (subtitlesOn) "Субтитры включены" else "Субтитры выключены") }
     fun changeQuality(q: String) { Store.preferredQuality = qualityHeight(q).takeIf { it != Int.MAX_VALUE && it > 0 } ?: Store.preferredQuality; load(index, keepPos = pos, qualityKey = q) }
-    fun setTeam(id: Int) { players.firstOrNull { it.team.id == id }?.team?.name?.let { Store.useDub(it) }; load(index, teamId = id, keepPos = pos) }
+    fun setTeam(id: Int) {
+        val choice=dubOptions.firstOrNull { it.team.id==id }
+        choice?.team?.name?.let { Store.useDub(it) }
+        load(index, teamId=id, keepPos=pos,selected=choice)
+    }
 
     /** Colour: live while the GPU stage is in place; neutral ↔ tuned reloads at the same moment. */
     fun setPicture(p: ru.qmods.anixq.tv.ui.Picture, commit: Boolean) {
@@ -704,6 +744,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     fun release() {
+        reserveJob?.cancel()
         saveProgress(force = true)
         ++loadGeneration
         loadJob?.cancel()

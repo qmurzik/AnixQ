@@ -326,7 +326,13 @@ object Api {
     // Video mirrors
 
     @Volatile private var servers: List<String>? = null
-    @Volatile private var ranked: Pair<Long, List<String>>? = null
+    private val ranked = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<String>>>()
+
+    fun failedMirror(network: String, server: String) {
+        val current = ranked[network] ?: return
+        if (server in current.second) ranked.replace(network, current,
+            System.currentTimeMillis() to (current.second.filterNot { it == server } + server))
+    }
 
     suspend fun videoServers(): List<String> {
         servers?.let { return it }
@@ -341,16 +347,21 @@ object Api {
         else (if (server.endsWith("/")) server else "$server/") + href.removePrefix("/")
 
     /** Mirrors with the first one that answered a small range request first. */
-    suspend fun rankServers(href: String): List<String> = coroutineScope {
+    suspend fun rankServers(href: String, network: String = "default"): List<String> = coroutineScope {
         if (href.startsWith("http://") || href.startsWith("https://") || href.startsWith("file:")) return@coroutineScope listOf("")
-        ranked?.let { if (System.currentTimeMillis() - it.first < 20 * 60_000) return@coroutineScope it.second }
+        ranked[network]?.let { if (System.currentTimeMillis() - it.first < 20 * 60_000) return@coroutineScope it.second }
         val all = withTimeoutOrNull(1_500) { videoServers() } ?: fallbackServers
         val answers = Channel<String?>(all.size)
         val probes = all.map { server ->
             launch {
                 val ok = try {
-                    http.newCall(Request.Builder().url(videoUrl(server, href)).header("Range", "bytes=0-0")
-                        .header("Referer", "$SITE/").build()).awaitResult { it.code == 200 || it.code == 206 }
+                    http.newCall(Request.Builder().url(videoUrl(server, href)).header("Range", "bytes=0-65535")
+                        .header("Referer", "$SITE/").build()).awaitResult { response ->
+                            val mime = response.header("Content-Type").orEmpty().lowercase()
+                            (response.code == 200 || response.code == 206) &&
+                                !mime.startsWith("text/") && !mime.contains("json") &&
+                                response.body?.source()?.request(4096) == true
+                        }
                 } catch (e: java.io.IOException) { false }
                 answers.send(server.takeIf { ok })
             }
@@ -368,7 +379,7 @@ object Api {
         }
         if (first == null) return@coroutineScope all
         val order = listOf(first) + all.filterNot { it == first }
-        ranked = System.currentTimeMillis() to order
+        ranked[network] = System.currentTimeMillis() to order
         order
     }
 

@@ -47,6 +47,7 @@ object Downloads {
         val mediaUrl: String? = null,
         val headers: Map<String, String> = emptyMap(),
         val mimeType: String? = null,
+        val automatic: Boolean = false,
     ) {
         val key get() = episode.id
     }
@@ -108,12 +109,29 @@ object Downloads {
             ?.let { streams.readOnly(File(it.file)) }
 
     /** Queue episodes of a title with a dub; resolves the video address for each first. */
-    fun enqueue(title: Title, allEpisodes: List<Episode>, episodes: List<Episode>, teamId: Int?, onResult: (String) -> Unit) {
+    var smart: Boolean
+        get() = prefs.getBoolean("smart", false)
+        set(value) { prefs.edit().putBoolean("smart", value).apply() }
+
+    fun replenish(title: Title, episodes: List<Episode>, index: Int, team: Int?) {
+        if (!smart || index !in episodes.indices) return
+        val store = ru.qmods.anixq.tv.data.Store
+        // Keep the playing file open until a later episode has completed.
+        episodes.take(index).filter { store.isWatched(title, it.number) }.forEach { ep ->
+            val old = item(ep.id)
+            if (old?.automatic == true && old.state == State.DONE && old.title.id == title.id) remove(ep.id)
+        }
+        val next = episodes.drop(index + 1).filterNot { store.isWatched(title, it.number) }.take(3)
+        if (next.isNotEmpty()) enqueue(title, episodes, next, team, true) {}
+    }
+
+    fun enqueue(title: Title, allEpisodes: List<Episode>, episodes: List<Episode>, teamId: Int?, automatic: Boolean = false, onResult: (String) -> Unit) {
         episodeLists[title.id] = allEpisodes
         scope.launch {
             queueLock.withLock {
                 var added = 0; var missing = 0
                 for (ep in episodes) {
+                    if (automatic && !smart) break
                     if (items.value[ep.id]?.state.let { it == State.DONE || it == State.RUNNING || it == State.QUEUED }) continue
                     try {
                         val sources = ru.qmods.anixq.tv.data.sources.AnimeSources
@@ -153,7 +171,7 @@ object Downloads {
                             val folder = reusable?.let { File(it.file) }
                                 ?: File(app.filesDir, "offline/${ep.id}-${java.util.UUID.randomUUID()}")
                             val entry = Item(title, ep, p.team, q, folder.path, -1, p.segments, source = p.source,
-                                mediaUrl = downloadUrl, headers = p.headers, mimeType = mimeType)
+                                automatic = automatic, mediaUrl = downloadUrl, headers = p.headers, mimeType = mimeType)
                             put(entry)
                             save(durable = true)
                             scheduleStream(entry, replace = reusable != null)
@@ -168,9 +186,9 @@ object Downloads {
                             .setDescription("AnixQ · ${p.team.name} · $q")
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                             .setDestinationUri(Uri.fromFile(file))
-                            .setAllowedOverMetered(!unmeteredOnly)
+                            .setAllowedOverMetered(!automatic && !unmeteredOnly)
                         val id = dm.enqueue(req)
-                        put(Item(title, ep, p.team, q, file.path, id, p.segments, source = p.source))
+                        put(Item(title, ep, p.team, q, file.path, id, p.segments, source = p.source, automatic = automatic))
                         added++
                     } catch (e: CancellationException) {
                         throw e
@@ -196,7 +214,7 @@ object Downloads {
         val work = OneTimeWorkRequestBuilder<EpisodeDownloadWorker>()
             .setInputData(workDataOf("episode" to entry.key, "path" to entry.file))
             .setConstraints(Constraints.Builder()
-                .setRequiredNetworkType(if (unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (entry.automatic || unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .build())
             .build()
         val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
@@ -318,7 +336,7 @@ object Downloads {
     private fun save(durable: Boolean = false) {
         val a = JSONArray()
         items.value.values.forEach { i ->
-            a.put(JSONObject().put("title", i.title.toSync()).put("source", i.source)
+            a.put(JSONObject().put("title", i.title.toSync()).put("source", i.source).put("automatic", i.automatic)
                 .put("ep", JSONObject().put("id", i.episode.id).put("n", i.episode.number).put("name", i.episode.name ?: "").put("i", i.episode.index))
                 .put("team", JSONObject().put("id", i.team.id).put("name", i.team.name).put("subs", i.team.isSubtitles))
                 .put("headers", JSONObject(i.headers)).put("progress", i.progress.toDouble())
@@ -351,7 +369,7 @@ object Downloads {
                     (0 until seg.length()).map { j -> seg.getJSONObject(j).let { s -> Segment(s.getString("k"), s.getDouble("f"), s.getDouble("t")) } },
                     State.valueOf(x.getString("state")), if (x.getString("state") == "DONE") 1f else x.optDouble("progress", 0.0).toFloat(),
                     x.optLong("bytes"), x.optString("source", "animelib"), x.optString("mediaUrl").takeIf(String::isNotBlank),
-                    x.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith(h::getString) }.orEmpty(), x.optString("mimeType").takeIf(String::isNotBlank))
+                    x.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith(h::getString) }.orEmpty(), x.optString("mimeType").takeIf(String::isNotBlank), x.optBoolean("automatic"))
             }.map { item ->
                 if (item.mediaUrl != null && item.state == State.RUNNING) item.copy(state = State.QUEUED) else item
             }.associateBy { it.key }

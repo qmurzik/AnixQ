@@ -345,6 +345,18 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         }
     }
 
+    private var network = "default"
+    private fun networkClass(): String {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork) ?: return "unknown"
+        val bearer = when {
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            else -> "other"
+        }
+        return if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) "$bearer-vpn" else bearer
+    }
+
     private suspend fun startNative(p: Player, startAt: Double, qualityKey: String?) {
         val keys = p.hrefs.keys.sortedByDescending { qualityHeight(it) }
         // Keeps the quality of the previous episode (so the file queued in advance is the one played).
@@ -354,7 +366,8 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         val href = p.hrefs.getValue(q)
         // Downloaded file or a full link (AniLibria): played as is, no AnimeLib mirrors.
         val local = href.startsWith("file:") || href.startsWith("http")
-        servers = if (local) listOf("") else Api.rankServers(href)
+        network = networkClass()
+        servers = if (local) listOf("") else Api.rankServers(href, network)
         serverIdx = 0
         kodik?.release(); kodik = null
         native = true
@@ -400,6 +413,12 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
             failed = true
             return
         }
+        val cached = episode?.let { ru.qmods.anixq.mobile.data.Downloads.offlinePlayer(it.id) }
+        if (cached != null) {
+            say("Продолжаем со скачанной серии")
+            load(index, keepPos = exo?.position?.takeIf { it > 0 } ?: pos)
+            return
+        }
         if (p.isExternalEmbed) {
             val at = exo?.position?.takeIf { it > 0 } ?: pos
             pos = at
@@ -419,11 +438,14 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
             return
         }
         val href = quality?.let { p.hrefs[it] } ?: return
-        val at = exo?.position ?: pos
+        val at = exo?.position?.takeIf { it > 0 } ?: pos
+        servers.getOrNull(serverIdx)?.takeIf(String::isNotBlank)?.let { Api.failedMirror(network, it) }
         if (serverIdx + 1 < servers.size) {
             serverIdx += 1
             say("Пробуем другой сервер…")
-            exo?.load(Api.videoUrl(servers[serverIdx], href), at, p.subtitles, 0)
+            val url = Api.videoUrl(servers[serverIdx], href)
+            currentUrl = url
+            exo?.load(url, at, p.subtitles, 0, p.headers, p.mimeTypes[quality])
             return
         }
         val k = players.firstOrNull { it.team.id == p.team.id && it.isKodik } ?: players.firstOrNull { it.isKodik }
@@ -517,7 +539,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                     val href = p.hrefs.getValue(q)
                     if (generation != loadGeneration || loading || sourceEngine !== exo) return@runCatching
                     if (href.startsWith("http")) { sourceEngine?.queueNext(href, p.subtitles, p.headers, p.mimeTypes[q]); return@runCatching }
-                    val server = Api.rankServers(href).firstOrNull() ?: return@runCatching
+                    val server = Api.rankServers(href, networkClass()).firstOrNull() ?: return@runCatching
                     if (generation == loadGeneration && !loading && sourceEngine === exo)
                         sourceEngine?.queueNext(Api.videoUrl(server, href), p.subtitles, p.headers, p.mimeTypes[q])
                 }
@@ -563,6 +585,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         if (activePlayer?.isExternalEmbed != true) {
             scope.launch { runCatching { Api.markViewed(ep.id, activePlayer?.playerId) } }
         }
+        ru.qmods.anixq.mobile.data.Downloads.replenish(title, episodes, index, activePlayer?.team?.id)
         if (markShiki) Shiki.markEpisode(title.shikiId, ep.number)
     }
 

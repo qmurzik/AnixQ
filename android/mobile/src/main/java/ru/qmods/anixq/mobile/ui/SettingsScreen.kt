@@ -296,6 +296,10 @@ fun SettingsScreen(nav: Nav) {
             ToggleRow("Звук в фоне (экран выключен)", Icons.Default.Headphones, Pal.purple, Store.backgroundAudio) { Store.backgroundAudio = it }
             ToggleRow("Без спойлеров", Icons.Default.VisibilityOff, Pal.indigo, Store.noSpoilers) { Store.noSpoilers = it }
             ToggleRow("AniLibria — с их сервера", Icons.Default.Language, Pal.teal, Store.libriaDirect) { Store.libriaDirect = it }
+            ToggleRow("Скачивать 3 следующие серии без лимита трафика и удалять просмотренные автозагрузки",
+                Icons.Default.Download, Pal.green, ru.qmods.anixq.mobile.data.Downloads.smart) {
+                ru.qmods.anixq.mobile.data.Downloads.smart = it
+            }
             ToggleRow("Загрузки без мобильного трафика", Icons.Default.Download, Pal.indigo,
                 ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly) { ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly = it }
             GroupRow("Качество загрузок", icon = Icons.Default.Download, iconColor = Pal.indigo, trailing = {

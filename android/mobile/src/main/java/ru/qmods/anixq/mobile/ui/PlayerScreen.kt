@@ -819,8 +819,13 @@ private fun PanelContent(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSu
             val teams = m.dubOptions.groupBy { it.team.id }.values.map { ps -> ps.first().team to ps }
             teams.forEach { (t, ps) ->
                 item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
                     OptionRow(PlaybackLabels.dub(t.name), if (t.isSubtitles) "Субтитры" else null,
                         t.id == m.player?.team?.id) { onClose(); m.setTeam(t.id) }
+                        }
+                        Audition(m, ps.first())
+                    }
                 }
             }
         }

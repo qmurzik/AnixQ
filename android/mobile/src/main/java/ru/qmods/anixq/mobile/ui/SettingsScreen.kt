@@ -286,6 +286,9 @@ fun SettingsScreen(nav: Nav) {
             }
         }
         Group("Плеер") {
+            ToggleRow("Синхронизировать автопереход, опенинг, автокачество и жест двойного касания", Icons.Default.Swipe, Pal.blue, Store.syncPlayer) { Store.syncPlayer = it }
+            ToggleRow("Уведомлять после выхода выбранной озвучки", Icons.Default.Headphones, Pal.teal, Store.waitDub) { Store.waitDub = it }
+            ToggleRow("Ждать подтверждённое 1080p для уведомлений", Icons.Default.HighQuality, Pal.blue, Store.waitHD) { Store.waitHD = it }
             ToggleRow("Пропускать опенинги", Icons.Default.FastForward, Pal.purple, Store.autoSkipOpening) { Store.autoSkipOpening = it }
             ToggleRow("Следующая серия сама", Icons.Default.SkipNext, Pal.green, Store.autoNext) { Store.autoNext = it }
             ToggleRow("Понижать качество при плохой сети", Icons.Default.HighQuality, Pal.blue, Store.automaticQuality) { Store.automaticQuality = it }

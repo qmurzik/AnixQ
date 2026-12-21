@@ -356,7 +356,8 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     private var network = "default"
-    private fun networkClass(): String {
+    var sampling: Int? = null
+    internal fun networkClass(): String {
         val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork) ?: return "unknown"
         val bearer = when {

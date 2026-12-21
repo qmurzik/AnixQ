@@ -104,7 +104,7 @@ private fun CinemaFeature(title: Title, art: String?, onOpen: () -> Unit) {
     ) {
         CinemaArt(art, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = .06f), Color.Transparent, Color(0xF5111511)))))
+            listOf(Color.Black.copy(alpha = .06f), Color.Transparent, ru.qmods.anixq.mobile.ui.posterTone(art).copy(alpha = .96f)))))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(19.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CinemaLabel(title.meta, color = Film.ticket)

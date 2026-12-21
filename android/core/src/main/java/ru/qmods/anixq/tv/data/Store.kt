@@ -58,12 +58,31 @@ object Store {
         set(value) { prefs.edit().putString("catalog.default", value).apply(); bump() }
 
     // Settings
+    var waitDub: Boolean
+        get() = prefs.getBoolean("waitDub", false)
+        set(v) { prefs.edit().putBoolean("waitDub", v).apply(); bump() }
+    var waitHD: Boolean
+        get() = prefs.getBoolean("waitHD", false)
+        set(v) { prefs.edit().putBoolean("waitHD", v).apply(); bump() }
+    var syncPlayer: Boolean
+        get() = prefs.getBoolean("syncPlayer", false)
+        set(v) {
+            prefs.edit().putBoolean("syncPlayer", v).apply()
+            if (v) playerChanged() else bump()
+        }
+    private fun playerChanged() {
+        if (!syncPlayer) { bump(); return }
+        val state = JSONObject().put("at", now()).put("autoNext", autoNext).put("autoSkip", autoSkipOpening)
+            .put("automaticQuality", automaticQuality).put("tapSecs", doubleTapSeconds)
+        prefs.edit().putString("playerSyncState", state.toString()).apply()
+        changed()
+    }
     var autoSkipOpening: Boolean
         get() = prefs.getBoolean("autoSkip", false)
-        set(v) { prefs.edit().putBoolean("autoSkip", v).apply(); bump() }
+        set(v) { prefs.edit().putBoolean("autoSkip", v).apply(); playerChanged() }
     var autoNext: Boolean
         get() = prefs.getBoolean("autoNext", true)
-        set(v) { prefs.edit().putBoolean("autoNext", v).apply(); bump() }
+        set(v) { prefs.edit().putBoolean("autoNext", v).apply(); playerChanged() }
     var preferredQuality: Int
         get() = prefs.getInt("quality", 1080)
         set(v) { prefs.edit().putInt("quality", v).apply(); bump() }
@@ -71,7 +90,7 @@ object Store {
     /** Opt in to lowering resolution after repeated sustained stalls. Mirrors still recover when off. */
     var automaticQuality: Boolean
         get() = prefs.getBoolean("automaticQuality", false)
-        set(v) { prefs.edit().putBoolean("automaticQuality", v).apply(); bump() }
+        set(v) { prefs.edit().putBoolean("automaticQuality", v).apply(); playerChanged() }
 
     // Accounts (TV storage is private to the app)
     var yummyApplicationToken: String?
@@ -216,7 +235,7 @@ object Store {
         set(v) { prefs.edit().putBoolean("gestureLevels", v).apply(); bump() }
     var doubleTapSeconds: Int
         get() = prefs.getInt("tapSecs", 10)
-        set(v) { prefs.edit().putInt("tapSecs", v).apply(); bump() }
+        set(v) { prefs.edit().putInt("tapSecs", v).apply(); playerChanged() }
     fun limitMetered(catalog: String) = prefs.getBoolean("metered.$catalog", false)
     fun limitMetered(catalog: String, enabled: Boolean) { prefs.edit().putBoolean("metered.$catalog", enabled).apply(); bump() }
     var gestureSeek: Boolean
@@ -585,7 +604,9 @@ object Store {
         return JSONObject().put("v", 1).put("device", deviceName).put("updated", 0)
             .put("titles", titles).put("progress", progress).put("watched", w).put("bookmarks", b)
             .put("hidden", JSONObject().apply { hiddenHistory.forEach { (id, at) -> put(id.toString(), at) } })
-            .put("prefs", JSONObject().put("dubs", JSONArray(dubs)).put("at", dubsAt))
+            .put("prefs", JSONObject().put("dubs", JSONArray(dubs)).put("at", dubsAt).apply {
+                prefs.getString("playerSyncState", null)?.let { put("player", JSONObject(it)) }
+            })
             .apply { if (remoteChannel.isNotEmpty()) put("remote", JSONObject().put("channel", remoteChannel).put("key", remoteKey).put("at", remoteAt)) }
     }
 
@@ -657,6 +678,21 @@ object Store {
         }
         d.optJSONObject("prefs")?.let { p ->
             val at = p.optDouble("at", 0.0)
+            p.optJSONObject("player")?.let { state ->
+                val local = prefs.getString("playerSyncState", null)?.let { JSONObject(it).optDouble("at", 0.0) } ?: 0.0
+                val time = state.optDouble("at", 0.0)
+                val tap = state.optInt("tapSecs")
+                val flags = listOf("autoNext","autoSkip","automaticQuality")
+                if (time > local && time <= now()+300 && tap in listOf(5,10,15,30) && flags.all { state.opt(it) is Boolean }) {
+                    val editor = prefs.edit().putString("playerSyncState", state.toString())
+                    if (syncPlayer) {
+                        flags.forEach { editor.putBoolean(it, state.getBoolean(it)) }
+                        editor.putInt("tapSecs", tap)
+                    }
+                    editor.apply()
+                    changed = true
+                }
+            }
             if (at > dubsAt) { dubs = p.optJSONArray("dubs")?.strings() ?: dubs; dubsAt = at; changed = true }
         }
         d.optJSONObject("remote")?.let { r ->

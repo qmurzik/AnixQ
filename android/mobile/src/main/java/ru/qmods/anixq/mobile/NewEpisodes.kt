@@ -1,5 +1,8 @@
 package ru.qmods.anixq.mobile
 
+import ru.qmods.anixq.tv.data.sources.AnimeSources
+import ru.qmods.anixq.tv.data.sources.qualityHeight
+import ru.qmods.anixq.tv.data.Profiles
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -60,14 +63,32 @@ object NewEpisodes {
 
     suspend fun check(context: Context) {
         val prefs = context.getSharedPreferences("episodes-known", Context.MODE_PRIVATE)
+        val profile = Profiles.current.value?.id
+        var checks = 6
         for (t in candidates()) {
-            val eps = runCatching { Api.episodes(t.slug) }.getOrNull() ?: continue
+            if (Profiles.current.value?.id != profile) return
+            val eps = try { AnimeSources.episodes(t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { continue }
+            if (eps.isEmpty() || profile != Profiles.current.value?.id) continue
             val key = "${ru.qmods.anixq.tv.data.Profiles.current.value?.id}:t${t.id}"
             val known = prefs.getInt(key, -1)
-            prefs.edit().putInt(key, eps.size).apply()
-            // First look at a title only records the count (no "new" spam for old episodes).
-            if (known < 0 || eps.size <= known) continue
+            if (known < 0) { prefs.edit().putInt(key, eps.size).apply(); continue }
+            if (eps.size <= known) continue
             val last = eps.last()
+            val dub = Store.waitDub && Store.hasPlaybackChoice(t)
+            if (dub || Store.waitHD) {
+                if (checks-- <= 0) continue
+                val ready = try {
+                    kotlinx.coroutines.withTimeoutOrNull(12000) {
+                        val players = AnimeSources.players(t, last).filter(AnimeSources::supported)
+                        val selected = if (dub) listOfNotNull(Store.playbackChoice(t, players)) else players
+                        selected.any { player ->
+                            !Store.waitHD || player.hrefs.keys.any { qualityHeight(it) in 1080..8640 }
+                        }
+                    } == true
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+                if (!ready || profile != Profiles.current.value?.id) continue
+            }
+            prefs.edit().putInt(key, eps.size).apply()
             notify(context, t, if (eps.size - known == 1) "Вышла серия ${last.number}" else "Вышли серии ${eps[known].number}–${last.number}")
         }
     }

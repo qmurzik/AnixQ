@@ -203,7 +203,7 @@ private fun Hero(nav: Nav, items: List<Pair<Title, String>>) {
                 Img(bg, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.35f), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
-                    0.8f to Pal.bg.copy(alpha = 0.85f), 1f to Pal.bg)))
+                    0.8f to posterTone(bg).copy(alpha = 0.85f), 1f to Pal.bg)))
                 Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("ОНГОИНГ НЕДЕЛИ", fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp, color = Color.White,
                         modifier = Modifier.clip(CircleShape).background(Pal.pink.copy(alpha = 0.9f)).padding(horizontal = 10.dp, vertical = 4.dp))

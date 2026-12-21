@@ -328,7 +328,12 @@ object Api {
     @Volatile private var servers: List<String>? = null
     private val ranked = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<String>>>()
 
+    private val mirrorStats = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun mirrorReport(network: String) = mirrorStats.entries.filter { it.key.startsWith("$network/") }
+        .sortedBy { it.key }.joinToString("\n") { "${it.key.substringAfter('/')} · ${it.value}" }
+
     fun failedMirror(network: String, server: String) {
+        mirrorStats["$network/${android.net.Uri.parse(server).host}"] = "ошибка потока"
         val current = ranked[network] ?: return
         if (server in current.second) ranked.replace(network, current,
             System.currentTimeMillis() to (current.second.filterNot { it == server } + server))
@@ -354,6 +359,7 @@ object Api {
         val answers = Channel<String?>(all.size)
         val probes = all.map { server ->
             launch {
+                val start = System.nanoTime()
                 val ok = try {
                     http.newCall(Request.Builder().url(videoUrl(server, href)).header("Range", "bytes=0-65535")
                         .header("Referer", "$SITE/").build()).awaitResult { response ->
@@ -363,6 +369,8 @@ object Api {
                                 response.body?.source()?.request(4096) == true
                         }
                 } catch (e: java.io.IOException) { false }
+                val ms = (System.nanoTime() - start) / 1_000_000
+                mirrorStats["$network/${android.net.Uri.parse(server).host}"] = if (ok) "4 КБ за $ms мс" else "нет видео · $ms мс"
                 answers.send(server.takeIf { ok })
             }
         }

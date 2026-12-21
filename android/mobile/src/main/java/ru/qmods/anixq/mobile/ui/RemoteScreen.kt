@@ -85,6 +85,7 @@ fun RemoteScreen(nav: Nav) {
         androidx.compose.material3.TextButton({ scanWindowsRemote(view.context) }) {
             Text("Подключить пульт Windows по QR", color = Pal.pink)
         }
+        PhonePeers(nav)
         if (Store.remoteChannel.isEmpty()) {
             Centered {
                 Text("Включите синхронизацию: Медиатека → Настройки → «Войти через GitHub» (тот же аккаунт, что на ТВ) или «Взять вход с телевизора». Пульт найдёт ТВ сам.",

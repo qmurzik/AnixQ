@@ -272,6 +272,7 @@ fun ContinueCard(e: WatchEntry, modifier: Modifier = Modifier, width: Int = 260,
             .border(0.5.dp, Pal.stroke, RoundedCornerShape(14.dp))
             .pressable(onLongClick = onRemove?.let { { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }, onClick = onPlay)) {
             Img(e.title.poster, Modifier.fillMaxSize())
+            LocalPreview(e, Modifier.matchParentSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
             Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f))
                 .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {

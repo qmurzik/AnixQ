@@ -893,6 +893,7 @@ private fun TuneContent(m: PlayerModel, context: Context) {
             var cap by remember(m.catalog) { mutableStateOf(Store.limitMetered(m.catalog)) }
             SwitchRow("До 720p при старте · тарифная сеть · ${m.catalog}", cap) { cap = it; Store.limitMetered(m.catalog, it) }
         }
+        item { Text(m.streamInfo(), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp)) }
         item { Text("Картинка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

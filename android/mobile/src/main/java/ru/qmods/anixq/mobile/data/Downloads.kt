@@ -48,6 +48,7 @@ object Downloads {
         val headers: Map<String, String> = emptyMap(),
         val mimeType: String? = null,
         val automatic: Boolean = false,
+        val mirrors: List<String> = emptyList(),
     ) {
         val key get() = episode.id
     }
@@ -159,11 +160,10 @@ object Downloads {
                         val href = p.hrefs.getValue(q)
                         val mimeType = p.mimeTypes[q]
                         val direct = href.startsWith("http")
-                        val downloadUrl = if (direct) href else {
-                            val server = Api.rankServers(href).firstOrNull()
-                            if (server == null) { missing++; continue }
-                            Api.videoUrl(server, href)
-                        }
+                        val urls = if (direct) listOf(href) else Api.rankServers(href, "downloads")
+                            .map { Api.videoUrl(it, href) }.distinct()
+                        if (urls.isEmpty()) { missing++; continue }
+                        val downloadUrl = urls.first()
                         val previous = items.value[ep.id]?.takeIf { it.state == State.FAILED }
                         val reusable = previous?.takeIf { it.mediaUrl == downloadUrl && it.team.id == p.team.id && it.mimeType == mimeType }
                         if (previous != null && reusable == null) remove(ep.id)
@@ -188,7 +188,8 @@ object Downloads {
                             .setDestinationUri(Uri.fromFile(file))
                             .setAllowedOverMetered(!automatic && !unmeteredOnly)
                         val id = dm.enqueue(req)
-                        put(Item(title, ep, p.team, q, file.path, id, p.segments, source = p.source, automatic = automatic))
+                        put(Item(title, ep, p.team, q, file.path, id, p.segments, source = p.source, automatic = automatic,
+                            mirrors = urls.drop(1).take(2)))
                         added++
                     } catch (e: CancellationException) {
                         throw e
@@ -297,6 +298,26 @@ object Downloads {
         }
     }
 
+    private fun retryMirror(entry: Item): Boolean {
+        val url = entry.mirrors.firstOrNull() ?: return false
+        if (item(entry.key)?.systemId != entry.systemId || entry.source != "animelib") return false
+        val req = DownloadManager.Request(Uri.parse(url))
+            .addRequestHeader("Referer", Api.SITE + "/").addRequestHeader("Origin", Api.SITE)
+            .setTitle("${entry.title.title} — серия ${entry.episode.number}")
+            .setDescription("AnixQ · запасной сервер · ${entry.team.name}")
+            .setDestinationUri(Uri.fromFile(File(entry.file)))
+            .setAllowedOverMetered(!entry.automatic && !unmeteredOnly)
+        dm.remove(entry.systemId)
+        File(entry.file).delete()
+        val id = dm.enqueue(req)
+        items.update { all ->
+            if (all[entry.key]?.systemId != entry.systemId) all else all + (entry.key to entry.copy(
+                systemId = id, mirrors = entry.mirrors.drop(1), state = State.QUEUED, progress = 0f, bytes = 0))
+        }
+        if (item(entry.key)?.systemId != id) dm.remove(id)
+        return true
+    }
+
     /** Progress from the system download manager while something is downloading. */
     private fun watch() {
         if (!watching.compareAndSet(false, true)) return
@@ -317,6 +338,11 @@ object Downloads {
                                 DownloadManager.STATUS_RUNNING -> State.RUNNING
                                 else -> State.QUEUED
                             }
+                            if (st == State.FAILED && it.mirrors.isNotEmpty()) {
+                                val reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                if ((reason in 400..599 || reason == DownloadManager.ERROR_HTTP_DATA_ERROR ||
+                                    reason == DownloadManager.ERROR_CANNOT_RESUME) && runCatching { retryMirror(it) }.getOrDefault(false)) return@use
+                            }
                             update(it.copy(state = st, bytes = if (st == State.DONE) File(it.file).length() else done,
                                 progress = if (total > 0) done.toFloat() / total else 0f))
                         }
@@ -336,7 +362,7 @@ object Downloads {
     private fun save(durable: Boolean = false) {
         val a = JSONArray()
         items.value.values.forEach { i ->
-            a.put(JSONObject().put("title", i.title.toSync()).put("source", i.source).put("automatic", i.automatic)
+            a.put(JSONObject().put("title", i.title.toSync()).put("source", i.source).put("automatic", i.automatic).put("mirrors", JSONArray(i.mirrors))
                 .put("ep", JSONObject().put("id", i.episode.id).put("n", i.episode.number).put("name", i.episode.name ?: "").put("i", i.episode.index))
                 .put("team", JSONObject().put("id", i.team.id).put("name", i.team.name).put("subs", i.team.isSubtitles))
                 .put("headers", JSONObject(i.headers)).put("progress", i.progress.toDouble())
@@ -369,7 +395,8 @@ object Downloads {
                     (0 until seg.length()).map { j -> seg.getJSONObject(j).let { s -> Segment(s.getString("k"), s.getDouble("f"), s.getDouble("t")) } },
                     State.valueOf(x.getString("state")), if (x.getString("state") == "DONE") 1f else x.optDouble("progress", 0.0).toFloat(),
                     x.optLong("bytes"), x.optString("source", "animelib"), x.optString("mediaUrl").takeIf(String::isNotBlank),
-                    x.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith(h::getString) }.orEmpty(), x.optString("mimeType").takeIf(String::isNotBlank), x.optBoolean("automatic"))
+                    x.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith(h::getString) }.orEmpty(), x.optString("mimeType").takeIf(String::isNotBlank), x.optBoolean("automatic"),
+                    x.optJSONArray("mirrors")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty())
             }.map { item ->
                 if (item.mediaUrl != null && item.state == State.RUNNING) item.copy(state = State.QUEUED) else item
             }.associateBy { it.key }

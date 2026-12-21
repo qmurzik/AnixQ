@@ -132,7 +132,10 @@ private fun CinemaShelf(label: String, titles: List<Title>, nav: Nav, onAll: () 
 private fun CinemaWatch(entry: WatchEntry, onOpen: () -> Unit, onPlay: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp))
         .background(Film.panel).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        CinemaArt(entry.title.thumb, Modifier.size(51.dp, 68.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen))
+        Box(Modifier.size(70.dp, 68.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen)) {
+            CinemaArt(entry.title.thumb, Modifier.matchParentSize())
+            ru.qmods.anixq.mobile.ui.LocalPreview(entry, Modifier.matchParentSize())
+        }
         Column(Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(entry.title.title, color = Film.paper, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             CinemaLabel("Серия ${entry.ep} · ${fmt(entry.pos)}")

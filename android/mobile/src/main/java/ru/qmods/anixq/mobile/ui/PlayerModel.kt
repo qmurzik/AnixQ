@@ -144,6 +144,12 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     private var autoAdvancedEpisode: Int? = null
     private val recovery = StallRecovery()
     private var currentUrl: String? = null
+    fun streamInfo(): String = buildString {
+        appendLine("Серия ${episode?.number} · ${player?.team?.name.orEmpty()}")
+        appendLine(listOfNotNull(player?.source, player?.balancer, quality, network).joinToString(" · "))
+        currentUrl?.let { android.net.Uri.parse(it).host }?.let { appendLine(it) }
+        if (servers.any { it.isNotBlank() }) append(Api.mirrorReport(network))
+    }.trim()
     /** What the scrubber's frame previews read: the file being played (progressive video only, not HLS). */
     val previewSource: Pair<String, Map<String, String>>? get() = currentUrl?.takeIf { native && !it.substringBefore('?').endsWith(".m3u8") }?.let { it to (player?.headers ?: emptyMap()) }
 

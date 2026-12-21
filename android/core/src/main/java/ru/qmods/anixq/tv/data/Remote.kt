@@ -64,6 +64,13 @@ object Remote {
     private val stateTopic get() = "anixq/rc/${Store.remoteChannel}/state"
     /** Live progress between devices (retained per device, so a device coming online gets the latest at once). */
     private val livePrefix get() = "anixq/rc/${Store.remoteChannel}/live/"
+    private val mobileTopic get() = "anixq/rc/${Store.remoteChannel}/phones"
+    val phoneMessages = kotlinx.coroutines.flow.MutableSharedFlow<JSONObject>(extraBufferCapacity = 16)
+    fun sendPhone(doc: JSONObject): Boolean {
+        if (isTv || !connected || Store.remoteChannel.isBlank()) return false
+        doc.put("sender", Store.deviceId).put("sent", System.currentTimeMillis())
+        return ws?.send(Mqtt.publish(mobileTopic, seal(doc).toByteArray(), retain = false).toByteString()) == true
+    }
     private val myLiveTopic get() = livePrefix + Store.deviceId
 
     fun start(context: Context) {
@@ -79,7 +86,7 @@ object Remote {
     /** Channel changed (adopted from another device): reconnect on the new topics. */
     fun restart() { if (wanted) { val c = app; stop(); c?.let { start(it) } } }
 
-    fun stop() { wanted = false; pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
+    fun stop() { wanted = false; tvState.value = null; pendingLive = null; pendingCmds.clear(); pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
 
     private fun connect() {
         val req = Request.Builder().url("wss://public.cloud.shiftr.io").header("Sec-WebSocket-Protocol", "mqtt").build()
@@ -88,12 +95,14 @@ object Remote {
                 webSocket.send(Mqtt.connect((if (isTv) "anixq-tvrc-" else "anixq-andrc-") + Store.remoteChannel.take(8) + "-" + (1000..9999).random(), "public", "public").toByteString())
             }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (webSocket !== ws) return
                 Mqtt.parse(bytes.toByteArray()) { type, body ->
                     when (type) {
                         2 -> {
                             connected = true; online.value = true
                             webSocket.send(Mqtt.subscribe(if (isTv) cmdTopic else stateTopic).toByteString())
                             webSocket.send(Mqtt.subscribe(livePrefix + "#").toByteString())
+                            if (!isTv) webSocket.send(Mqtt.subscribe(mobileTopic).toByteString())
                             pendingLive?.let { publishLiveNow(it) }
                             pinger?.cancel()
                             pinger = scope.launch { while (isActive && connected) { delay(15_000); webSocket.send(byteArrayOf(0xC0.toByte(), 0).toByteString()) } }
@@ -102,15 +111,21 @@ object Remote {
                         3 -> {
                             val (t, payload) = Mqtt.publishBody(body)
                             if (isTv && t == cmdTopic && payload.isNotEmpty()) open(String(payload))?.let { handle(it) }
+                            else if (!isTv && t == mobileTopic && payload.size in 1..8192) {
+                                open(String(payload))?.takeIf {
+                                    it.optString("sender") != Store.deviceId &&
+                                        it.optLong("sent") in (System.currentTimeMillis()-45000)..(System.currentTimeMillis()+45000)
+                                }?.let { phoneMessages.tryEmit(it) }
+                            }
                             else if (!isTv && t == stateTopic) tvState.value = if (payload.isEmpty()) null else open(String(payload))
                             else if (t.startsWith(livePrefix) && t != myLiveTopic && payload.isNotEmpty())
-                                open(String(payload))?.let { doc -> scope.launch(Dispatchers.Main) { Store.importSync(doc) } }
+                                open(String(payload))?.let { doc -> scope.launch(Dispatchers.Main) { if (webSocket === ws) Store.importSync(doc) } }
                         }
                     }
                 }
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = dropped()
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped()
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { if (webSocket === ws) dropped() }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (webSocket === ws) dropped() }
         })
     }
 

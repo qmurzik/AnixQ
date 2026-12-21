@@ -53,6 +53,9 @@ class ContinueWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             v.setOnClickPendingIntent(R.id.root, tap)
             v.setOnClickPendingIntent(R.id.play, tap)
+            if (e != null) v.setOnClickPendingIntent(R.id.cover, PendingIntent.getActivity(context, 8,
+                Intent(Intent.ACTION_VIEW, Uri.parse("anixq://title/").buildUpon().appendPath(e.title.slug).build(), context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             if (e == null) {
                 v.setTextViewText(R.id.title, "Что посмотрим?")
                 v.setTextViewText(R.id.sub, "Начните серию — она появится здесь")

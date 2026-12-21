@@ -183,7 +183,9 @@ object Sync {
         val gist = Store.gistId ?: return@withLock
         if (System.currentTimeMillis() < backoffUntil) return@withLock
         try {
+            val profile = Profiles.current.value?.id
             val (code, text, tag) = raw("GET", "/gists/$gist", etag = etag)
+            if (profile != Profiles.current.value?.id || Store.gistId != gist) return@withLock
             if (code == 404) { Store.setGithub(Store.githubToken, null); findOrCreateGist(); return@withLock }
             if (code == 200) {
                 val file = JSONObject(text).optJSONObject("files")?.optJSONObject(FILE)
@@ -193,7 +195,9 @@ object Sync {
                 }
                 // Parse the (possibly large) document off the main thread; only the merge runs there.
                 val parsed = content.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (parsed != null) withContext(Dispatchers.Main) {
+                require(parsed != null && parsed.optInt("v") == 1) { "Неизвестный формат истории" }
+                withContext(Dispatchers.Main) {
+                    if (profile != Profiles.current.value?.id || Store.gistId != gist) return@withContext
                     if (Store.importSync(parsed)) {
                         // Show what you watched on the phone in the TV home screen's "Continue" row too.
                         Store.continueList.take(4).forEach { e ->
@@ -203,6 +207,7 @@ object Sync {
                 }
                 etag = tag
             }
+            if (profile != Profiles.current.value?.id || Store.gistId != gist) return@withLock
             // First sync on this TV: create the phone-remote channel if the gist has none yet.
             withContext(Dispatchers.Main) { if (Store.remoteChannel.isEmpty()) Store.ensureRemote(); Remote.ensureConnected() }
             // Nothing changed here since the last push: skip building the whole document (it ran every 10 s on the UI thread).
@@ -210,7 +215,11 @@ object Sync {
                 lastSync.value = System.currentTimeMillis(); lastPull = System.currentTimeMillis(); status.value = "Синхронизировано"
                 return@withLock
             }
-            val doc = withContext(Dispatchers.Main) { Store.dirty = false; Store.exportSync() }
+            val doc = withContext(Dispatchers.Main) {
+                if (profile != Profiles.current.value?.id || Store.gistId != gist) return@withContext null
+                Store.dirty = false
+                Store.exportSync()
+            } ?: return@withLock
             val hash = sha(doc.toString())
             if (hash != lastHash) {
                 doc.put("updated", System.currentTimeMillis() / 1000.0)
@@ -224,6 +233,7 @@ object Sync {
             strikes = 0
             status.value = "Синхронизировано"
         } catch (e: Exception) {
+            Store.dirty = true
             if (e.message == "GitHub 403" || e.message == "GitHub 429") {
                 // Wait as long as GitHub asks (Retry-After / reset time), doubling on repeats, up to an hour.
                 strikes = (strikes + 1).coerceAtMost(6)

@@ -101,19 +101,39 @@ fun RoomPanel(onClose: () -> Unit) {
                         .putExtra(Intent.EXTRA_TEXT, "Смотрим вместе в AnixQ: ${Room.link(rid)}"), null))
                 }) { Icon(Icons.Default.Share, "Позвать", tint = Pal.text) }
             }
+            TextButton(onClick={
+                val voice=java.util.UUID.nameUUIDFromBytes("AnixQ-voice-$rid".toByteArray())
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://meet.jit.si/AnixQ-$voice#config.startWithVideoMuted=true"))) }
+                    .onFailure { android.widget.Toast.makeText(context,"Не удалось открыть голосовую комнату",0).show() }
+            }) { Text("Открыть голосовую комнату в Jitsi") }
             Text(if (people.isEmpty()) "Ждём друзей…" else "В комнате: " + people.values.joinToString { it.first }, fontSize = 13.sp,
                 color = if (people.isEmpty()) Pal.muted else Pal.green, modifier = Modifier.padding(vertical = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 emojis.forEach { e -> Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Room.react(e) }.padding(4.dp)) }
             }
+            val poll by Room.poll.collectAsState()
+            if(text.split('|').map { it.trim() }.filter { it.isNotBlank() }.distinct().size>=2)
+                TextButton({ Room.ask(text.split('|')); text="" }) { Text("Начать голосование") }
             LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp), reverseLayout = true) {
+                item {
+                    poll?.let { p ->
+                        Column {
+                            Text(p.question,color=Pal.pink)
+                            p.options.take(4).forEachIndexed { index, name ->
+                                TextButton(enabled=!p.closed,onClick={ Room.vote(index) }) {
+                                    Text("${p.votes.values.count { it==index }}  ·  ${name.take(50)}")
+                                }
+                            }
+                        }
+                    }
+                }
                 items(chat.reversed()) { l ->
                     Text(buildString { append(l.name); append(": "); append(l.text) }, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp))
                 }
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pal.cardHi).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    if (text.isEmpty()) Text("Сообщение", color = Pal.muted, fontSize = 15.sp)
+                    if (text.isEmpty()) Text("Сообщение или выбор А | Б", color = Pal.muted, fontSize = 15.sp)
                     BasicTextField(text, { text = it }, singleLine = true, textStyle = TextStyle(color = Pal.text, fontSize = 15.sp),
                         cursorBrush = SolidColor(Pal.pink), modifier = Modifier.fillMaxWidth())
                 }

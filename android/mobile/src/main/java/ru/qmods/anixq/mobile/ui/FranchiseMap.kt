@@ -46,17 +46,26 @@ fun FranchiseMapScreen(nav: Nav, route: FranchiseMapRoute) {
     // What you've done with each part (matched by the Shikimori id of titles in your library).
     val status = remember(version) {
         val m = HashMap<Int, String>()
-        Store.history.forEach { e -> e.title.shikiId?.let { m[it] = if (e.progress > .92) "done" else "watching" } }
+        Store.history.forEach { e -> e.title.shikiId?.let { m[it] = if (e.progress > .92 && e.title.episodeCount==e.ep.toIntOrNull() && e.title.episodeCount!=null) "done" else "watching" } }
         Bookmark.entries.forEach { b -> Store.titles(b).forEach { t -> t.shikiId?.let { id ->
-            m[id] = when (b) { Bookmark.COMPLETED, Bookmark.FAVORITE -> "done"; Bookmark.WATCHING, Bookmark.REWATCHING -> m[id] ?: "watching"; Bookmark.PLANNED -> m[id] ?: "planned"; else -> m[id] ?: "dropped" }
+            m[id] = when (b) { Bookmark.COMPLETED -> "done"; Bookmark.FAVORITE -> m[id] ?: "planned"; Bookmark.WATCHING, Bookmark.REWATCHING -> m[id] ?: "watching"; Bookmark.PLANNED -> m[id] ?: "planned"; else -> m[id] ?: "dropped" }
         } } }
         m
     }
     Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
         TopBar("Карта франшизы", { nav.pop() })
         Text(route.name, color = Pal.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val list = nodes
+        var mainOnly by remember { mutableStateOf(false) }
+        var pendingOnly by remember { mutableStateOf(false) }
+        val list = nodes?.filter { (!mainOnly || it.isMain) && (!pendingOnly || status[it.shikiId]!="done") }
         if (list == null) { Loading(); return@Column }
+        Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(if(mainOnly) "Основная линия ✓" else "Основная линия",color=Pal.pink,
+                modifier=Modifier.pressable { mainOnly=!mainOnly }.padding(vertical=10.dp))
+            Text(if(pendingOnly) "Осталось ✓" else "Осталось",color=Pal.pink,
+                modifier=Modifier.pressable { pendingOnly=!pendingOnly }.padding(vertical=10.dp))
+        }
+        if (list.isEmpty() && (mainOnly || pendingOnly)) { Hint("Нет частей по выбранным фильтрам"); return@Column }
         if (list.isEmpty()) { EmptyState(androidx.compose.material.icons.Icons.Default.Movie, "У этого тайтла нет других частей"); return@Column }
         val done = list.count { status[it.shikiId] == "done" }
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

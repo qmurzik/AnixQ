@@ -1,5 +1,8 @@
 package ru.qmods.anixq.mobile
 
+import ru.qmods.anixq.tv.data.sources.AnimeSources
+import ru.qmods.anixq.tv.data.sources.qualityHeight
+import ru.qmods.anixq.tv.data.Profiles
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -35,6 +38,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         Store.devicePrefix = "and"; Store.deviceName = "Android"
         Store.init(ctx)
         PlaybackHistory.init(ctx)
+        ru.qmods.anixq.mobile.data.Downloads.init(ctx)
         ContinueWidget.refresh(ctx)
         NewEpisodes.check(ctx)
         return Result.success()
@@ -60,14 +64,59 @@ object NewEpisodes {
 
     suspend fun check(context: Context) {
         val prefs = context.getSharedPreferences("episodes-known", Context.MODE_PRIVATE)
-        for (t in candidates()) {
-            val eps = runCatching { Api.episodes(t.slug) }.getOrNull() ?: continue
-            val key = "t${t.id}"
+        val profile = Profiles.current.value?.id
+        var checks = 6
+        val candidates = candidates()
+        val media=ru.qmods.anixq.mobile.ui.mediaPrefs(context)
+        val now=java.util.Calendar.getInstance()
+        val hour=now.get(java.util.Calendar.HOUR_OF_DAY)
+        val evening=media.getBoolean("evening",false) && hour in 12..21 &&
+            media.getLong("eveningAt",0)<System.currentTimeMillis()-18*3600_000L &&
+            context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered==false &&
+            ru.qmods.anixq.mobile.data.Downloads.smart
+        val usual = if(evening) PlaybackHistory.continueEntries().filter { entry ->
+            val time=java.util.Calendar.getInstance().apply { timeInMillis=(entry.at*1000).toLong() }
+            time.get(java.util.Calendar.HOUR_OF_DAY)>=17 && entry.at*1000>System.currentTimeMillis()-7*86400_000L
+        }.firstOrNull() else null
+        val cursor = prefs.getInt("cursor:$profile",0).coerceIn(0,candidates.size)
+        prefs.edit().putInt("cursor:$profile",(cursor+6) % maxOf(candidates.size,1)).apply()
+        for (t in candidates.drop(cursor) + candidates.take(cursor)) {
+            if (Profiles.current.value?.id != profile) return
+            val eps = try { AnimeSources.episodes(t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { continue }
+            if (eps.isEmpty() || profile != Profiles.current.value?.id) continue
+            val key = "${ru.qmods.anixq.tv.data.Profiles.current.value?.id}:t${t.id}"
+            if(usual!=null && usual.title.slug==t.slug) {
+                val next=ru.qmods.anixq.mobile.data.HomeDownloads.nextEpisodes(usual,eps) {
+                    Store.isWatched(t,it.number) || ru.qmods.anixq.mobile.data.Downloads.item(it.id)!=null
+                }
+                if(next.isNotEmpty()) {
+                    ru.qmods.anixq.mobile.data.Downloads.enqueue(t,eps,next,usual.teamId,true) {}
+                    media.edit().putLong("eveningAt",System.currentTimeMillis()).apply()
+                }
+            }
             val known = prefs.getInt(key, -1)
-            prefs.edit().putInt(key, eps.size).apply()
-            // First look at a title only records the count (no "new" spam for old episodes).
-            if (known < 0 || eps.size <= known) continue
+            if (known < 0) { prefs.edit().putInt(key, eps.size).apply(); continue }
+            if (eps.size <= known) continue
             val last = eps.last()
+            val dub = Store.waitDub && Store.hasPlaybackChoice(t)
+            if (dub || Store.waitHD) {
+                if (checks-- <= 0) continue
+                val ready = try {
+                    kotlinx.coroutines.withTimeoutOrNull(12000) {
+                        val players = AnimeSources.players(t, last).filter(AnimeSources::supported)
+                        val selected = if (dub) listOfNotNull(Store.playbackChoice(t, players)) else players
+                        selected.any { player ->
+                            !Store.waitHD || player.hrefs.keys.any { qualityHeight(it) in 1080..8640 }
+                        }
+                    } == true
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+                if (profile != Profiles.current.value?.id) return
+                if (!ready) {
+                    prefs.edit().putString("waiting:$key",last.number).apply()
+                    continue
+                }
+            }
+            prefs.edit().remove("waiting:$key").putInt(key, eps.size).apply()
             notify(context, t, if (eps.size - known == 1) "Вышла серия ${last.number}" else "Вышли серии ${eps[known].number}–${last.number}")
         }
     }

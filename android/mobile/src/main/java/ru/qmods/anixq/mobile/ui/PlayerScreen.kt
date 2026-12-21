@@ -111,6 +111,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -119,6 +120,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -185,6 +188,8 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
     var fill by remember { mutableStateOf(false) }
     val roomId by ru.qmods.anixq.tv.data.Room.roomId.collectAsState()
     fun touched() { lastTouch = System.currentTimeMillis() }
+    val browseOrientation = if (activity.resources.configuration.smallestScreenWidthDp >= 600)
+        ActivityInfo.SCREEN_ORIENTATION_USER else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
     fun orientation(o: Int) { activity.requestedOrientation = o }
 
     DisposableEffect(m) {
@@ -206,7 +211,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
         if (minimized) m.saveProgress(force = true)
         if (!Pip.videoOnly) {
             orientation(when {
-                minimized -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                minimized -> browseOrientation
                 Store.playerFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             })
@@ -217,7 +222,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
                 isAppearanceLightStatusBars = Looks.light
                 isAppearanceLightNavigationBars = Looks.light
             }
-            if (!Pip.videoOnly) orientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT)
+            if (!Pip.videoOnly) orientation(browseOrientation)
             activity.window.attributes = activity.window.attributes.apply { screenBrightness = -1f }
         }
     }
@@ -431,10 +436,24 @@ private fun VideoArea(
             (activity as? ru.qmods.anixq.mobile.MainActivity)?.setPlayerPipBounds(rect)
         }
     }) {
-        m.exo?.let { e -> if (m.native) AndroidView(factory = { e.view }, modifier = Modifier.fillMaxSize()) }
+        val autoScale=if(m.native && m.smartZoom && land && !minimized && !Pip.videoOnly) zoomFor(m) else 1f
+        m.exo?.let { e -> if (m.native) Box(Modifier.fillMaxSize().clipToBounds()) {
+            AndroidView(factory = { e.view }, modifier = Modifier.fillMaxSize().scale(autoScale))
+        } }
         m.kodik?.let { k -> if (!m.native) AndroidView(factory = { k.view }, modifier = Modifier.fillMaxSize()) }
         if (Pip.videoOnly || minimized) return@Box
+        if (m.native && !listen && m.ambient) Ambient(m)
         if (!listen) DanmakuLayer(m, Modifier.fillMaxSize())
+        if (!listen && !minimized && m.secondTrack.isNotEmpty()) {
+            val ms = (m.pos * 1000).toLong()
+            val track = m.secondTrack
+            val hit = track.binarySearchBy(ms) { it.from }
+            track.getOrNull(if (hit >= 0) hit else -hit - 2)?.takeIf { ms < it.until }?.let {
+                Text(it.text, color = Color.White, fontSize = (17f * Store.subtitleScale).sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(20.dp).background(Color.Black.copy(alpha = .7f)).padding(5.dp))
+            }
+        }
         if (listen) ListenOverlay(m) { onListen(false) }
 
         // Gestures (the AnimeLib player; Kodik's page has its own).
@@ -448,7 +467,7 @@ private fun VideoArea(
                             if (locked) return@detectTapGestures
                             val left = o.x < w * 0.4f; val right = o.x > w * 0.6f
                             if (!left && !right) { m.toggle(); return@detectTapGestures }
-                            m.seekBy(if (left) -10.0 else 10.0)
+                            m.seekBy(Store.doubleTapSeconds * (if (left) -1.0 else 1.0))
                             ripple = left to ((ripple?.takeIf { it.first == left }?.second ?: 0) + 1); rippleAt = System.currentTimeMillis()
                             touched()
                         },
@@ -501,7 +520,7 @@ private fun VideoArea(
                 .background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(if (left) Icons.Default.Replay10 else Icons.Default.Forward10, null, tint = Color.White, modifier = Modifier.size(34.dp))
-                    Text("${n * 10} с", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("${n * Store.doubleTapSeconds} с", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
@@ -511,6 +530,7 @@ private fun VideoArea(
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!m.failed) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(42.dp))
                 m.message?.let { Text(it, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp, start = 24.dp, end = 24.dp)) }
+                if(m.failed && m.reserve!=null) TextButton({ m.useReserve() }) { Text("Перейти на резерв · ${m.reserve?.source}",color=Color.White) }
                 if (m.failed) TextButton({ m.load(m.index, keepPos = m.pos) }) {
                     Icon(Icons.Default.Refresh, null, tint = Pal.pink); Text(" Повторить", color = Pal.pink)
                 }
@@ -570,6 +590,7 @@ private fun VideoArea(
             Column(Modifier.align(Alignment.BottomEnd).then(if (land) Modifier.safeDrawingPadding() else Modifier)
                 .padding(end = 14.dp, bottom = if (controls) (if (land) 128.dp else 58.dp) else 16.dp), horizontalAlignment = Alignment.End) {
                 when {
+                    m.repeated!=null -> SkipPill("Пропустить повтор") { m.repeated?.let { m.seekFromTimeline(it.to) } }
                     m.inRecap && !m.recapSkipped -> SkipPill("Пропустить пересказ") { m.skipRecap() }
                     m.inOpening && !m.openingSkipped -> SkipPill("Пропустить опенинг") { m.skipOpening() }
                     m.showNext -> SkipPill(if (m.countdown) "Следующая серия · сейчас" else "Серия ${m.episodes.getOrNull(m.index + 1)?.number ?: ""}", Icons.Default.SkipNext) { m.next() }
@@ -695,6 +716,14 @@ internal fun Scrubber(
         if (scrub != null) {
             val x = (wPx * (scrub / dur)).toFloat()
             // Frame of that moment above the finger (YouTube-style), when the source allows it.
+            if (wPx > with(androidx.compose.ui.platform.LocalDensity.current) { 420.dp.toPx() }) {
+                for (offset in listOf(-1,1)) {
+                    val near = scrubThumb(m,(scrub + offset*10).coerceIn(0.0,dur))
+                    if (near != null) androidx.compose.foundation.Image(near,null,modifier=Modifier.offset {
+                        IntOffset((x+(if(offset<0) -184.dp.toPx() else 84.dp.toPx())).toInt(),(-105).dp.roundToPx())
+                    }.size(100.dp,56.dp).clip(RoundedCornerShape(8.dp)))
+                }
+            }
             val thumb = scrubThumb(m, scrub)
             if (thumb != null) androidx.compose.foundation.Image(thumb, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.offset { IntOffset((x - 80.dp.toPx()).toInt().coerceIn(0, (wPx - 160.dp.toPx()).toInt().coerceAtLeast(0)), (-122).dp.roundToPx()) }
@@ -808,8 +837,13 @@ private fun PanelContent(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSu
             val teams = m.dubOptions.groupBy { it.team.id }.values.map { ps -> ps.first().team to ps }
             teams.forEach { (t, ps) ->
                 item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
                     OptionRow(PlaybackLabels.dub(t.name), if (t.isSubtitles) "Субтитры" else null,
                         t.id == m.player?.team?.id) { onClose(); m.setTeam(t.id) }
+                        }
+                        Audition(m, ps.first())
+                    }
                 }
             }
         }
@@ -829,6 +863,7 @@ private fun PanelContent(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSu
             Slider(scale, { scale = it; Store.subtitleScale = it; m.exo?.styleSubtitles(it, Store.subtitleBox) }, valueRange = 0.7f..1.8f,
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pal.pink, inactiveTrackColor = Glass))
             SwitchRow("Тёмная подложка", Store.subtitleBox) { Store.subtitleBox = it; m.exo?.styleSubtitles(Store.subtitleScale, it) }
+            SecondTrackPicker(m, context, onClose)
             TextButton(onPickSubs, Modifier.padding(top = 4.dp)) { Text("Загрузить файл SRT / ASS…", color = Pal.pink) }
         }
         Panel.TUNE -> TuneContent(m, context)
@@ -867,6 +902,30 @@ private fun TuneContent(m: PlayerModel, context: Context) {
     var sound by remember { mutableStateOf(ru.qmods.anixq.tv.ui.SoundMode.current) }
     fun change(n: ru.qmods.anixq.tv.ui.Picture, commit: Boolean) { p = n; m.setPicture(n, commit) }
     LazyColumn(Modifier.padding(horizontal = 18.dp)) {
+        item {
+            var seconds by remember { mutableIntStateOf(Store.doubleTapSeconds) }
+            TextButton({
+                seconds = when(seconds) { 5 -> 10; 10 -> 15; 15 -> 30; else -> 5 }
+                Store.doubleTapSeconds = seconds
+            }) { Text("Двойное касание · $seconds с", color = Pal.pink) }
+            var cap by remember(m.catalog) { mutableStateOf(Store.limitMetered(m.catalog)) }
+            SwitchRow("До 720p при старте · тарифная сеть · ${m.catalog}", cap) { cap = it; Store.limitMetered(m.catalog, it) }
+        }
+        item { SwitchRow("Убирать чёрные полосы в альбомном режиме",m.smartZoom) { m.smartZoom=it } }
+        item { SwitchRow("Фоновая подсветка Ambilight",m.ambient) {
+            m.ambient=it
+            context.getSharedPreferences("ambient",0).edit().putBoolean("enabled",it).apply()
+        } }
+        item {
+            val prefs=remember { mediaPrefs(context) }
+            SwitchRow("Проверять резерв в безлимитной сети",prefs.getBoolean("reserve",false)) {
+                prefs.edit().putBoolean("reserve",it).apply()
+            }
+            TextButton({ m.checkReserve() }) { Text("Проверить другие источники озвучки",color=Pal.pink) }
+            if(m.checks.isNotEmpty()) Text(m.checks,color=Dim,fontSize=13.sp)
+            m.reserve?.let { p -> TextButton({ m.useReserve() }) { Text("Перейти на ${p.source}",color=Pal.pink) } }
+        }
+        item { Text(m.streamInfo(), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp)) }
         item { Text("Картинка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

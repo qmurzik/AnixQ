@@ -134,9 +134,10 @@ class MainActivity : ComponentActivity() {
             ContextCompat.registerReceiver(this, pipControls, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
         }
         // A killed fullscreen task must never reopen the home screen in landscape.
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         Store.init(applicationContext)
+        ru.qmods.anixq.tv.ui.MediaBuffer.start(applicationContext)
         Api.diskDir = cacheDir
         PlaybackHistory.init(applicationContext)
         ContinueWidget.refresh(applicationContext)
@@ -188,6 +189,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var onboarded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(getSharedPreferences("looks", MODE_PRIVATE).getBoolean("onboarded", false) || Sync.isOn || Store.libToken != null) }
                 Root(n)
+                ru.qmods.anixq.mobile.ui.PhoneSession()
                 ru.qmods.anixq.mobile.ui.WindowsPairApproval()
                 if (!onboarded) ru.qmods.anixq.mobile.ui.Onboarding(n) { onboarded = true; getSharedPreferences("looks", MODE_PRIVATE).edit().putBoolean("onboarded", true).apply() }
                 // App lock: the content stays composed (player state), the lock screen covers it.
@@ -200,12 +202,21 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && nav?.top !is PlayerRoute)
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         nav?.let { handle(intent, it) }
     }
 
     /** anixq://pair/… (QR on the TV) and anixq://title/<slug>. */
     private fun handle(i: Intent?, nav: Nav) {
+        if (i?.action == Intent.ACTION_SEND && i.type?.startsWith("image/") == true) {
+            val frame = androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            if (frame?.scheme == "content") {
+                nav.minimizePlayer()
+                nav.sharedFrame = frame
+                nav.push(ru.qmods.anixq.mobile.ui.TraceRoute)
+            }
+            return
+        }
         val u = i?.data ?: return
         when (u.host) {
             "pair" -> { nav.closePlayer(); nav.push(SettingsRoute); PairFlow.run(u.toString(), lifecycleScope) }
@@ -248,7 +259,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (nav?.top !is PlayerRoute && !Pip.inPip)
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         // Back from the browser after authorising on GitHub: finish the sign-in at once.
         Sync.wakeLogin()
     }

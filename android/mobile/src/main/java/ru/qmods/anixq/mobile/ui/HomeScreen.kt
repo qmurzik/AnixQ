@@ -142,6 +142,7 @@ fun HomeScreen(nav: Nav) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val catalogSource = nav.defaultCatalog
     LaunchedEffect(catalogSource) { HomeData.load(catalogSource) }
+    val order = homeOrder()
     val rows = HomeData.rows
     val historyRevision by PlaybackHistory.revision.collectAsState()
     val cont = remember(version, historyRevision) { PlaybackHistory.continueEntries().take(15) }
@@ -156,6 +157,7 @@ fun HomeScreen(nav: Nav) {
             }
         }
         cont.firstOrNull()?.let { entry -> item(key = "home-download") { HomeDownloadCard(entry) } }
+        item(key = "recent-titles") { RecentTitles(nav) }
         item(key = "discover") { DiscoverStrip(nav) }
         item(key = "tv") { Box(Modifier.padding(top = 18.dp).animateContentSize()) { NowOnTvCard(nav) } }
         if (cont.isNotEmpty()) item(key = "continue") {
@@ -176,11 +178,12 @@ fun HomeScreen(nav: Nav) {
             item { HomeData.error?.let { ErrorState(it) { scope.launch { HomeData.load(catalogSource, force = true) } } } ?: Column { ShelfSkeleton(); ShelfSkeleton() } }
         }
         item(key = "watching") { Shelf("Смотрю", watching) { nav.open(it) } }
-        item(key = "updated") { Shelf("Новые серии", rows["updated"].orEmpty(), catalog("Новые серии", "updated")) { nav.open(it) } }
-        item(key = "ongoing") { Shelf("Онгоинги", rows["ongoing"].orEmpty(), catalog("Онгоинги", "ongoing")) { nav.open(it) } }
-        item(key = "top10") { TopTenShelf("Топ-10 сейчас", rows["popular"].orEmpty(), catalog("Популярное", "popular")) { nav.open(it) } }
-        item(key = "top") { Shelf("Лучшее по рейтингу", rows["top"].orEmpty(), catalog("Лучшее по рейтингу", "top")) { nav.open(it) } }
-        item(key = "newest") { Shelf("Новинки каталога", rows["newest"].orEmpty().filter { it.statusId != 3 }, catalog("Новинки", "newest")) { nav.open(it) } }
+        for (key in order) item(key = key) {
+            val label = shelfLabels.getValue(key)
+            val titles = rows[key].orEmpty()
+            if (key == "popular") TopTenShelf("Топ-10 сейчас", titles, catalog(label, key)) { nav.open(it) }
+            else Shelf(label, if (key == "newest") titles.filter { it.statusId != 3 } else titles, catalog(label, key)) { nav.open(it) }
+        }
     }
 }
 
@@ -200,7 +203,7 @@ private fun Hero(nav: Nav, items: List<Pair<Title, String>>) {
                 Img(bg, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.35f), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
-                    0.8f to Pal.bg.copy(alpha = 0.85f), 1f to Pal.bg)))
+                    0.8f to posterTone(bg).copy(alpha = 0.85f), 1f to Pal.bg)))
                 Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("ОНГОИНГ НЕДЕЛИ", fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp, color = Color.White,
                         modifier = Modifier.clip(CircleShape).background(Pal.pink.copy(alpha = 0.9f)).padding(horizontal = 10.dp, vertical = 4.dp))
@@ -269,6 +272,7 @@ fun ContinueCard(e: WatchEntry, modifier: Modifier = Modifier, width: Int = 260,
             .border(0.5.dp, Pal.stroke, RoundedCornerShape(14.dp))
             .pressable(onLongClick = onRemove?.let { { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }, onClick = onPlay)) {
             Img(e.title.poster, Modifier.fillMaxSize())
+            LocalPreview(e, Modifier.matchParentSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
             Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f))
                 .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {

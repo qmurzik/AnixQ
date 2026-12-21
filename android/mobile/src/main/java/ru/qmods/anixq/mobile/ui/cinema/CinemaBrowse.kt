@@ -50,6 +50,7 @@ internal fun CinemaHome(nav: Nav) {
     val version by Store.version.collectAsState()
     val history = remember(version, revision) { PlaybackHistory.continueEntries() }
     val source = nav.defaultCatalog
+    val order = ru.qmods.anixq.mobile.ui.homeOrder()
     val rows = HomeData.rows
     val hero = HomeData.hero.firstOrNull()
     val featured = hero?.first ?: rows["ongoing"]?.firstOrNull() ?: rows["popular"]?.firstOrNull()
@@ -83,7 +84,9 @@ internal fun CinemaHome(nav: Nav) {
                 CinemaRow("Загрузки", "Серии для просмотра без сети", Icons.Default.Download, { nav.push(DownloadsRoute) })
             }
         }
-        for ((key, label) in listOf("updated" to "Новые серии", "popular" to "Популярное", "top" to "Высокий рейтинг", "newest" to "Новинки")) {
+        item("recent-titles") { ru.qmods.anixq.mobile.ui.RecentTitles(nav) }
+        for (key in order) {
+            val label = ru.qmods.anixq.mobile.ui.shelfLabels.getValue(key)
             val list = rows[key].orEmpty()
             if (list.isNotEmpty()) item("shelf-$key") {
                 val query = HomeData.specs.first { it.first == key }.second.copy(source = source)
@@ -101,7 +104,7 @@ private fun CinemaFeature(title: Title, art: String?, onOpen: () -> Unit) {
     ) {
         CinemaArt(art, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = .06f), Color.Transparent, Color(0xF5111511)))))
+            listOf(Color.Black.copy(alpha = .06f), Color.Transparent, ru.qmods.anixq.mobile.ui.posterTone(art).copy(alpha = .96f)))))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(19.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CinemaLabel(title.meta, color = Film.ticket)
@@ -129,7 +132,10 @@ private fun CinemaShelf(label: String, titles: List<Title>, nav: Nav, onAll: () 
 private fun CinemaWatch(entry: WatchEntry, onOpen: () -> Unit, onPlay: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp))
         .background(Film.panel).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        CinemaArt(entry.title.thumb, Modifier.size(51.dp, 68.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen))
+        Box(Modifier.size(70.dp, 68.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen)) {
+            CinemaArt(entry.title.thumb, Modifier.matchParentSize())
+            ru.qmods.anixq.mobile.ui.LocalPreview(entry, Modifier.matchParentSize())
+        }
         Column(Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(entry.title.title, color = Film.paper, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             CinemaLabel("Серия ${entry.ep} · ${fmt(entry.pos)}")
@@ -440,6 +446,7 @@ internal fun CinemaSchedule(nav: Nav) {
     }
     Column(Modifier.fillMaxSize().background(Film.canvas)) {
         CinemaHeader("Расписание", nav::pop)
+        ru.qmods.anixq.mobile.ui.ExpectedDubs(nav)
         Row(Modifier.padding(horizontal = Film.edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CinemaAction("Все серии", { mine = false }, filled = !mine)
             CinemaAction("Мои онгоинги", { mine = true }, filled = mine)

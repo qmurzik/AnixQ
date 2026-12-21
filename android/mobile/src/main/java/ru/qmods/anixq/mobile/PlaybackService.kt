@@ -16,7 +16,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val p = current ?: run { stopSelf(); return }
-        session = MediaSession.Builder(this, p).build().also { addSession(it) }
+        session = MediaSession.Builder(this, EpisodeControls(p)).build().also { addSession(it) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -45,5 +45,26 @@ class PlaybackService : MediaSessionService() {
             current = null
             runCatching { context.stopService(Intent(context, PlaybackService::class.java)) }
         }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class EpisodeControls(player: Player) : androidx.media3.common.ForwardingPlayer(player) {
+    private val model get() = ru.qmods.anixq.mobile.ui.Pip.model
+    override fun getAvailableCommands(): Player.Commands {
+        val commands = super.getAvailableCommands().buildUpon()
+        val m = model ?: return commands.build()
+        if (m.hasNext || m.inOpening) commands.add(Player.COMMAND_SEEK_TO_NEXT)
+        if (m.hasPrev) commands.add(Player.COMMAND_SEEK_TO_PREVIOUS)
+        return commands.build()
+    }
+    override fun isCommandAvailable(command:Int):Boolean = availableCommands.contains(command)
+    override fun seekToNext() {
+        val m = model ?: return super.seekToNext()
+        if (m.inOpening) m.skipOpening() else m.next()
+    }
+    override fun seekToPrevious() {
+        val m = model ?: return super.seekToPrevious()
+        if (m.hasPrev) m.prev() else m.seekTo(0.0)
     }
 }

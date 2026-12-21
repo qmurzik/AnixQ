@@ -82,13 +82,15 @@ object StatsCalc {
 
     private fun year(at: Double) = Calendar.getInstance().apply { timeInMillis = (at * 1000).toLong() }.get(Calendar.YEAR)
 
-    fun compute(year: Int?): Stats {
+    fun compute(year: Int?, month: Int? = null): Stats {
+        fun inPeriod(at: Double): Boolean = (year == null || year(at) == year) &&
+            (month == null || Calendar.getInstance().apply { timeInMillis = (at * 1000).toLong() }.get(Calendar.MONTH) == month)
         val months = IntArray(12)
         var seconds = 0.0; var episodes = 0
         val epTitle = Store.history.associate { it.episodeId to it.title.id }
         val perTitle = HashMap<Int, Int>()
         Store.positions.forEach { (eid, p) ->
-            if (year != null && year(p.at) != year) return@forEach
+            if (!inPeriod(p.at)) return@forEach
             seconds += minOf(p.pos, p.dur)
             if (p.dur > 0 && p.pos / p.dur > 0.85) {
                 episodes++
@@ -97,7 +99,7 @@ object StatsCalc {
             }
         }
         if (year == null) episodes = maxOf(episodes, Store.watched.values.sumOf { it.size })
-        val entries = Store.history.filter { year == null || year(it.at) == year }
+        val entries = Store.history.filter { inPeriod(it.at) }
         val byId = entries.associate { it.title.id to it.title }
         val top = perTitle.entries.sortedByDescending { it.value }.mapNotNull { (id, n) -> byId[id]?.let { it to n } }.take(5)
         val teams = entries.groupingBy { it.teamName }.eachCount().filterKeys { it.isNotBlank() }.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value }
@@ -253,10 +255,13 @@ fun YearCardScreen(nav: Nav) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val year = Calendar.getInstance().get(Calendar.YEAR)
-    val s = remember { StatsCalc.compute(year) }
+    var monthly by remember { mutableStateOf(false) }
+    val period = if (monthly) java.text.SimpleDateFormat("LLLL yyyy", java.util.Locale("ru")).format(java.util.Date()) else year.toString()
+    val s = remember(monthly) { StatsCalc.compute(year, if (monthly) Calendar.getInstance().get(Calendar.MONTH) else null) }
     val layer = rememberGraphicsLayer()
     Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
-        TopBar("Итоги года", { nav.pop() }) {
+        TopBar(if (monthly) "Итоги месяца" else "Итоги года", { nav.pop() }) {
+            androidx.compose.material3.TextButton({ monthly = !monthly }) { Text(if (monthly) "За год" else "За месяц", color = Pal.pink) }
             IconButton({
                 scope.launch {
                     val bmp = layer.toImageBitmap().asAndroidBitmap()
@@ -272,7 +277,7 @@ fun YearCardScreen(nav: Nav) {
                 .clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(listOf(Color(0xFF2A0B3D), Color(0xFF0B0B1A), Color(0xFF000000))))
                 .padding(24.dp)) {
                 Text("AnixQ", color = Pal.pink, fontWeight = FontWeight.Black, fontSize = 18.sp)
-                Text("Мой $year в аниме", color = Color.White, fontWeight = FontWeight.Black, fontSize = 30.sp, lineHeight = 34.sp, modifier = Modifier.padding(top = 8.dp))
+                Text("$period в аниме", color = Color.White, fontWeight = FontWeight.Black, fontSize = 30.sp, lineHeight = 34.sp, modifier = Modifier.padding(top = 8.dp))
                 Spacer(Modifier.height(20.dp))
                 listOf(hours(s.seconds) to "часов", "${s.episodes}" to "серий", "${s.titles}" to "тайтлов").forEach { (v, l) ->
                     Row(verticalAlignment = Alignment.Bottom) {

@@ -82,6 +82,10 @@ fun RemoteScreen(nav: Nav) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) Pal.green else Pal.gold))
             Text(if (online) " на связи" else " связь…", fontSize = 12.sp, color = Pal.muted, modifier = Modifier.padding(end = 14.dp))
         }
+        androidx.compose.material3.TextButton({ scanWindowsRemote(view.context) }) {
+            Text("Подключить пульт Windows по QR", color = Pal.pink)
+        }
+        PhonePeers(nav)
         if (Store.remoteChannel.isEmpty()) {
             Centered {
                 Text("Включите синхронизацию: Медиатека → Настройки → «Войти через GitHub» (тот же аккаунт, что на ТВ) или «Взять вход с телевизора». Пульт найдёт ТВ сам.",
@@ -89,6 +93,7 @@ fun RemoteScreen(nav: Nav) {
             }
             return@Column
         }
+        EveningQueue(nav,tv)
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { TvSearchBar() }
         if (tv == null) {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {

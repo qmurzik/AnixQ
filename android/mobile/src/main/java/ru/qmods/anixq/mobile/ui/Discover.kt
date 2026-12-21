@@ -88,18 +88,46 @@ fun TraceScreen(nav: Nav) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf<Int?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        val b = runCatching {
-            if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
-            else @Suppress("DEPRECATION") MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-        }.getOrNull() ?: return@rememberLauncherForActivityResult
-        image = b; results = emptyList(); error = null; busy = true
-        scope.launch {
-            try { results = Trace.search(b); if (results.isEmpty()) error = "Ничего не нашлось" }
-            catch (e: Exception) { error = e.message ?: "Ошибка поиска" }
-            busy = false
+    var task by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun search(uri: android.net.Uri) {
+        task?.cancel()
+        task = scope.launch {
+            busy = true
+            error = null
+            results = emptyList()
+            image = null
+            try {
+                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val resolver = context.contentResolver
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                    val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 1 }
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize > 1600) options.inSampleSize *= 2
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, options) }
+                        ?: error("Изображение недоступно")
+                }
+                image = bitmap
+                results = Trace.search(bitmap)
+                if (results.isEmpty()) error = "Ничего не нашлось"
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                error = "Не удалось прочитать кадр или получить ответ сервиса"
+            } finally {
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) busy = false
+            }
         }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::search) }
+    nav.sharedFrame?.let { frame ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { nav.sharedFrame = null },
+            title = { Text("Найти аниме по этому кадру?") },
+            text = { Text("Для поиска AnixQ отправит изображение в trace.moe.") },
+            confirmButton = { androidx.compose.material3.TextButton({ nav.sharedFrame = null; search(frame) }) { Text("Найти") } },
+            dismissButton = { androidx.compose.material3.TextButton({ nav.sharedFrame = null }) { Text("Отмена") } }
+        )
     }
     Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
         TopBar("Поиск по кадру", { nav.pop() })

@@ -39,6 +39,7 @@ interface Engine {
 class ExoEngine(private val context: Context, private val onError: (String) -> Unit) : Engine {
     /** Smart sound (see SoundProcessor): in the audio chain before speed change, switchable live. */
     private val sound = SoundProcessor()
+    val audioPattern get()=sound.pattern
     private val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
@@ -46,9 +47,16 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
                 .build()
     }
 
+    var metadata = androidx.media3.common.MediaMetadata.EMPTY
+    private fun loadControl(): androidx.media3.exoplayer.DefaultLoadControl {
+        val metered = runCatching { context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered }.getOrNull()==true
+        val max = when { ru.qmods.anixq.tv.data.Store.weakDevice -> 30000; metered -> 40000; else -> 75000 }
+        return androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(if(metered) 20000 else 15000,max,1000,if(metered) 4000 else 2500).build()
+    }
     private fun newPlayer(): ExoPlayer = ExoPlayer.Builder(context, renderers)
         .setHandleAudioBecomingNoisy(true)
-        .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 1_000, 2_500).build())
+        .setLoadControl(loadControl())
         .build()
     var exo: ExoPlayer = newPlayer(); private set
     var effectFailure = false; private set
@@ -85,14 +93,15 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
     }
 
     /** The picture on screen right now (null if the device can't copy it). */
-    fun captureFrame(done: (android.graphics.Bitmap?) -> Unit) {
+    fun captureFrame(done: (android.graphics.Bitmap?) -> Unit) = captureFrame(done,0,0)
+    fun captureFrame(done: (android.graphics.Bitmap?) -> Unit, width:Int, height:Int) {
         val sv = view.videoSurfaceView
         val size = exo.videoSize
-        val w = size.width.takeIf { it > 0 } ?: sv?.width ?: 0
-        val h = size.height.takeIf { it > 0 } ?: sv?.height ?: 0
+        val w = width.takeIf { it>0 } ?: size.width.takeIf { it > 0 } ?: sv?.width ?: 0
+        val h = height.takeIf { it>0 } ?: size.height.takeIf { it > 0 } ?: sv?.height ?: 0
         if (w <= 0 || h <= 0) { done(null); return }
         when (sv) {
-            is android.view.TextureView -> done(sv.bitmap)
+            is android.view.TextureView -> done(sv.getBitmap(w,h))
             is android.view.SurfaceView -> {
                 if (android.os.Build.VERSION.SDK_INT < 24) { done(null); return }
                 val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -241,7 +250,13 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
             return DefaultMediaSourceFactory(factory).createMediaSource(item(url, subtitles, mimeType))
         }
         val upstream = OkHttpDataSource.Factory(Api.http).setDefaultRequestProperties(headers.toMap())
-        return DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, upstream)).createMediaSource(item(url, subtitles, mimeType))
+        val raw = androidx.media3.datasource.DefaultDataSource.Factory(context, upstream)
+        val cache = if (url.startsWith("https://") && android.net.Uri.parse(url).path.orEmpty().endsWith(".mp4",true)
+            && headers.keys.all { it.lowercase() in listOf("referer","origin","user-agent") }) MediaBuffer.current else null
+        val factory: androidx.media3.datasource.DataSource.Factory = if(cache==null) raw else androidx.media3.datasource.cache.CacheDataSource.Factory()
+            .setCache(cache).setUpstreamDataSourceFactory(raw)
+            .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return DefaultMediaSourceFactory(factory).createMediaSource(item(url, subtitles, mimeType))
     }
 
     /** Put the next episode in the queue: the player loads its beginning in advance; "next" then starts at once. */
@@ -291,7 +306,7 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
                 .setSelectionFlags(if (i == 0) androidx.media3.common.C.SELECTION_FLAG_DEFAULT else 0)
                 .build()
         }
-        return MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs)
+        return MediaItem.Builder().setUri(url).setMediaMetadata(metadata).setSubtitleConfigurations(subs)
             .setMimeType(mimeType ?: androidx.media3.common.MimeTypes.APPLICATION_M3U8.takeIf { url.substringBefore('?').endsWith(".m3u8") })
             .build()
     }

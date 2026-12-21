@@ -254,11 +254,14 @@ fun SettingsScreen(nav: Nav) {
         }
         PairFlow.message?.let { Text(it, color = Pal.gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) }
 
-        Group("Телевизор", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
+        PersonalSettings(nav)
+        Group("Телевизор и компьютер", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
             GroupRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
                 Icons.Default.SettingsRemote, Pal.pink, chevron = Store.remoteChannel.isNotEmpty()) { if (Store.remoteChannel.isNotEmpty()) nav.push(RemoteRoute) }
             GroupRow("Подключить ТВ или ПК по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
                 trailing = { if (PairFlow.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Pal.pink, strokeWidth = 2.dp) }) { PairFlow.scan(context, scope) }
+            GroupRow("Пульт Windows", "На ПК включите пульт через интернет и отсканируйте QR",
+                Icons.Default.SettingsRemote, Pal.blue) { scanWindowsRemote(context) }
             NearTvRows()
         }
 
@@ -283,6 +286,9 @@ fun SettingsScreen(nav: Nav) {
             }
         }
         Group("Плеер") {
+            ToggleRow("Синхронизировать автопереход, опенинг, автокачество и жест двойного касания", Icons.Default.Swipe, Pal.blue, Store.syncPlayer) { Store.syncPlayer = it }
+            ToggleRow("Уведомлять после выхода выбранной озвучки", Icons.Default.Headphones, Pal.teal, Store.waitDub) { Store.waitDub = it }
+            ToggleRow("Ждать подтверждённое 1080p для уведомлений", Icons.Default.HighQuality, Pal.blue, Store.waitHD) { Store.waitHD = it }
             ToggleRow("Пропускать опенинги", Icons.Default.FastForward, Pal.purple, Store.autoSkipOpening) { Store.autoSkipOpening = it }
             ToggleRow("Следующая серия сама", Icons.Default.SkipNext, Pal.green, Store.autoNext) { Store.autoNext = it }
             ToggleRow("Понижать качество при плохой сети", Icons.Default.HighQuality, Pal.blue, Store.automaticQuality) { Store.automaticQuality = it }
@@ -294,8 +300,15 @@ fun SettingsScreen(nav: Nav) {
             ToggleRow("Перемотка свайпом", Icons.Default.Swipe, Pal.teal, Store.gestureSeek) { Store.gestureSeek = it }
             ToggleRow("Комментарии на видео", Icons.AutoMirrored.Filled.Comment, Pal.purple, Store.danmaku) { Store.danmaku = it }
             ToggleRow("Звук в фоне (экран выключен)", Icons.Default.Headphones, Pal.purple, Store.backgroundAudio) { Store.backgroundAudio = it }
+            if (!Store.weakDevice) ToggleRow("Превью скачанных MP4 в истории", Icons.Default.HighQuality, Pal.blue, Store.hoverPreview) { Store.hoverPreview = it }
             ToggleRow("Без спойлеров", Icons.Default.VisibilityOff, Pal.indigo, Store.noSpoilers) { Store.noSpoilers = it }
             ToggleRow("AniLibria — с их сервера", Icons.Default.Language, Pal.teal, Store.libriaDirect) { Store.libriaDirect = it }
+            ToggleRow("Скачивать 3 следующие серии без лимита трафика и удалять просмотренные автозагрузки",
+                Icons.Default.Download, Pal.green, ru.qmods.anixq.mobile.data.Downloads.smart) {
+                ru.qmods.anixq.mobile.data.Downloads.smart = it
+            }
+            ToggleRow("Готовить серии к вечеру при включённой автозагрузке", Icons.Default.Download, Pal.blue,
+                mediaPrefs(context).getBoolean("evening",false)) { mediaPrefs(context).edit().putBoolean("evening",it).apply() }
             ToggleRow("Загрузки без мобильного трафика", Icons.Default.Download, Pal.indigo,
                 ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly) { ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly = it }
             GroupRow("Качество загрузок", icon = Icons.Default.Download, iconColor = Pal.indigo, trailing = {

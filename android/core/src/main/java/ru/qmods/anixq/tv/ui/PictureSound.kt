@@ -125,6 +125,7 @@ private class Biquad(private val b0: Float, private val b1: Float, private val b
  */
 @UnstableApi
 class SoundProcessor : BaseAudioProcessor() {
+    val pattern=AudioPattern()
     private var rate = 48_000.0
     private var channels = 2
     private var mode: SoundMode? = null
@@ -166,6 +167,7 @@ class SoundProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val bytes = inputBuffer.remaining()
         if (bytes == 0) return
+        pattern.feed(inputBuffer,rate.toInt(),channels)
         val out = replaceOutputBuffer(bytes)
         val m = SoundMode.current
         if (m == SoundMode.OFF) {
@@ -211,5 +213,5 @@ class SoundProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    override fun onFlush() { gain = 1f; level = 0.1f; mode = null }
+    override fun onFlush() { pattern.flush(); gain = 1f; level = 0.1f; mode = null }
 }

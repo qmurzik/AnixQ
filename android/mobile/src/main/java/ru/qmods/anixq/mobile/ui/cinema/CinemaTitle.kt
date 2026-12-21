@@ -78,6 +78,7 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                 val loaded = AnimeSources.detail(start)
                 detail = loaded
                 PlaybackHistory.remember(loaded.title, loaded.genres)
+                ru.qmods.anixq.mobile.ui.saveOfflineDetail(context,start.slug,loaded)
                 TitleCache.detail[start.slug] = loaded
                 episodes?.let { Store.rememberEpisodeIds(loaded.title, it) }
                 if (start.id > 0 && loaded.sourceUrl != null) degraded = true

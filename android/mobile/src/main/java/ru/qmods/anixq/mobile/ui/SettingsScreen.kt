@@ -254,11 +254,14 @@ fun SettingsScreen(nav: Nav) {
         }
         PairFlow.message?.let { Text(it, color = Pal.gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) }
 
-        Group("Телевизор", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
+        PersonalSettings(nav)
+        Group("Телевизор и компьютер", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
             GroupRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
                 Icons.Default.SettingsRemote, Pal.pink, chevron = Store.remoteChannel.isNotEmpty()) { if (Store.remoteChannel.isNotEmpty()) nav.push(RemoteRoute) }
             GroupRow("Подключить ТВ или ПК по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
                 trailing = { if (PairFlow.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Pal.pink, strokeWidth = 2.dp) }) { PairFlow.scan(context, scope) }
+            GroupRow("Пульт Windows", "На ПК включите пульт через интернет и отсканируйте QR",
+                Icons.Default.SettingsRemote, Pal.blue) { scanWindowsRemote(context) }
             NearTvRows()
         }
 

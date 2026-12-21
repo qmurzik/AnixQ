@@ -289,6 +289,11 @@ object Store {
         if (name == null && loadedName != null) return
         val n = name ?: run { Profiles.init(context); Profiles.prefsName(Profiles.current.value!!) }
         if (n == loadedName) return
+        if (loadedName != null) {
+            saveJob?.cancel()
+            prefs.edit().putString("library", exportSync().toString()).apply()
+        }
+        removedEntries = emptyList()
         loadedName = n
         positions.clear(); episodeReferences.clear(); referenceIdsByTitle.clear(); history.clear(); watched.clear(); bookmarks.clear(); removedBookmarks.clear(); hiddenHistory.clear()
         dubs = emptyList(); dubsAt = 0.0
@@ -486,12 +491,31 @@ object Store {
 
     fun useDub(name: String) { if (name !in dubs) setDubs(dubs + name) }
 
-    fun clearHistory() { history.forEach { hiddenHistory[it.title.id] = now() }; history.clear(); changed() }
+    private var removedEntries: List<WatchEntry> = emptyList()
+    val canUndoRemoval get() = removedEntries.isNotEmpty()
+
+    fun undoRemoval() {
+        val restore = removedEntries.filter { lastEntry(it.title.id) == null }
+        removedEntries = emptyList()
+        if (restore.isEmpty()) return
+        val at = now()
+        restore.forEachIndexed { index, entry ->
+            hiddenHistory.remove(entry.title.id)
+            history.add(entry.copy(at = at - index * 0.0001))
+        }
+        history.sortByDescending { it.at }
+        changed(true)
+    }
+
+    fun clearHistory() {
+        removedEntries = history.toList()
+ history.forEach { hiddenHistory[it.title.id] = now() }; history.clear(); changed() }
 
     /** Remove a title from "Продолжить просмотр" (positions and watched marks stay). */
     fun removeFromHistory(titleId: Int) {
         val title = lastEntry(titleId)?.title ?: return
         val ids = (catalogAliases(title).map { it.id } + titleId).toSet()
+        removedEntries = history.filter { it.title.id in ids }
         if (history.removeAll { it.title.id in ids }) {
             val at = now()
             ids.forEach { hiddenHistory[it] = at }
@@ -641,7 +665,7 @@ object Store {
         if (changed && !initial) {
             bump()
             val text = exportSync().toString()
-            scope.launch { prefs.edit().putString("library", text).apply() }
+            prefs.edit().putString("library", text).apply()
         }
         return changed
     }

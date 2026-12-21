@@ -50,6 +50,7 @@ internal fun CinemaHome(nav: Nav) {
     val version by Store.version.collectAsState()
     val history = remember(version, revision) { PlaybackHistory.continueEntries() }
     val source = nav.defaultCatalog
+    val order = ru.qmods.anixq.mobile.ui.homeOrder()
     val rows = HomeData.rows
     val hero = HomeData.hero.firstOrNull()
     val featured = hero?.first ?: rows["ongoing"]?.firstOrNull() ?: rows["popular"]?.firstOrNull()
@@ -83,7 +84,9 @@ internal fun CinemaHome(nav: Nav) {
                 CinemaRow("Загрузки", "Серии для просмотра без сети", Icons.Default.Download, { nav.push(DownloadsRoute) })
             }
         }
-        for ((key, label) in listOf("updated" to "Новые серии", "popular" to "Популярное", "top" to "Высокий рейтинг", "newest" to "Новинки")) {
+        item("recent-titles") { ru.qmods.anixq.mobile.ui.RecentTitles(nav) }
+        for (key in order) {
+            val label = ru.qmods.anixq.mobile.ui.shelfLabels.getValue(key)
             val list = rows[key].orEmpty()
             if (list.isNotEmpty()) item("shelf-$key") {
                 val query = HomeData.specs.first { it.first == key }.second.copy(source = source)

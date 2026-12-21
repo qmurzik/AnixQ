@@ -62,7 +62,7 @@ object NewEpisodes {
         val prefs = context.getSharedPreferences("episodes-known", Context.MODE_PRIVATE)
         for (t in candidates()) {
             val eps = runCatching { Api.episodes(t.slug) }.getOrNull() ?: continue
-            val key = "t${t.id}"
+            val key = "${ru.qmods.anixq.tv.data.Profiles.current.value?.id}:t${t.id}"
             val known = prefs.getInt(key, -1)
             prefs.edit().putInt(key, eps.size).apply()
             // First look at a title only records the count (no "new" spam for old episodes).

@@ -94,6 +94,8 @@ class Nav(initialCatalog: String = "animelib") {
         return searchScroll
     }
     var tab by mutableStateOf(Tab.HOME)
+    var sharedFrame by mutableStateOf<android.net.Uri?>(null)
+    val recentTitles = mutableStateListOf<Title>()
     val stack = mutableStateListOf<Route>()
     val top: Route? get() = stack.lastOrNull()
 
@@ -110,7 +112,14 @@ class Nav(initialCatalog: String = "animelib") {
         else if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
     }
 
-    fun open(t: Title) = push(TitleRoute(t))
+    fun open(t: Title) {
+        if (ru.qmods.anixq.mobile.data.PlaybackHistory.canRecord(t)) {
+            recentTitles.removeAll { it.slug == t.slug }
+            recentTitles.add(0, t)
+            if (recentTitles.size > 8) recentTitles.removeAt(8)
+        }
+        push(TitleRoute(t))
+    }
 
     fun play(r: PlayerRoute) {
         playerRoute = r

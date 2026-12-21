@@ -206,6 +206,15 @@ class MainActivity : ComponentActivity() {
 
     /** anixq://pair/… (QR on the TV) and anixq://title/<slug>. */
     private fun handle(i: Intent?, nav: Nav) {
+        if (i?.action == Intent.ACTION_SEND && i.type?.startsWith("image/") == true) {
+            val frame = androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            if (frame?.scheme == "content") {
+                nav.minimizePlayer()
+                nav.sharedFrame = frame
+                nav.push(ru.qmods.anixq.mobile.ui.TraceRoute)
+            }
+            return
+        }
         val u = i?.data ?: return
         when (u.host) {
             "pair" -> { nav.closePlayer(); nav.push(SettingsRoute); PairFlow.run(u.toString(), lifecycleScope) }

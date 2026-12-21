@@ -38,6 +38,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         Store.devicePrefix = "and"; Store.deviceName = "Android"
         Store.init(ctx)
         PlaybackHistory.init(ctx)
+        ru.qmods.anixq.mobile.data.Downloads.init(ctx)
         ContinueWidget.refresh(ctx)
         NewEpisodes.check(ctx)
         return Result.success()
@@ -66,6 +67,17 @@ object NewEpisodes {
         val profile = Profiles.current.value?.id
         var checks = 6
         val candidates = candidates()
+        val media=ru.qmods.anixq.mobile.ui.mediaPrefs(context)
+        val now=java.util.Calendar.getInstance()
+        val hour=now.get(java.util.Calendar.HOUR_OF_DAY)
+        val evening=media.getBoolean("evening",false) && hour in 12..21 &&
+            media.getLong("eveningAt",0)<System.currentTimeMillis()-18*3600_000L &&
+            context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered==false &&
+            ru.qmods.anixq.mobile.data.Downloads.smart
+        val usual = if(evening) PlaybackHistory.continueEntries().filter { entry ->
+            val time=java.util.Calendar.getInstance().apply { timeInMillis=(entry.at*1000).toLong() }
+            time.get(java.util.Calendar.HOUR_OF_DAY)>=17 && entry.at*1000>System.currentTimeMillis()-7*86400_000L
+        }.firstOrNull() else null
         val cursor = prefs.getInt("cursor:$profile",0).coerceIn(0,candidates.size)
         prefs.edit().putInt("cursor:$profile",(cursor+6) % maxOf(candidates.size,1)).apply()
         for (t in candidates.drop(cursor) + candidates.take(cursor)) {
@@ -73,6 +85,15 @@ object NewEpisodes {
             val eps = try { AnimeSources.episodes(t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { continue }
             if (eps.isEmpty() || profile != Profiles.current.value?.id) continue
             val key = "${ru.qmods.anixq.tv.data.Profiles.current.value?.id}:t${t.id}"
+            if(usual!=null && usual.title.slug==t.slug) {
+                val next=ru.qmods.anixq.mobile.data.HomeDownloads.nextEpisodes(usual,eps) {
+                    Store.isWatched(t,it.number) || ru.qmods.anixq.mobile.data.Downloads.item(it.id)!=null
+                }
+                if(next.isNotEmpty()) {
+                    ru.qmods.anixq.mobile.data.Downloads.enqueue(t,eps,next,usual.teamId,true) {}
+                    media.edit().putLong("eveningAt",System.currentTimeMillis()).apply()
+                }
+            }
             val known = prefs.getInt(key, -1)
             if (known < 0) { prefs.edit().putInt(key, eps.size).apply(); continue }
             if (eps.size <= known) continue

@@ -307,6 +307,8 @@ fun SettingsScreen(nav: Nav) {
                 Icons.Default.Download, Pal.green, ru.qmods.anixq.mobile.data.Downloads.smart) {
                 ru.qmods.anixq.mobile.data.Downloads.smart = it
             }
+            ToggleRow("Готовить серии к вечеру при включённой автозагрузке", Icons.Default.Download, Pal.blue,
+                mediaPrefs(context).getBoolean("evening",false)) { mediaPrefs(context).edit().putBoolean("evening",it).apply() }
             ToggleRow("Загрузки без мобильного трафика", Icons.Default.Download, Pal.indigo,
                 ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly) { ru.qmods.anixq.mobile.data.Downloads.unmeteredOnly = it }
             GroupRow("Качество загрузок", icon = Icons.Default.Download, iconColor = Pal.indigo, trailing = {

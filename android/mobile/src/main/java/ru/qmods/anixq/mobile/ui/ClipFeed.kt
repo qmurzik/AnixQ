@@ -25,13 +25,13 @@ import ru.qmods.anixq.tv.data.sources.*
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun ClipFeed(titles:List<Title>, radio:Boolean, open:(Title)->Unit, play:(PlayerRoute)->Unit) {
+internal fun ClipFeed(titles:List<Title>, radio:Boolean, open:(Title)->Unit, play:(PlayerRoute)->Unit, autoplay:Boolean=false) {
     if(titles.isEmpty()) { Hint(if(radio) "Сначала посмотрите серию с размеченным опенингом." else "Откройте каталог или скачайте серии."); return }
     if(Pip.model!=null) { Hint("Закройте мини-плеер, чтобы включить фрагменты."); return }
     val context=LocalContext.current
     val pager=rememberPagerState { titles.size }
-    var muted by remember { mutableStateOf(!radio) }
-    var enabled by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(!radio && !autoplay) }
+    var enabled by remember { mutableStateOf(autoplay) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->

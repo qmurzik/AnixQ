@@ -174,8 +174,7 @@ fun TitleScreen(nav: Nav, route: TitleRoute) {
                 PlaybackHistory.remember(loaded.title, loaded.genres)
                 detail = loaded
                 TitleCache.detail[start.slug] = loaded
-                if (PlaybackHistory.canRecord(loaded.title)) mediaPrefs(context).edit()
-                    .putString("summary:"+start.slug, loaded.summary?.take(1600)).apply()
+                saveOfflineDetail(context,start.slug,loaded)
                 if (start.id > 0 && loaded.sourceUrl != null) catalogDegraded = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

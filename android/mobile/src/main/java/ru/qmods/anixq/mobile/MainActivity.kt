@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.registerReceiver(this, pipControls, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
         }
         // A killed fullscreen task must never reopen the home screen in landscape.
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         Store.init(applicationContext)
         Api.diskDir = cacheDir
@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && nav?.top !is PlayerRoute)
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         nav?.let { handle(intent, it) }
     }
 
@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (nav?.top !is PlayerRoute && !Pip.inPip)
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         // Back from the browser after authorising on GitHub: finish the sign-in at once.
         Sync.wakeLogin()
     }

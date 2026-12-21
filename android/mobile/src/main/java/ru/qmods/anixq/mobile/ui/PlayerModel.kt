@@ -81,6 +81,15 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     var index by mutableIntStateOf(0)
     var players by mutableStateOf<List<Player>>(emptyList())
     var player by mutableStateOf<Player?>(null)
+    var secondTrack by mutableStateOf<List<Caption>>(emptyList())
+    val catalog = SourceIds.catalogSource(title.slug)
+    private fun capped() = Store.limitMetered(catalog) &&
+        (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    private fun initialQuality(keys: List<String>): String {
+        val cap = if (capped()) 720 else Int.MAX_VALUE
+        return quality?.takeIf { it in keys && qualityHeight(it) <= cap }
+            ?: keys.firstOrNull { qualityHeight(it) <= minOf(cap, Store.preferredQuality) } ?: keys.last()
+    }
     var quality by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>("Загрузка…")
     var failed by mutableStateOf(false)
@@ -266,6 +275,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     fun load(i: Int, teamId: Int? = player?.team?.id, keepPos: Double? = null, preferKodik: Boolean = false, qualityKey: String? = null) {
+        if (index != i) secondTrack = emptyList()
         if (i !in episodes.indices) return
         saveProgress(force = true)
         loadJob?.cancel()
@@ -360,8 +370,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     private suspend fun startNative(p: Player, startAt: Double, qualityKey: String?) {
         val keys = p.hrefs.keys.sortedByDescending { qualityHeight(it) }
         // Keeps the quality of the previous episode (so the file queued in advance is the one played).
-        val q = qualityKey?.takeIf { it in keys } ?: quality?.takeIf { it in keys }
-            ?: keys.firstOrNull { (qualityHeight(it)) <= Store.preferredQuality } ?: keys.last()
+        val q = qualityKey?.takeIf { it in keys } ?: initialQuality(keys)
         quality = q
         val href = p.hrefs.getValue(q)
         // Downloaded file or a full link (AniLibria): played as is, no AnimeLib mirrors.
@@ -445,7 +454,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
             say("Пробуем другой сервер…")
             val url = Api.videoUrl(servers[serverIdx], href)
             currentUrl = url
-            exo?.load(url, at, p.subtitles, 0, p.headers, p.mimeTypes[quality])
+            exo?.load(url, at, p.subtitles, 0, p.headers, quality?.let { p.mimeTypes[it] })
             return
         }
         val k = players.firstOrNull { it.team.id == p.team.id && it.isKodik } ?: players.firstOrNull { it.isKodik }
@@ -534,8 +543,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                     if (p == null) return@runCatching
                     val keys = p.hrefs.keys.sortedByDescending { qualityHeight(it) }
                     // The same quality the player will pick, so the queued file is exactly the one played next.
-                    val q = quality?.takeIf { it in keys }
-                        ?: keys.firstOrNull { (qualityHeight(it)) <= Store.preferredQuality } ?: keys.last()
+                    val q = initialQuality(keys)
                     val href = p.hrefs.getValue(q)
                     if (generation != loadGeneration || loading || sourceEngine !== exo) return@runCatching
                     if (href.startsWith("http")) { sourceEngine?.queueNext(href, p.subtitles, p.headers, p.mimeTypes[q]); return@runCatching }

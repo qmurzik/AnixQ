@@ -214,6 +214,11 @@ object Store {
     var gestureLevels: Boolean
         get() = prefs.getBoolean("gestureLevels", true)
         set(v) { prefs.edit().putBoolean("gestureLevels", v).apply(); bump() }
+    var doubleTapSeconds: Int
+        get() = prefs.getInt("tapSecs", 10)
+        set(v) { prefs.edit().putInt("tapSecs", v).apply(); bump() }
+    fun limitMetered(catalog: String) = prefs.getBoolean("metered.$catalog", false)
+    fun limitMetered(catalog: String, enabled: Boolean) { prefs.edit().putBoolean("metered.$catalog", enabled).apply(); bump() }
     var gestureSeek: Boolean
         get() = prefs.getBoolean("gestureSeek", true)
         set(v) { prefs.edit().putBoolean("gestureSeek", v).apply(); bump() }

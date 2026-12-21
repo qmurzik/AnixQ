@@ -111,6 +111,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -435,6 +436,16 @@ private fun VideoArea(
         m.kodik?.let { k -> if (!m.native) AndroidView(factory = { k.view }, modifier = Modifier.fillMaxSize()) }
         if (Pip.videoOnly || minimized) return@Box
         if (!listen) DanmakuLayer(m, Modifier.fillMaxSize())
+        if (!listen && !minimized && m.secondTrack.isNotEmpty()) {
+            val ms = (m.pos * 1000).toLong()
+            val track = m.secondTrack
+            val hit = track.binarySearchBy(ms) { it.from }
+            track.getOrNull(if (hit >= 0) hit else -hit - 2)?.takeIf { ms < it.until }?.let {
+                Text(it.text, color = Color.White, fontSize = (17f * Store.subtitleScale).sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(20.dp).background(Color.Black.copy(alpha = .7f)).padding(5.dp))
+            }
+        }
         if (listen) ListenOverlay(m) { onListen(false) }
 
         // Gestures (the AnimeLib player; Kodik's page has its own).
@@ -448,7 +459,7 @@ private fun VideoArea(
                             if (locked) return@detectTapGestures
                             val left = o.x < w * 0.4f; val right = o.x > w * 0.6f
                             if (!left && !right) { m.toggle(); return@detectTapGestures }
-                            m.seekBy(if (left) -10.0 else 10.0)
+                            m.seekBy(Store.doubleTapSeconds * (if (left) -1.0 else 1.0))
                             ripple = left to ((ripple?.takeIf { it.first == left }?.second ?: 0) + 1); rippleAt = System.currentTimeMillis()
                             touched()
                         },
@@ -501,7 +512,7 @@ private fun VideoArea(
                 .background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(if (left) Icons.Default.Replay10 else Icons.Default.Forward10, null, tint = Color.White, modifier = Modifier.size(34.dp))
-                    Text("${n * 10} с", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("${n * Store.doubleTapSeconds} с", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
@@ -829,6 +840,7 @@ private fun PanelContent(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSu
             Slider(scale, { scale = it; Store.subtitleScale = it; m.exo?.styleSubtitles(it, Store.subtitleBox) }, valueRange = 0.7f..1.8f,
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pal.pink, inactiveTrackColor = Glass))
             SwitchRow("Тёмная подложка", Store.subtitleBox) { Store.subtitleBox = it; m.exo?.styleSubtitles(Store.subtitleScale, it) }
+            SecondTrackPicker(m, context, onClose)
             TextButton(onPickSubs, Modifier.padding(top = 4.dp)) { Text("Загрузить файл SRT / ASS…", color = Pal.pink) }
         }
         Panel.TUNE -> TuneContent(m, context)
@@ -867,6 +879,15 @@ private fun TuneContent(m: PlayerModel, context: Context) {
     var sound by remember { mutableStateOf(ru.qmods.anixq.tv.ui.SoundMode.current) }
     fun change(n: ru.qmods.anixq.tv.ui.Picture, commit: Boolean) { p = n; m.setPicture(n, commit) }
     LazyColumn(Modifier.padding(horizontal = 18.dp)) {
+        item {
+            var seconds by remember { mutableIntStateOf(Store.doubleTapSeconds) }
+            TextButton({
+                seconds = when(seconds) { 5 -> 10; 10 -> 15; 15 -> 30; else -> 5 }
+                Store.doubleTapSeconds = seconds
+            }) { Text("Двойное касание · $seconds с", color = Pal.pink) }
+            var cap by remember(m.catalog) { mutableStateOf(Store.limitMetered(m.catalog)) }
+            SwitchRow("До 720p при старте · тарифная сеть · ${m.catalog}", cap) { cap = it; Store.limitMetered(m.catalog, it) }
+        }
         item { Text("Картинка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

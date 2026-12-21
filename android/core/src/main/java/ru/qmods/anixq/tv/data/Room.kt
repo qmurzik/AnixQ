@@ -75,6 +75,19 @@ object Room {
         startBeat()
     }
 
+    fun ask(options: List<String>) {
+        val names = options.map { it.trim().take(50) }.filter { it.isNotBlank() }.distinct().take(4)
+        if (names.size<2) return
+        val p=Poll(java.util.UUID.randomUUID().toString(),"Что смотрим дальше?",names)
+        poll.value=p
+        send(JSONObject().put("type","poll").put("pollId",p.id).put("question",p.question).put("options",org.json.JSONArray(names)))
+    }
+    fun vote(index:Int) {
+        val p=poll.value ?: return
+        if(p.closed || index !in p.options.indices) return
+        poll.value=p.copy(votes=p.votes+(me to index))
+        send(JSONObject().put("type","vote").put("pollId",p.id).put("option",index))
+    }
     fun chat(text: String) {
         val t = text.trim().take(200).ifEmpty { return }
         chat.value = (chat.value + ChatLine("Вы", t)).takeLast(30)

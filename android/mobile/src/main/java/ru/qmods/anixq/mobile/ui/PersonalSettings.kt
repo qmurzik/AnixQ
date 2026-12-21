@@ -31,6 +31,7 @@ internal fun homeOrder(): List<String> {
 
 @Composable
 internal fun RecentTitles(nav: Nav) {
+    PulseBar(nav)
     if (nav.recentTitles.isEmpty()) return
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(nav.recentTitles, key = { it.slug }) { title ->

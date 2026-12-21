@@ -90,6 +90,12 @@ import ru.qmods.anixq.tv.data.Trace
 fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolean) -> Unit, onFrame: (Bitmap) -> Unit, onWho: (Bitmap) -> Unit,
                     onNote: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
+    var moment by remember { mutableStateOf(false) }
+    if(moment) TextDialog("Сохранить момент", "", "Заметка к ${fmt(m.pos)}", { moment=false }) {
+        saveMoment(context,m,it)
+        moment=false
+        onClose()
+    }
     var page by remember { mutableStateOf("main") }
     val pickSubs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -122,6 +128,12 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                 }
                 else -> {
                     SheetTitle("Ещё")
+                    if (ru.qmods.anixq.mobile.data.PlaybackHistory.canRecord(m.title))
+                        SheetRow(Icons.Default.Edit,"Сохранить момент",fmt(m.pos)) { moment=true }
+                    if (m.secondTrack.isNotEmpty()) SheetRow(Icons.Default.Subtitles,"Повторить реплику") {
+                        m.secondTrack.lastOrNull { it.from < (m.pos*1000).toLong()-300 }?.let { m.seekTo(it.from/1000.0) }
+                        onClose()
+                    }
                     SheetRow(Icons.Default.Bedtime, "Таймер сна", m.sleepLabel) { page = "sleep" }
                     if (m.native) {
                         SheetRow(Icons.Default.CameraAlt, "Стоп-кадр", "сохранить в галерею") { grab { onClose(); onFrame(it) } }

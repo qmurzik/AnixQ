@@ -25,6 +25,8 @@ internal object AnimeNews {
         val key: String, val kind: Kind, val headline: String, val detail: String?,
         val at: Long, val source: String, val image: String?,
         val animeIds: List<Int>, val title: String?, val originalName: String?,
+        val rawHeadline: String = headline, val nameRefs: List<NewsTitleNames.Ref> = emptyList(),
+        val relatedName: String? = null,
     )
     data class Feed(val entries: List<Entry>, val incomplete: Boolean, val cached: Boolean)
     private const val SITE = "https://shikimori.io"
@@ -43,7 +45,7 @@ internal object AnimeNews {
     private val lastAttempts = mutableMapOf<String, Long>()
     private val quote = Regex("«[^»]*»|“[^”]*”")
     private val announcement = Regex("""(?:анонсирова[\p{L}\p{N}_]*\s+(?:нов[\p{L}\p{N}_]*\s+проект[\p{L}\p{N}_]*|аниме(?:[- ](?:сериал|фильм))?\b|(?:нов[\p{L}\p{N}_]*|\d+[-–]?(?:й|го)?)\s+сезон[\p{L}\p{N}_]*|продолжен[\p{L}\p{N}_]*)|(?:получ[\p{L}\p{N}_]*|объяв[\p{L}\p{N}_]*)[^.]{0,95}(?:продолжен[\p{L}\p{N}_]*|нов[\p{L}\p{N}_]*\s+сезон[\p{L}\p{N}_]*|\d+[-–]?(?:й|го)?\s+сезон[\p{L}\p{N}_]*|(?:аниме[- ]?)?адаптац[\p{L}\p{N}_]*|аниме[- ]фильм[\p{L}\p{N}_]*)|(?:анонс|объявлен[\p{L}\p{N}_]*)\s+(?:аниме\b|нов[\p{L}\p{N}_]*\s+(?:сезон[\p{L}\p{N}_]*|проект[\p{L}\p{N}_]*)|[^.]{0,30}продолжен[\p{L}\p{N}_]*))""", RegexOption.IGNORE_CASE)
-    private val date = Regex("""(?:дат[ауы]|месяц[\p{L}\p{N}_]*|сезон[\p{L}\p{N}_]*|срок[\p{L}\p{N}_]*|год[\p{L}\p{N}_]*)\s+(?:премьер[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|выход[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*)|(?:премьер[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*)\s+(?:состо[\p{L}\p{N}_]*|начн[\p{L}\p{N}_]*|запланир[\p{L}\p{N}_]*|возобнов[\p{L}\p{N}_]*)""", RegexOption.IGNORE_CASE)
+    private val date = Regex("""(?:дат[ауы]|месяц[\p{L}\p{N}_]*|сезон[\p{L}\p{N}_]*|срок[\p{L}\p{N}_]*|год[\p{L}\p{N}_]*)\s+(?:премьер[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|выход[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*)|(?:премьер[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*)\s+(?:(?:аниме|фильма|сериала)\s+)?(?:состо[\p{L}\p{N}_]*|начн[\p{L}\p{N}_]*|запланир[\p{L}\p{N}_]*|возобнов[\p{L}\p{N}_]*)""", RegexOption.IGNORE_CASE)
     private val delay = Regex("""(?:(?:премьер[\p{L}\p{N}_]*|выход[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*|аниме)\s+(?:перенес[\p{L}\p{N}_]*|отлож[\p{L}\p{N}_]*|приостан[\p{L}\p{N}_]*|отмен[\p{L}\p{N}_]*)|(?:перенос[\p{L}\p{N}_]*|задержк[\p{L}\p{N}_]*|отмен[\p{L}\p{N}_]*)\s+(?:премьер[\p{L}\p{N}_]*|выход[\p{L}\p{N}_]*|показ[\p{L}\p{N}_]*|аниме\b|трансляц[\p{L}\p{N}_]*)|возобнов[\p{L}\p{N}_]*\s+(?:показ[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*))""", RegexOption.IGNORE_CASE)
     private val start = Regex("""(?:старт[\p{L}\p{N}_]*|начал[ао]сь|начался|начат[\p{L}\p{N}_]*)\s+(?:показ[\p{L}\p{N}_]*|трансляц[\p{L}\p{N}_]*)|(?:аниме|фильм)\s+(?:выш[её]л[\p{L}\p{N}_]*|стартова[\p{L}\p{N}_]*)|перв[\p{L}\p{N}_]*\s+сери[\p{L}\p{N}_]*\s+вышл[\p{L}\p{N}_]*""", RegexOption.IGNORE_CASE)
     private val timing = Regex("""(?:\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+20\d{2})?|(?:в\s+)?(?:январе|феврале|марте|апреле|мае|июне|июле|августе|сентябре|октябре|ноябре|декабре|зимой|весной|летом|осенью)(?:\s+20\d{2})?|20\d{2}\s*(?:год[\p{L}\p{N}_]*)?)""", RegexOption.IGNORE_CASE)
@@ -111,12 +113,14 @@ internal object AnimeNews {
         val source = apiUrl(row.str("url"), "/forum/news/") ?: "$SITE/forum/news/$id"
         val ru = linked?.str("russian")
         val name = linked?.str("name")
-        val display = if (!ru.isNullOrBlank() && !name.isNullOrBlank()) headline.replace("«$name»", "«$ru»") else headline
+        val nameRefs = NewsTitleNames.references(row.str("linked_type"), linked, body)
+        val display = NewsTitleNames.headline(headline, nameRefs)
         val dateText = if (kind == Kind.START || kind == Kind.DELAY) null else
             (evidence + body.lineSequence().take(6).map { outsideTitle(plain(it)) }.toList()).filter { date.containsMatchIn(it) }.flatMap { timing.findAll(it).map { hit -> hit.value }.toList() }.distinct().take(3)
                 .takeIf { it.isNotEmpty() }?.joinToString(" · ")
         return Entry("topic:$id", kind, display, dateText?.let { "Срок премьеры: $it" }, at,
-            source, image(linked), ids, if (linkedAnime) ru ?: name else null, name.takeIf { linkedAnime })
+            source, image(linked), ids, if (linkedAnime) ru ?: name else null, name.takeIf { linkedAnime },
+            rawHeadline = headline, nameRefs = nameRefs, relatedName = NewsTitleNames.related(display, nameRefs))
     }
     internal fun parsePremiere(row: JSONObject, now: Long): Entry? {
         val id = animeId(row.int("id")) ?: return null
@@ -141,6 +145,66 @@ internal object AnimeNews {
         // If an editorial post already reports the start, suppress its catalogue duplicate.
         val editorialStarts = sorted.filter { it.kind == Kind.START && it.key.startsWith("topic:") }.flatMap { it.animeIds }.toSet()
         return sorted.filterNot { it.key.startsWith("premiere:") && it.animeIds.any { id -> id in editorialStarts } }
+    }
+    private var lastNameLookup = 0L
+
+    /** Batched catalogue lookups for references in headlines only; cached separately from news. */
+    private suspend fun localize(context: Context, entries: List<Entry>, now: Long, canFetch: Boolean): List<Entry> {
+        val prefs = context.applicationContext.getSharedPreferences("anime_news_names_v1", Context.MODE_PRIVATE)
+        val known = mutableMapOf<NewsTitleNames.Key, NewsTitleNames.Ref>()
+        val refresh = mutableSetOf<NewsTitleNames.Key>()
+        fun key(k: NewsTitleNames.Key) = "${k.type}:${k.id}"
+        val unresolved = entries.filter { NewsTitleNames.exactUntranslated(it.rawHeadline, it.nameRefs) }
+        for (ref in unresolved.flatMap { it.nameRefs }.distinctBy { it.key }) {
+            val k = key(ref.key)
+            val saved = prefs.getString(k, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val cached = saved?.let { NewsTitleNames.fromRow(ref.key.type, it) }
+            if (cached?.key == ref.key) known[ref.key] = cached
+            val ttl = if (cached?.russian == null) 12 * 60 * 60_000L else 7 * DAY
+            if (saved == null || now - prefs.getLong(k + "_at", 0) >= ttl) refresh.add(ref.key)
+        }
+        if (canFetch && refresh.isNotEmpty() && now - lastNameLookup >= RETRY) {
+            lastNameLookup = now
+            for ((type, keys) in refresh.take(100).groupBy { it.type }) {
+                val path = when (type) { "anime" -> "animes"; "manga" -> "mangas"; "ranobe" -> "ranobe"; else -> continue }
+                for (chunk in keys.chunked(50)) {
+                    try {
+                        val ids = chunk.joinToString(",") { it.id.toString() }
+                        val reply = http.request("$SITE/api/$path?ids=$ids&limit=50",
+                            mapOf("User-Agent" to "AnixQ", "Accept" to "application/json")).text
+                        require(reply.length <= 1_000_000)
+                        val data = JSONArray(reply)
+                        val edit = prefs.edit()
+                        for (i in 0 until data.length()) {
+                            val row = data.optJSONObject(i) ?: continue
+                            val ref = NewsTitleNames.fromRow(type, row) ?: continue
+                            if (ref.key !in chunk) continue
+                            known[ref.key] = ref
+                            val k = key(ref.key)
+                            edit.putString(k, JSONObject().put("id", ref.key.id)
+                                .put("name", ref.name ?: JSONObject.NULL).put("russian", ref.russian ?: JSONObject.NULL).toString())
+                                .putLong(k + "_at", now)
+                        }
+                        // Empty responses or missing IDs are not cached as successful lookups.
+                        edit.apply()
+                    } catch (ex: CancellationException) { throw ex }
+                    catch (_: Exception) { /* Optional localization must not break the news feed. */ }
+                }
+            }
+            val stamps = prefs.all.entries.filter { it.key.endsWith("_at") && it.value is Long }.sortedByDescending { it.value as Long }
+            val trim = prefs.edit()
+            for ((i, entry) in stamps.withIndex()) {
+                if (i >= 350 || now - (entry.value as Long) > 30 * DAY)
+                    trim.remove(entry.key).remove(entry.key.removeSuffix("_at"))
+            }
+            trim.apply()
+        }
+        return entries.map { entry ->
+            if (entry.nameRefs.isEmpty()) return@map entry
+            val refs = NewsTitleNames.mergeRefs(entry.nameRefs, known)
+            val display = NewsTitleNames.headline(entry.rawHeadline, refs)
+            entry.copy(headline = display, relatedName = NewsTitleNames.related(display, refs))
+        }
     }
     suspend fun load(context: Context, force: Boolean = false): Feed = mutex.withLock {
         withContext(Dispatchers.IO) {
@@ -171,7 +235,7 @@ internal object AnimeNews {
                 if (now - last >= TTL) incomplete = true
                 try { all.addAll(parseRows(raw, endpoint.topic, now)) } catch (_: Exception) { incomplete = true }
             }
-            Feed(merge(all), incomplete, cached)
+            Feed(merge(localize(context, all, now, !incomplete)), incomplete, cached)
         }
     }
 }

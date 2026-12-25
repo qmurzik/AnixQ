@@ -93,6 +93,7 @@ class Nav(initialCatalog: String = "animelib") {
         }
         return searchScroll
     }
+    internal val newsState = NewsScreenState()
     var tab by mutableStateOf(Tab.HOME)
     // A search lens tap starts typing immediately; returning from a title does not
     // reopen the keyboard or erase the saved search result.

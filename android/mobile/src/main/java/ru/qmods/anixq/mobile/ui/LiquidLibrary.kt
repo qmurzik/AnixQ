@@ -6,10 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -46,26 +51,79 @@ internal fun LiquidLibrary(nav: Nav) {
     val pending = downloads.values.count { it.state == Downloads.State.RUNNING || it.state == Downloads.State.QUEUED }
     val failed = downloads.values.count { it.state == Downloads.State.FAILED }
     val locked = remember(version) { AppLock.lockedFolders(context) }
-    val folders = remember(version) { Bookmark.entries.associateWith { Store.titles(it).size } }
+    val folders = remember(version, locked) { Bookmark.entries.filterNot { it in locked }.associateWith { Store.titles(it).size } }
     val downloadLabel = when {
         pending > 0 -> "В очереди: $pending"
         failed > 0 -> "С ошибкой: $failed"
         finished > 0 -> "$finished " + plural(finished, "серия", "серии", "серий") + " офлайн"
         else -> "Для просмотра в дороге"
     }
-    LazyColumn(Modifier.fillMaxSize().background(Film.canvas),
+    val orbit = Looks.design == Looks.Design.ORBIT
+    var shelf by rememberSaveable(orbit) { mutableStateOf("recent") }
+    val dailyScroll = rememberLazyListState()
+    val savedScroll = rememberLazyListState()
+    val toolsScroll = rememberLazyListState()
+    val recents = if (orbit) active.drop(1) else active
+    val daily = !orbit || shelf == "recent"
+    val saved = !orbit || shelf == "saved"
+    val tools = !orbit || shelf == "tools"
+    val libraryScroll = when (shelf) { "tools" -> toolsScroll; "saved" -> savedScroll; else -> dailyScroll }
+    LazyColumn(Modifier.fillMaxSize().background(Film.canvas), state = libraryScroll,
         contentPadding = PaddingValues(bottom = LocalLiquidDockInset.current + 24.dp)) {
         item("header") {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = Film.edge, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    CinemaLabel("ЛИЧНАЯ ПОЛКА", color = Film.secondary)
-                    CinemaHeading("Медиатека", size = 34)
+                    CinemaLabel(if (orbit) "МОЁ ПРОСТРАНСТВО" else "ЛИЧНАЯ ПОЛКА", color = Film.ticket)
+                    if (orbit) CinemaHeading("Медиатека", size = 30)
+                    else Text("Медиатека", color = Film.paper, fontSize = 36.sp,
+                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
                 }
                 CinemaIcon(Icons.Default.Settings, "Настройки") { nav.push(SettingsRoute) }
             }
         }
-        item("offline") {
+        if (orbit) item("sections") {
+            EditionSegments(listOf("recent" to "Смотрю", "saved" to "Сохранено", "tools" to "Сервисы"), shelf) { shelf = it }
+        }
+        if (orbit && daily && active.isNotEmpty()) item("featured") {
+            val latest = active.first()
+            Box(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 6.dp)
+                .clip(RoundedCornerShape(20.dp)).background(Film.raised)) {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { nav.play(PlayerRoute(latest.title, resume = true)) }
+                    .padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(70.dp, 90.dp).clip(RoundedCornerShape(10.dp))) {
+                        CinemaArt(latest.title.thumb, Modifier.matchParentSize())
+                        LocalPreview(latest, Modifier.matchParentSize())
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        CinemaLabel("ПРОДОЛЖИТЬ", color = Film.ticket)
+                        Text(latest.title.title, color = Film.paper, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
+                        CinemaLabel("Серия ${latest.ep} · ${fmt(latest.pos)}")
+                        ProgressLine(latest.progress.toFloat(), height = 3.dp)
+                    }
+                    var more by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton({ more = true }) { Icon(Icons.Default.MoreVert, "Действия с тайтлом", tint = Film.paper) }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }, containerColor = Film.panel) {
+                            DropdownMenuItem(text = { Text("Открыть тайтл", color = Film.paper) }, onClick = { more = false; nav.open(latest.title) })
+                            DropdownMenuItem(text = { Text("Убрать из истории", color = Film.paper) }, onClick = {
+                                more = false; Store.removeFromHistory(latest.title.id)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        if (orbit && daily && active.isEmpty()) item("empty-progress") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Film.edge).clip(RoundedCornerShape(20.dp))
+                .background(Film.panel).padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                CinemaHeading("Что посмотрим?", size = 21)
+                CinemaLabel("После первой серии здесь появится кнопка продолжения.")
+                CinemaAction("Открыть каталог", { nav.tab = Tab.CATALOG }, filled = true)
+            }
+        }
+        if (daily) item("offline") {
             Column(Modifier.fillMaxWidth().padding(horizontal = Film.edge).clip(RoundedCornerShape(22.dp))
                 .background(Brush.linearGradient(listOf(Film.ticket.copy(alpha = .14f), Film.panel)))
                 .clickable(role = Role.Button) { nav.push(DownloadsRoute) }.padding(18.dp)) {
@@ -80,16 +138,16 @@ internal fun LiquidLibrary(nav: Nav) {
                 if (pending > 0 && finished > 0) CinemaLabel("Доступно без сети: $finished", Modifier.padding(top = 4.dp))
             }
         }
-        item("quick-links") {
+        if (daily || saved) item("quick-links") {
             Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShelfShortcut("История", Icons.Default.History, Modifier.weight(1f)) { nav.push(HistoryRoute) }
                 ShelfShortcut(if (lists.isEmpty()) "Подборки" else "Подборки · ${lists.size}", Icons.Default.CollectionsBookmark, Modifier.weight(1f)) { nav.push(CollectionsRoute) }
             }
         }
-        if (active.isNotEmpty()) {
+        if (daily && recents.isNotEmpty()) {
             item("recent-heading") { ShelfHeading("Недавние просмотры") }
-            items(active, key = { "rec-${it.title.id}" }) { e ->
+            items(recents, key = { "rec-${it.title.id}" }) { e ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 3.dp)
                     .clip(RoundedCornerShape(16.dp)).background(Film.panel).padding(7.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -115,19 +173,31 @@ internal fun LiquidLibrary(nav: Nav) {
                 }
             }
         }
-        item("folders") {
+        if (saved) item("folders") {
             ShelfHeading("Закладки")
             Column(Modifier.padding(horizontal = Film.edge), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Bookmark.entries.forEach { folder ->
+                val folderView: @Composable (Bookmark, Modifier) -> Unit = { folder, mod ->
                     val count = folders[folder] ?: 0
-                    CinemaRow(folder.title, if (folder in locked) "Закрытая папка" else "$count " + plural(count, "тайтл", "тайтла", "тайтлов"),
-                        if (folder in locked) Icons.Default.Lock else folder.icon) {
-                        AppLock.openFolder(context as Activity, folder) { nav.push(FolderRoute(folder)) }
-                    }
+                    val secure = folder in locked
+                    val caption = if (secure) "Закрытая папка" else "$count " + plural(count, "тайтл", "тайтла", "тайтлов")
+                    val glyph = if (secure) Icons.Default.Lock else folder.icon
+                    val open: () -> Unit = { AppLock.openFolder(context as Activity, folder) { nav.push(FolderRoute(folder)) } }
+                    if (orbit) Column(mod.heightIn(min = 94.dp).clip(RoundedCornerShape(17.dp))
+                        .background(Film.panel).clickable(role = Role.Button, onClick = open).padding(11.dp)) {
+                        Icon(glyph, null, Modifier.size(20.dp), tint = Film.ticket)
+                        Text(folder.title, Modifier.padding(top = 7.dp), color = Film.paper, fontWeight = FontWeight.Bold)
+                        CinemaLabel(caption)
+                    } else CinemaRow(folder.title, caption, glyph, open)
                 }
+                if (orbit) Bookmark.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        pair.forEach { folder -> folderView(folder, Modifier.weight(1f)) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                } else Bookmark.entries.forEach { folderView(it, Modifier.fillMaxWidth()) }
             }
         }
-        item("queue") {
+        if (tools) item("queue") {
             ShelfHeading("Открыть ещё")
             Column(Modifier.padding(horizontal = Film.edge), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 CinemaRow("Расписание", "Новые серии по дням", Icons.Default.CalendarMonth) { nav.push(ScheduleRoute) }
@@ -137,7 +207,7 @@ internal fun LiquidLibrary(nav: Nav) {
                 CinemaRow("Друзья", "Активность в Shikimori", Icons.Default.Group) { nav.push(FriendsRoute) }
             }
         }
-        item("connections") {
+        if (tools) item("connections") {
             ShelfHeading("На других устройствах")
             Column(Modifier.padding(horizontal = Film.edge), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 CinemaRow("Синхронизация", if (Sync.isOn) sync else "Общий прогресс и закладки", Icons.Default.CloudSync) {

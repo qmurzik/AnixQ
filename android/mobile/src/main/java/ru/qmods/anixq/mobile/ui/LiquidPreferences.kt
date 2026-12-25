@@ -89,3 +89,79 @@ internal enum class PrefSection(val title: String) { APPEARANCE("Внешний 
         }
     }
 }
+
+/** Both selections are saved independently. A preview illustrates arrangement, not a fake screenshot. */
+@Composable internal fun AppearanceChoices() {
+    Group("Дизайн приложения", "Настройте стиль всех экранов, включая медиатеку, расписание, пульт и загрузки.") {
+        Looks.Design.entries.forEach { d ->
+            val selected = Looks.interfaceMode == Looks.Interface.CINEMA && Looks.design == d
+            val tone = if (d == Looks.Design.LUMEN) androidx.compose.ui.graphics.Color(0xFFD9A774) else androidx.compose.ui.graphics.Color(0xFF8DE9C5)
+            Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
+                Looks.setDesign(d)
+                if (Looks.interfaceMode != Looks.Interface.CINEMA) Looks.setInterface(Looks.Interface.CINEMA)
+            }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(64.dp, 76.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (d == Looks.Design.LUMEN) androidx.compose.ui.graphics.Color(0xFF15121A)
+                        else androidx.compose.ui.graphics.Color(0xFF251E2E))) {
+                    Column(Modifier.fillMaxSize().padding(7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (d == Looks.Design.LUMEN) {
+                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp))
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(tone, tone.copy(alpha=.13f)))))
+                        } else {
+                            Row(Modifier.height(24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(tone.copy(alpha=.6f)))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(5.dp).background(tone.copy(alpha=.75f)))
+                                    Box(Modifier.fillMaxWidth(.7f).height(5.dp).background(tone.copy(alpha=.32f)))
+                                }
+                            }
+                            repeat(2) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(tone.copy(alpha=.20f))) }
+                        }
+                        Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(tone))
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(d.title, color = Pal.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(d.subtitle, color = Pal.muted, fontSize = 13.sp, lineHeight = 17.sp)
+                }
+                androidx.compose.material3.RadioButton(selected, onClick = null)
+            }
+        }
+        GroupRow("Классический", "Резервный интерфейс", value = if (Looks.interfaceMode == Looks.Interface.CLASSIC) "Выбран" else null,
+            divider = false) { Looks.setInterface(Looks.Interface.CLASSIC) }
+    }
+    Group("Управление плеером", "Выбирайте независимо от дизайна приложения.") {
+        Looks.PlayerStyle.entries.forEach { style ->
+            val selected = Looks.playerStyle == style
+            Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { Looks.setPlayerStyle(style) }
+                .padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val color = if (style == Looks.PlayerStyle.LUMEN) androidx.compose.ui.graphics.Color(0xFFD9A774) else androidx.compose.ui.graphics.Color(0xFF8DE9C5)
+                Box(Modifier.size(90.dp, 51.dp).clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color(0xFF252131))) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(6.dp).fillMaxWidth().height(2.dp).background(color))
+                    if (style == Looks.PlayerStyle.ORBIT) {
+                        Column(Modifier.align(Alignment.CenterEnd).padding(end=7.dp).size(13.dp,35.dp)
+                            .clip(RoundedCornerShape(7.dp)).background(color.copy(alpha=.23f)),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                            repeat(3) { Box(Modifier.size(4.dp).background(color, androidx.compose.foundation.shape.CircleShape)) }
+                        }
+                    } else Row(Modifier.align(Alignment.BottomCenter).padding(start=8.dp,end=8.dp,bottom=10.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        repeat(4) { Box(Modifier.size(4.dp).background(color, androidx.compose.foundation.shape.CircleShape)) }
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(style.title, color = Pal.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(style.subtitle, color = Pal.muted, fontSize = 13.sp, lineHeight = 17.sp)
+                }
+                androidx.compose.material3.RadioButton(selected, onClick = null)
+            }
+        }
+        if (Looks.playerStyle == Looks.PlayerStyle.ORBIT) {
+            GroupRow("Рукоять слева", "Переместить панель Orbit под левую руку",
+                trailing = { androidx.compose.material3.Switch(Looks.playerLeftHanded, { Looks.setPlayerLeftHanded(it) }) },
+                divider = false, onClick = { Looks.setPlayerLeftHanded(!Looks.playerLeftHanded) })
+        }
+    }
+}

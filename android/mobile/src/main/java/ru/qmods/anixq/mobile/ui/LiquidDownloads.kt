@@ -1,5 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
+
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -16,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -33,6 +36,7 @@ private enum class DownloadTab(val label: String) {
 
 @Composable
 internal fun LiquidDownloads(nav: Nav) {
+    val orbit = Looks.design == Looks.Design.ORBIT
     val ctx = LocalContext.current
     val entries by Downloads.items.collectAsState()
     var tab by rememberSaveable { mutableStateOf(DownloadTab.ALL) }
@@ -49,11 +53,18 @@ internal fun LiquidDownloads(nav: Nav) {
     }) { inset ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inset, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!orbit) item("shelf") {
+                Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.width(25.dp).height(2.dp).background(Pal.pink))
+                    Text("ОФЛАЙН-КОЛЛЕКЦИЯ", fontSize = 11.sp, letterSpacing = 1.8.sp, color = Pal.muted)
+                }
+            }
             if (network) item("network") { HomeNetworkSettings() }
             item("filter") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(DownloadTab.entries.toList()) { filter ->
-                        SecondaryChoice(filter.label, tab == filter) { tab = filter }
+                        SecondaryChoice(if (orbit) "${filter.label} · ${entries.values.count { filter.matches(it.state) }}" else filter.label, tab == filter) { tab = filter }
                     }
                 }
             }
@@ -75,7 +86,7 @@ internal fun LiquidDownloads(nav: Nav) {
                         Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { nav.open(title) }.padding(3.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PosterImage(title.thumb, Modifier.width(35.dp), 6.dp)
-                            Text(title.title, color = Pal.text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                            Text(title.title, color = Pal.text, fontSize = if (orbit) 17.sp else 21.sp, fontFamily = if (orbit) FontFamily.Default else FontFamily.Serif, fontWeight = FontWeight.SemiBold,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(onClick = {
@@ -90,8 +101,8 @@ internal fun LiquidDownloads(nav: Nav) {
                         Downloads.State.FAILED -> "Ошибка · повторить"
                         Downloads.State.RUNNING -> "Скачивание · ${(entry.progress.coerceIn(0f,1f) * 100).toInt()}%"
                     }
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Pal.card)
-                        .padding(start = 5.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (orbit) 20.dp else 5.dp)).background(if (orbit) Pal.card else Pal.bg)
+                        .padding(start = if (orbit) 7.dp else 0.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).clickable(enabled = entry.state == Downloads.State.DONE || entry.state == Downloads.State.FAILED) {
                             if (entry.state == Downloads.State.DONE) nav.play(PlayerRoute(entry.title, entry.episode.id, entry.team.id))
                             else Downloads.enqueue(entry.title, Downloads.episodes(entry.title.id) ?: listOf(entry.episode), listOf(entry.episode), entry.team.id) {
@@ -116,6 +127,7 @@ internal fun LiquidDownloads(nav: Nav) {
                             Icon(Icons.Default.Close, "Убрать серию ${entry.episode.number}", tint = Pal.muted)
                         }
                     }
+                    if (!orbit) HorizontalDivider(color = Pal.muted.copy(alpha = .22f))
                 }
             }
         }

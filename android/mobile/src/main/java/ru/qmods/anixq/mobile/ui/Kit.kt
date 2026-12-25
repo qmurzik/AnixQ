@@ -57,7 +57,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -230,8 +230,8 @@ fun MetaChip(text: String, icon: ImageVector? = null, tint: Color = Color.White)
 @Composable
 fun PrimaryButton(modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val liquid = Looks.interfaceMode == Looks.Interface.CINEMA
-    val shape = RoundedCornerShape(if (liquid) 26.dp else 14.dp)
-    val actionPaint = if (liquid) Brush.horizontalGradient(listOf(Color(0xFF91456A), Color(0xFF714A9B))) else Pal.accent
+    val shape = RoundedCornerShape(if (liquid && Looks.design == Looks.Design.ORBIT) 26.dp else 14.dp)
+    val actionPaint = if (liquid) Brush.horizontalGradient(listOf(if (Looks.design == Looks.Design.LUMEN) Color(0xFF81502F) else Color(0xFF146D59), if (Looks.design == Looks.Design.LUMEN) Color(0xFF92613D) else Color(0xFF236F70))) else Pal.accent
     Row(
         modifier.heightIn(min = 52.dp).shadow(if (enabled && !liquid) 14.dp else 0.dp, shape, ambientColor = Pal.pink, spotColor = Pal.pink)
             .clip(shape).background(if (enabled) actionPaint else Brush.horizontalGradient(listOf(Pal.cardHi, Pal.cardHi)))
@@ -298,7 +298,7 @@ fun Group(header: String? = null, footer: String? = null, content: @Composable (
         if (header != null) Text(if (liquid) header else header.uppercase(),
             fontSize = if (liquid) 15.sp else 13.sp, fontWeight = if (liquid) FontWeight.SemiBold else FontWeight.Normal,
             color = if (liquid) Pal.text else Pal.muted, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-        val shape = RoundedCornerShape(if (liquid) 22.dp else 12.dp)
+        val shape = RoundedCornerShape(if (liquid && Looks.design == Looks.Design.ORBIT) 22.dp else 12.dp)
         Column(Modifier.fillMaxWidth().clip(shape).background(Pal.card).then(if (liquid) Modifier.border(.5.dp, Pal.stroke, shape) else Modifier)) { content() }
         if (footer != null) Text(footer, fontSize = 13.sp, color = Pal.muted, lineHeight = 17.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp))
     }

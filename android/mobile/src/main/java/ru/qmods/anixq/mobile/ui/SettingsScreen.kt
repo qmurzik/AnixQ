@@ -58,7 +58,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -230,13 +230,7 @@ fun SettingsScreen(nav: Nav) {
     // Settings mirror account/provider changes even when the connection is updated externally.
     @Suppress("UNUSED_VARIABLE") val accountRevision = version
     PreferenceFrame(liquid, section, { section = it }, nav::pop) {
-        if (shows(PrefSection.APPEARANCE)) Group("Интерфейс") {
-            Looks.Interface.entries.forEach { mode ->
-                GroupRow(mode.title, value = if (Looks.interfaceMode == mode) "Выбран" else null) {
-                    Looks.setInterface(mode)
-                }
-            }
-        }
+        if (shows(PrefSection.APPEARANCE)) AppearanceChoices()
         if (liquid && section == PrefSection.APPEARANCE) GlassQualityGroup()
         if (shows(PrefSection.DEVICES)) Group("YummyAnime", "Войдите в аккаунт — доступ к каталогу и видео настроится автоматически.") {
             GroupRow(if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) "Выйти из YummyAnime" else "Войти в YummyAnime", icon = Icons.Default.AccountCircle, iconColor = Pal.pink) {
@@ -355,9 +349,9 @@ fun SettingsScreen(nav: Nav) {
                 Text("Акцент", fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(top = 14.dp))
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Looks.Accent.entries.filter { it != Looks.Accent.YOU || android.os.Build.VERSION.SDK_INT >= 31 }.forEach { a ->
-                        val c = if (a == Looks.Accent.YOU) Looks.dynamic ?: a.color else a.color
+                        val c = when (a) { Looks.Accent.YOU -> Looks.dynamic ?: a.color; Looks.Accent.DESIGN -> Pal.designAccent; else -> a.color }
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { Looks.set(a) }) {
-                            Box(Modifier.size(34.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c, a.second)))
+                            Box(Modifier.size(34.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c, if (a == Looks.Accent.DESIGN) c.copy(alpha=.75f) else a.second)))
                                 .border(if (Looks.accent == a) 3.dp else 0.dp, Pal.text, CircleShape))
                             Text(a.title, fontSize = 11.sp, color = Pal.muted, modifier = Modifier.padding(top = 4.dp))
                         }

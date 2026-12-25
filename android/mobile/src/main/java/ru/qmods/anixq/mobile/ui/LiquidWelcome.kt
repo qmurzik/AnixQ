@@ -1,5 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,6 +30,7 @@ import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
 
 @Composable
 internal fun LiquidWelcome(nav: Nav, done: () -> Unit) {
+    val orbit = Looks.design == Looks.Design.ORBIT
     val start = { done() }
     val sync = { done(); nav.push(SyncRoute) }
     val login = { done(); nav.push(LibLoginRoute) }
@@ -38,12 +42,26 @@ internal fun LiquidWelcome(nav: Nav, done: () -> Unit) {
         GlassBackdrop(content = {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                 Spacer(Modifier.height(24.dp))
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))
-                    .background(Brush.verticalGradient(listOf(Pal.pink.copy(alpha = .20f), Pal.card))).padding(24.dp)) {
-                    Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
-                    Spacer(Modifier.height(18.dp))
-                    Text("AnixQ", fontSize = 42.sp, lineHeight = 47.sp, fontWeight = FontWeight.Bold, color = Pal.text)
-                    Text("Ваши аниме на телефоне и большом экране", fontSize = 17.sp, color = Pal.muted)
+                if (orbit) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                        .background(Brush.horizontalGradient(listOf(Pal.card, Pal.pink.copy(alpha = .17f)))).padding(17.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)))
+                        Column {
+                            Text("AnixQ", fontSize = 29.sp, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                            Text("Кино всегда с собой", fontSize = 14.sp, color = Pal.muted)
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.width(32.dp).height(2.dp).background(Pal.pink))
+                            Text("ВАШ ДОМАШНИЙ КИНОТЕАТР", fontSize = 10.sp, letterSpacing = 1.5.sp, color = Pal.pink)
+                        }
+                        Text("AnixQ", fontSize = 56.sp, lineHeight = 60.sp, fontFamily = FontFamily.Serif, color = Pal.text)
+                        Text("От телефона до большого экрана. Продолжайте с того же кадра.", fontSize = 17.sp, color = Pal.muted)
+                    }
                 }
                 Spacer(Modifier.height(18.dp))
                 WelcomeFeature(Icons.Default.PlayArrow, "Смотреть в своём темпе", "Пропускайте опенинги и сохраняйте серии офлайн.")
@@ -54,7 +72,7 @@ internal fun LiquidWelcome(nav: Nav, done: () -> Unit) {
             }
         }, overlay = {
             if (!inline) GlassSurface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 8.dp)
-                .fillMaxWidth().onSizeChanged { footerPixels = it.height }, radius = 23.dp) {
+                .fillMaxWidth().onSizeChanged { footerPixels = it.height }, radius = if (orbit) 26.dp else 13.dp) {
                 WelcomeActions(start, sync, login)
             }
         }, active = !inline)
@@ -63,8 +81,9 @@ internal fun LiquidWelcome(nav: Nav, done: () -> Unit) {
 
 @Composable
 private fun WelcomeActions(start: () -> Unit, sync: () -> Unit, login: () -> Unit) {
+    val orbit = Looks.design == Looks.Design.ORBIT
     Column(Modifier.fillMaxWidth().padding(10.dp)) {
-        Button(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Начать без входа") }
+        Button(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(if (orbit) 24.dp else 9.dp)) { Text("Начать без входа") }
         TextButton(onClick = sync, modifier = Modifier.fillMaxWidth()) { Text("Синхронизировать устройства") }
         TextButton(onClick = login, modifier = Modifier.fillMaxWidth()) { Text("Войти в AnimeLib") }
     }

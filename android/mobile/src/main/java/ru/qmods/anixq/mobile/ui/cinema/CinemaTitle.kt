@@ -15,7 +15,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -27,7 +27,6 @@ import ru.qmods.anixq.mobile.ui.liquid.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -181,43 +180,83 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
         confirmButton = { TextButton({ showBookmark = false }) { Text("Закрыть", color = Film.paper) } },
     )
 
-    var episodesTab by rememberSaveable(start.slug) { mutableStateOf(false) }
+    val orbit = Looks.design == Looks.Design.ORBIT
+    var section by rememberSaveable(start.slug, orbit) { mutableStateOf(if (orbit) "episodes" else "about") }
+    val hasDiscover = related.isNotEmpty() || similar.isNotEmpty()
+    val episodesTab = section == "episodes"
+    val discoverTab = orbit && section == "discover" && hasDiscover
     var audioExpanded by rememberSaveable(start.slug) { mutableStateOf(false) }
     val summaryScroll = rememberLazyListState()
     val episodeScroll = rememberLazyListState()
-    val scroll = if (episodesTab) episodeScroll else summaryScroll
-    GlassBackdrop(modifier = Modifier.fillMaxSize().background(Film.canvas), content = {
-        LazyColumn(Modifier.fillMaxSize().background(Film.canvas), state = scroll,
-            contentPadding = PaddingValues(bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-            item("hero") {
-                Box(Modifier.fillMaxWidth().heightIn(min = 318.dp)) {
-                    CinemaArt(detail?.background ?: title.poster, Modifier.matchParentSize())
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = .32f), Color.Black.copy(alpha = .18f), Color.Black.copy(alpha = .9f)))))
-                    Column(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp)
-                            .statusBarsPadding().padding(top = 104.dp, bottom = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(playbackSourceLabel(SourceIds.catalogSource(start.slug)).uppercase(),
-                            color = Color.White.copy(alpha = .87f), fontSize = 11.sp, letterSpacing = 1.5.sp)
-                        Text(title.title, color = Color.White, fontSize = 32.sp, lineHeight = 35.sp,
-                            fontWeight = FontWeight.SemiBold)
-                        val metadata = listOfNotNull(
-                            title.meta.takeIf { it.isNotBlank() },
-                            title.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }
-                        ).joinToString("   ·   ")
-                        if (metadata.isNotBlank()) Text(metadata, color = Color.White, fontSize = 14.sp)
-                        title.episodeInfo?.let { Text(it, color = Color.White.copy(alpha = .83f), fontSize = 13.sp) }
+    val discoverScroll = rememberLazyListState()
+    // Ranges below index the actual episodes; many sources don't supply season metadata.
+    var indexPage by rememberSaveable(start.slug) { mutableIntStateOf(-1) }
+    val showIndex = !orbit && list.size > 24
+    val currentPage = (if (indexPage < 0) idx / 24 else indexPage).coerceIn(0, list.lastIndex.coerceAtLeast(0) / 24)
+    val visibleEpisodes = if (showIndex) list.drop(currentPage * 24).take(24) else list
+    val scroll = when { episodesTab -> episodeScroll; discoverTab -> discoverScroll; else -> summaryScroll }
+    val actions: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val resume = next?.let { Store.resumeEpisode(title, it) }
+                val watchLabel = when {
+                    next == null -> "К сериям"
+                    resume != null -> "Продолжить"
+                    else -> "Смотреть"
+                }
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Film.ticket)
+                    .clickable(role = Role.Button) { if (next != null) play(next) else section = "episodes" }
+                    .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PlayArrow, null, tint = Film.ink)
+                    Column {
+                        Text(watchLabel, color = Film.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        next?.let { Text("Серия ${it.number}" + (resume?.let { pos -> " · ${fmt(pos)}" } ?: ""),
+                            fontSize = 11.sp, color = Film.ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                androidx.compose.material3.IconButton({ showBookmark = true }, Modifier.size(48.dp)) {
+                    Icon(if (bookmark == null) Icons.Default.BookmarkBorder else Icons.Default.Bookmark,
+                        if (bookmark == null) "Добавить в закладки" else "Изменить закладку", tint = Film.paper)
+                }
+                if (list.isNotEmpty()) Box {
+                    androidx.compose.material3.IconButton({ showDownload = true }, Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Download, "Скачать серии", tint = Film.paper)
+                    }
+                    DropdownMenu(showDownload, { showDownload = false }, containerColor = Film.panel) {
+                        listOf("Следующие три" to list.drop(idx).take(3), "Все серии" to list).forEach { (label, batch) ->
+                            DropdownMenuItem(text = { Text(label, color = Film.paper) }, onClick = {
+                                showDownload = false
+                                download(batch)
+                            })
+                        }
                     }
                 }
             }
+    }
+    GlassBackdrop(modifier = Modifier.fillMaxSize().background(Film.canvas), content = {
+        LazyColumn(Modifier.fillMaxSize().background(Film.canvas), state = scroll,
+            contentPadding = PaddingValues(bottom = (if (orbit) 24.dp else 112.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+            item("hero") {
+                val source = playbackSourceLabel(SourceIds.catalogSource(start.slug))
+                if (orbit) OrbitTitleCover(title, source) else LumenTitleCover(title, detail?.background, source)
+            }
+            if (orbit) item("orbit-actions") {
+                Box(Modifier.padding(horizontal = Film.edge, vertical = 4.dp)
+                    .clip(RoundedCornerShape(26.dp)).background(Film.panel)) { actions() }
+            }
             item("tabs") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaAction("Обзор", { episodesTab = false }, Modifier.weight(1f), filled = !episodesTab)
-                    CinemaAction(if (list.isEmpty()) "Серии" else "Серии · ${list.size}",
-                        { episodesTab = true }, Modifier.weight(1f), filled = episodesTab)
+                val episodeLabel = if (list.isEmpty()) "Серии" else "Серии · ${list.size}"
+                if (orbit) {
+                    val tabs = listOf("episodes" to episodeLabel, "about" to "О тайтле") +
+                        if (hasDiscover) listOf("discover" to "Ещё") else emptyList()
+                    EditionSegments(tabs, if (section == "discover" && !hasDiscover) "about" else section) { section = it }
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaAction("Обзор", { section = "about" }, Modifier.weight(1f), filled = !episodesTab)
+                        CinemaAction(episodeLabel, { section = "episodes" }, Modifier.weight(1f), filled = episodesTab)
+                    }
                 }
             }
             if (degraded) item("alternatives") {
@@ -241,7 +280,7 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                     CinemaRow("Вход в YummyAnime", "Для озвучек, доступных после входа", Icons.Default.PersonAdd, { nav.push(AdvancedSettingsRoute) })
                 }
             }
-            if (options.isNotEmpty()) item("audio") {
+            if ((!orbit || episodesTab) && options.isNotEmpty()) item("audio") {
                 val selected = options.firstOrNull { it.team.id == team } ?: options.first()
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Box(Modifier.padding(horizontal = Film.edge)) {
@@ -262,13 +301,27 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                         loading = episodes == null && error == null,
                         action = if (error != null || episodes != null && list.isEmpty()) ({ attempt++ }) else null)
                 }
-                items(list, key = { "episode-${it.id}" }) { ep ->
+                if (showIndex) item("episode-index") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = Film.edge),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        items((list.size + 23) / 24) { page ->
+                            val span = "${list[page * 24].number}–${list[minOf(list.lastIndex, page * 24 + 23)].number}"
+                            CinemaAction(span, { indexPage = page }, filled = page == currentPage)
+                        }
+                    }
+                }
+                items(visibleEpisodes, key = { "episode-${it.id}" }) { ep ->
                     val saved = downloads[ep.id]
                     val progress = remember(title, ep, version) { Store.episodeProgress(title, ep) }
-                    Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (ep.id == next?.id) Film.raised else Film.panel).padding(8.dp),
+                    Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(if (orbit) 18.dp else 8.dp))
+                        .background(if (ep.id == next?.id) Film.raised else if (orbit) Film.panel else Film.canvas)
+                        .padding(horizontal = 8.dp, vertical = if (orbit) 9.dp else 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(ep.number, Modifier.width(40.dp).padding(start = 5.dp), color = Film.ticket, fontSize = 19.sp)
+                        Box(Modifier.width(44.dp).heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(11.dp)).background(if (orbit) Film.ticket.copy(alpha = .12f) else Color.Transparent),
+                            contentAlignment = Alignment.Center) {
+                            Text(ep.number, color = Film.ticket, fontSize = if (orbit) 17.sp else 19.sp, maxLines = 1)
+                        }
                         Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { play(ep) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             val watched = Store.isWatched(title, ep.number)
                             Text(Spoilers.title(ep, watched), color = Film.paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -306,7 +359,7 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                         }
                     }
                 }
-            } else {
+            } else if (!discoverTab) {
                 detail?.summary?.takeIf { it.isNotBlank() }?.let { synopsis ->
                     item("synopsis") {
                         Column(Modifier.padding(Film.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -347,6 +400,9 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                     item("videos") { VideosShelf(id) }
                     item("people") { PeopleShelves(id, nav) }
                 }
+                if (title.id > 0) item("comments") { CommentsPreview(title, nav) }
+            }
+            if (discoverTab || (!orbit && !episodesTab)) {
                 for ((label, cards) in listOf("Другие части" to related.map { it.first }, "Похожие тайтлы" to similar)) {
                     if (cards.isNotEmpty()) item(label) {
                         CinemaHeading(label, Modifier.padding(Film.edge), 26)
@@ -355,7 +411,6 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                         }
                     }
                 }
-                if (title.id > 0) item("comments") { CommentsPreview(title, nav) }
             }
         }
     }, overlay = {
@@ -372,45 +427,9 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                 }
             }
         }
-        GlassSurface(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+        if (!orbit) GlassSurface(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 8.dp).widthIn(max = 570.dp).fillMaxWidth(), radius = 28.dp) {
-            Row(Modifier.fillMaxWidth().padding(5.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                val resume = next?.let { Store.resumeEpisode(title, it) }
-                val watchLabel = when {
-                    next == null -> "К сериям"
-                    resume != null -> "Продолжить"
-                    else -> "Смотреть"
-                }
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Film.ticket)
-                    .clickable(role = Role.Button) { if (next != null) play(next) else episodesTab = true }
-                    .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, tint = Film.ink)
-                    Column {
-                        Text(watchLabel, color = Film.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        next?.let { Text("Серия ${it.number}" + (resume?.let { pos -> " · ${fmt(pos)}" } ?: ""),
-                            fontSize = 11.sp, color = Film.ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
-                }
-                androidx.compose.material3.IconButton({ showBookmark = true }, Modifier.size(48.dp)) {
-                    Icon(if (bookmark == null) Icons.Default.BookmarkBorder else Icons.Default.Bookmark,
-                        if (bookmark == null) "Добавить в закладки" else "Изменить закладку", tint = Film.paper)
-                }
-                if (list.isNotEmpty()) Box {
-                    androidx.compose.material3.IconButton({ showDownload = true }, Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Download, "Скачать серии", tint = Film.paper)
-                    }
-                    DropdownMenu(showDownload, { showDownload = false }, containerColor = Film.panel) {
-                        listOf("Следующие три" to list.drop(idx).take(3), "Все серии" to list).forEach { (label, batch) ->
-                            DropdownMenuItem(text = { Text(label, color = Film.paper) }, onClick = {
-                                showDownload = false
-                                download(batch)
-                            })
-                        }
-                    }
-                }
-            }
+            actions()
         }
     })
 }

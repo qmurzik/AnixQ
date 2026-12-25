@@ -24,25 +24,54 @@ import ru.qmods.anixq.tv.data.Title
 class CinemaInterfaceTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun cinemaTabsKeepTheMinimizedPlayer() {
+    @Test fun cinemaTabsKeepTheMinimizedPlayerAcrossBothEditions() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val nav = Nav()
         val route = PlayerRoute(Title(1, "title"), episodeId = 4, startAt = 75.0)
+        rule.runOnIdle {
+            Looks.init(context)
+            Looks.setDesign(Looks.Design.ORBIT)
+        }
         rule.setContent { LiquidNavigation(nav) }
-        rule.runOnIdle {
-            nav.play(route)
-            nav.minimizePlayer()
-        }
-        rule.onNodeWithText("Открыть").performClick().assertIsSelected()
-        rule.onNodeWithText("Поиск").performClick().assertIsSelected()
-        rule.runOnIdle {
-            assertEquals(Tab.SEARCH, nav.tab)
-            assertTrue(nav.focusSearch)
-            nav.focusSearch = false
-        }
-        rule.onNodeWithText("Моё").performClick().assertIsSelected()
+        rule.runOnIdle { nav.play(route); nav.minimizePlayer() }
+        rule.onNodeWithText("Обзор").performClick().assertIsSelected()
+        rule.onNodeWithText("Полка").performClick().assertIsSelected()
         rule.runOnIdle {
             assertEquals(Tab.LIBRARY, nav.tab)
+            nav.openSearch()
+            assertEquals(Tab.SEARCH, nav.tab)
+            assertTrue(nav.focusSearch)
+            nav.closeSearch()
             assertSame(route, nav.playerRoute)
+            Looks.setDesign(Looks.Design.LUMEN)
+        }
+        rule.onNodeWithText("Афиша").performClick().assertIsSelected()
+        rule.onNodeWithText("Эфир").performClick().assertIsSelected()
+        rule.runOnIdle {
+            assertEquals(Tab.HOME, nav.tab)
+            assertSame(route, nav.playerRoute)
+            Looks.setDesign(Looks.Design.ORBIT)
+        }
+    }
+
+    @Test fun designAndPlayerAreIndependentAndSurviveReload() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        rule.runOnIdle {
+            Looks.init(context)
+            Looks.setDesign(Looks.Design.LUMEN)
+            Looks.setPlayerStyle(Looks.PlayerStyle.ORBIT)
+            Looks.setPlayerLeftHanded(true)
+            Looks.init(context)
+            assertEquals(Looks.Design.LUMEN, Looks.design)
+            assertEquals(Looks.PlayerStyle.ORBIT, Looks.playerStyle)
+            assertTrue(Looks.playerLeftHanded)
+            Looks.setDesign(Looks.Design.ORBIT)
+            Looks.setPlayerStyle(Looks.PlayerStyle.LUMEN)
+            Looks.init(context)
+            assertEquals(Looks.Design.ORBIT, Looks.design)
+            assertEquals(Looks.PlayerStyle.LUMEN, Looks.playerStyle)
+            Looks.setPlayerStyle(Looks.PlayerStyle.ORBIT)
+            Looks.setPlayerLeftHanded(false)
         }
     }
 

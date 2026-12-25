@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,7 +48,7 @@ internal object Film {
     val ticket get() = Pal.pink
     val ink get() = if (ticket.luminance() > .45f) Color(0xFF211625) else Color.White
     val rule get() = if (Looks.light) Color.Black.copy(alpha=.10f) else Color.White.copy(alpha=.12f)
-    val edge = 20.dp
+    val edge get() = if (Looks.design == Looks.Design.LUMEN) 20.dp else 16.dp
 }
 
 internal val CinemaNavigationHeight = 68.dp
@@ -87,7 +87,7 @@ internal fun CinemaNavigation(nav: Nav) {
 
 @Composable
 internal fun CinemaHeading(text: String, modifier: Modifier = Modifier, size: Int = 36) {
-    Text(text, modifier, color = Film.paper, fontFamily = FontFamily.Default, fontSize = size.sp,
+    Text(text, modifier, color = Film.paper, fontFamily = if (Looks.design == Looks.Design.LUMEN) FontFamily.Serif else FontFamily.Default, fontSize = size.sp,
         lineHeight = (size + 2).sp, fontWeight = FontWeight.SemiBold)
 }
 
@@ -116,7 +116,7 @@ internal fun CinemaHeader(title: String, onBack: (() -> Unit)? = null, trailing:
 
 @Composable
 internal fun CinemaAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, filled: Boolean = false) {
-    val shape = RoundedCornerShape(23.dp)
+    val shape = RoundedCornerShape(if (Looks.design == Looks.Design.LUMEN) 12.dp else 24.dp)
     val color = if (filled) Film.ink else Film.paper
     Row(modifier.heightIn(min = 48.dp).clip(shape).background(if (filled) Film.ticket else Film.raised)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 13.dp, vertical = 10.dp),

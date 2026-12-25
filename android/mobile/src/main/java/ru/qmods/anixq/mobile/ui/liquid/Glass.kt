@@ -121,7 +121,9 @@ fun GlassSurface(
     val live = scene != null && scene.view === view && view.isHardwareAccelerated &&
         Build.VERSION.SDK_INT >= 31 && (quality == GlassQuality.AUTO || quality == GlassQuality.HIGH)
     val shape = RoundedCornerShape(radius)
-    val base = if (dark) Color(0xFF10141E) else Color(0xFFF3F5FA)
+    val lumen = Looks.design == Looks.Design.LUMEN
+    val base = if (dark) if (lumen) Color(0xFF1B141A) else Color(0xFF221A2A)
+        else if (lumen) Color(0xFFF5F0E7) else Color(0xFFF7F4EE)
     val alpha = when {
         quality == GlassQuality.OFF -> 1f
         live -> if (clear) .25f else .54f

@@ -1,5 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -28,6 +31,7 @@ import java.util.Locale
 
 @Composable
 internal fun LiquidSchedule(nav: Nav) {
+    val orbit = Looks.design == Looks.Design.ORBIT
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val revision by Store.version.collectAsState()
@@ -80,10 +84,16 @@ internal fun LiquidSchedule(nav: Nav) {
             }
             for ((key, episodes) in groups) {
                 if (selected.isNotEmpty() && key != selected) continue
-                item("date:$key") { Text(dayLabel(episodes.first().at), Modifier.padding(top = 12.dp), color = Pal.text,
-                    fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                item("date:$key") {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(dayLabel(episodes.first().at), color = Pal.text, fontSize = if (orbit) 18.sp else 23.sp,
+                            fontWeight = FontWeight.SemiBold, fontFamily = if (orbit) FontFamily.Default else FontFamily.Serif)
+                        if (!orbit) HorizontalDivider(Modifier.weight(1f), color = Pal.pink.copy(alpha = .45f))
+                    }
+                }
                 items(episodes, key = { "${it.shikiId}:${it.episode}:${it.at}" }) { entry ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Pal.card)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (orbit) 20.dp else 5.dp)).background(if (orbit) Pal.card else Pal.bg)
                         .clickable(enabled = opening == null) {
                             opening = entry.shikiId
                             scope.launch {
@@ -95,7 +105,13 @@ internal fun LiquidSchedule(nav: Nav) {
                                 finally { opening = null }
                             }
                         }.padding(9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PosterImage(entry.image, Modifier.width(43.dp), 9.dp)
+                        if (!orbit) {
+                            Column(Modifier.widthIn(min = 42.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(clock.format(Date(entry.at)), color = Pal.pink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Box(Modifier.width(1.dp).height(16.dp).background(Pal.muted.copy(alpha = .45f)))
+                            }
+                        }
+                        PosterImage(entry.image, Modifier.width(if (orbit) 43.dp else 34.dp), if (orbit) 10.dp else 4.dp)
                         Column(Modifier.weight(1f)) {
                             Text(entry.title, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             val total = entry.total?.takeIf { it > 0 }?.let { " из $it" }.orEmpty()
@@ -103,7 +119,7 @@ internal fun LiquidSchedule(nav: Nav) {
                                 color = Pal.muted, fontSize = 12.sp)
                         }
                         if (opening == entry.shikiId) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text(clock.format(Date(entry.at)), color = Pal.pink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        else if (orbit) Text(clock.format(Date(entry.at)), color = Pal.pink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

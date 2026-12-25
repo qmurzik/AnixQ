@@ -8,6 +8,9 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -21,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 
 /** Look of the app, like the iPhone's styles: dark (classic), OLED, light or as the system; accent colour. */
@@ -35,15 +39,41 @@ object Looks {
         app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putString("interface", value.name).apply()
     }
 
+    // Independent choices: switching appearance never recreates or changes playback.
+    enum class Design(val title: String, val subtitle: String) {
+        LUMEN("Lumen Cinema", "Кинематографичный · тёплая медь"),
+        ORBIT("Orbit", "Современный · мятное стекло"),
+    }
+    enum class PlayerStyle(val title: String, val subtitle: String) {
+        LUMEN("Lumen", "Тонкая строка управления внизу"),
+        ORBIT("Orbit", "Компактная панель у большого пальца"),
+    }
+    var design by mutableStateOf(Design.ORBIT); private set
+    var playerStyle by mutableStateOf(PlayerStyle.ORBIT); private set
+    var playerLeftHanded by mutableStateOf(false); private set
+
+    fun setDesign(value: Design) {
+        design = value
+        app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putString("design_ab", value.name).apply()
+    }
+    fun setPlayerStyle(value: PlayerStyle) {
+        playerStyle = value
+        app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putString("player_ab", value.name).apply()
+    }
+    fun setPlayerLeftHanded(value: Boolean) {
+        playerLeftHanded = value
+        app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putBoolean("player_left_handed", value).apply()
+    }
     enum class Mode(val title: String) { DARK("Тёмная"), OLED("OLED"), LIGHT("Светлая"), SYSTEM("Как в системе") }
     enum class Accent(val title: String, val color: Color, val second: Color) {
         ROSE("Роза", Color(0xFFFF4D7A), Color(0xFF8C52FF)), OCEAN("Океан", Color(0xFF0A84FF), Color(0xFF40C8E0)),
         MINT("Мята", Color(0xFF30D158), Color(0xFF40C8E0)), SUNSET("Закат", Color(0xFFFF9F0A), Color(0xFFFF453A)),
         VIOLET("Фиалка", Color(0xFFBF5AF2), Color(0xFF5E5CE6)), YOU("Material You", Color(0xFFFF4D7A), Color(0xFF8C52FF)),
+        DESIGN("Из оформления", Color(0xFF8DE9C5), Color(0xFF4CC5A6)),
     }
 
     var mode by mutableStateOf(Mode.DARK); private set
-    var accent by mutableStateOf(Accent.ROSE); private set
+    var accent by mutableStateOf(Accent.DESIGN); private set
     /** Resolved for the current system setting (SYSTEM → light or dark). */
     var light by mutableStateOf(false)
     /** Wallpaper colour for "Material You" (Android 12+). */
@@ -61,7 +91,7 @@ object Looks {
     fun init(c: Context) {
         app = c.applicationContext
         val p = app.getSharedPreferences("looks", Context.MODE_PRIVATE)
-        if(p.contains("posterAccent")) custom=Color(p.getInt("posterAccent",0))
+        custom = if (p.contains("posterAccent")) Color(p.getInt("posterAccent",0)) else null
         // A one-time adoption of the new interface; users can always return to Classic.
         if (!p.getBoolean("liquid_v2_seen", false)) {
             interfaceMode = Interface.CINEMA
@@ -71,7 +101,10 @@ object Looks {
         }
         GlassPreferences.load(app)
         mode = Mode.entries.getOrElse(p.getInt("mode", 0)) { Mode.DARK }
-        accent = Accent.entries.getOrElse(p.getInt("accent", 0)) { Accent.ROSE }
+        accent = Accent.entries.getOrElse(p.getInt("accent", Accent.DESIGN.ordinal)) { Accent.DESIGN }
+        design = Design.entries.firstOrNull { it.name == p.getString("design_ab", null) } ?: Design.ORBIT
+        playerStyle = PlayerStyle.entries.firstOrNull { it.name == p.getString("player_ab", null) } ?: PlayerStyle.ORBIT
+        playerLeftHanded = p.getBoolean("player_left_handed", false)
         if (Build.VERSION.SDK_INT >= 31) dynamic = Color(app.getColor(android.R.color.system_accent1_400))
     }
     fun set(m: Mode) { mode = m; app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putInt("mode", m.ordinal).apply() }
@@ -84,17 +117,32 @@ object Pal {
     private val oled get() = Looks.mode == Looks.Mode.OLED
 
     private val liquid get() = Looks.interfaceMode == Looks.Interface.CINEMA
+    private val lumen get() = Looks.design == Looks.Design.LUMEN
     val bg get() = if (liquid) {
-        if (dark) if (oled) Color.Black else Color(0xFF100F18) else Color(0xFFF8F6FA)
-    } else if (dark) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val card get() = if (liquid) { if (dark) if (oled) Color(0xFF111118) else Color(0xFF1D1B28) else Color.White } else if (dark) (if (oled) Color(0xFF0E0E10) else Color(0xFF1C1C1E)) else Color(0xFFFFFFFF)
-    val cardHi get() = if (liquid) { if (dark) if (oled) Color(0xFF1D1B25) else Color(0xFF2B2838) else Color(0xFFEFEAF2) } else if (dark) (if (oled) Color(0xFF1C1C1E) else Color(0xFF2C2C2E)) else Color(0xFFE5E5EA)
-    val stroke get() = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-    val text get() = if (liquid) { if (dark) Color(0xFFF7F2F8) else Color(0xFF18141E) } else if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-    val muted get() = if (liquid) { if (dark) Color(0xFFB2ABB9) else Color(0xFF685F72) } else if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
-    val faint get() = if (dark) Color(0xFF48484A) else Color(0xFFC7C7CC)
-    val pink: Color get() = Looks.custom ?: if (Looks.accent == Looks.Accent.YOU) Looks.dynamic ?: Looks.accent.color else if (liquid && Looks.accent == Looks.Accent.ROSE) { if (dark) Color(0xFFF1A5BB) else Color(0xFF9C385F) } else Looks.accent.color
-    val violet: Color get() = Looks.accent.second
+        if (dark) if (oled) Color.Black else if (lumen) Color(0xFF15121A) else Color(0xFF19151F)
+        else if (lumen) Color(0xFFF5F0E7) else Color(0xFFF7F4EE)
+    } else if (dark) Color.Black else Color(0xFFF2F2F7)
+    val card get() = if (liquid) { if (dark) if (oled) Color(0xFF121116) else if (lumen) Color(0xFF211A1D) else Color(0xFF251E2E) else Color.White }
+        else if (dark) if (oled) Color(0xFF0E0E10) else Color(0xFF1C1C1E) else Color.White
+    val cardHi get() = if (liquid) { if (dark) if (oled) Color(0xFF1D1B25) else if (lumen) Color(0xFF302429) else Color(0xFF342A3C) else if (lumen) Color(0xFFEAE2D5) else Color(0xFFEAE7EE) }
+        else if (dark) if (oled) Color(0xFF1C1C1E) else Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+    val stroke get() = if (dark) Color.White.copy(alpha = .10f) else Color.Black.copy(alpha = .10f)
+    val text get() = if (liquid) { if (dark) if (lumen) Color(0xFFF5F0E7) else Color(0xFFF7F4EE) else if (lumen) Color(0xFF251C1A) else Color(0xFF211927) }
+        else if (dark) Color.White else Color.Black
+    val muted get() = if (liquid) { if (dark) if (lumen) Color(0xFFBEABA6) else Color(0xFFB8AEBF) else if (lumen) Color(0xFF6F5A52) else Color(0xFF685F72) }
+        else if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
+    val faint get() = if (dark) Color(0xFF746A7D) else Color(0xFF9A939F)
+    val designAccent get() = if (lumen) { if (dark) Color(0xFFD9A774) else Color(0xFF8A522B) }
+        else { if (dark) Color(0xFF8DE9C5) else Color(0xFF126E58) }
+    val pink: Color get() = Looks.custom ?: when (Looks.accent) {
+        Looks.Accent.DESIGN -> if (liquid) designAccent else Looks.Accent.ROSE.color
+        Looks.Accent.YOU -> Looks.dynamic ?: Looks.accent.color
+        else -> Looks.accent.color
+    }
+    val violet: Color get() = if (Looks.accent == Looks.Accent.DESIGN && liquid) {
+        if (lumen) if (dark) Color(0xFFB87956) else Color(0xFF6D4023)
+        else if (dark) Color(0xFF5BC8B7) else Color(0xFF1B7B70)
+    } else Looks.accent.second
     val gold = Color(0xFFFFD60A)
     val green = Color(0xFF30D158)
     val orange = Color(0xFFFF9F0A)
@@ -114,6 +162,8 @@ fun AnixTheme(content: @Composable () -> Unit) {
     val system = isSystemInDarkTheme()
     Looks.light = when (Looks.mode) { Looks.Mode.LIGHT -> true; Looks.Mode.SYSTEM -> !system; else -> false }
     val base = Typography()
+    val headlineFont = if (Looks.interfaceMode == Looks.Interface.CINEMA && Looks.design == Looks.Design.LUMEN)
+        FontFamily.Serif else FontFamily.Default
     val context = LocalContext.current
     val onAccent = if (Pal.pink.luminance() > .45f) Color(0xFF201524) else Color.White
     val scheme = if (Looks.light) {
@@ -133,10 +183,15 @@ fun AnixTheme(content: @Composable () -> Unit) {
     }
     MaterialTheme(
         colorScheme = scheme,
+        shapes = if (Looks.interfaceMode != Looks.Interface.CINEMA) Shapes() else if (Looks.design == Looks.Design.LUMEN)
+            Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp),
+                large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(22.dp))
+            else Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp),
+                large = RoundedCornerShape(25.dp), extraLarge = RoundedCornerShape(30.dp)),
         typography = base.copy(
             titleLarge = TextStyle(fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold),
             titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-            headlineLarge = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
+            headlineLarge = TextStyle(fontFamily = headlineFont, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
             bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
             bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
         ),

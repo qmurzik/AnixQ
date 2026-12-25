@@ -35,26 +35,29 @@ jobs:
               if (project.path == ':mobile') {
                   project.pluginManager.withPlugin('com.android.application') {
                       project.extensions.getByName('androidComponents').finalizeDsl { extension ->
-                        extension.buildTypes.getByName('debug').applicationIdSuffix = '.liquidpreview'
-                        extension.buildTypes.getByName('debug').versionNameSuffix = '-liquid-preview'
+                        extension.buildTypes.getByName('debug').applicationIdSuffix = '.ab.liquidpreview'
+                        extension.buildTypes.getByName('debug').versionNameSuffix = '-ab-preview'
                       }
+                  }
+                  project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
                   }
               }
           }
           INIT
           mkdir -p mobile/src/debug/res/values
-          printf '%s\n' '<resources><string name="app_name">AnixQ Liquid Preview</string></resources>' > mobile/src/debug/res/values/liquid_preview_name.xml
-          BUILD_NUMBER=200 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:assembleDebug
+          printf '%s\n' '<resources><string name="app_name">AnixQ Lumen &amp; Orbit Preview</string></resources>' > mobile/src/debug/res/values/liquid_preview_name.xml
+          BUILD_NUMBER=201 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:assembleDebug
       - name: Upload preview APK
         uses: actions/upload-artifact@v4
         with:
-          name: AnixQ-Liquid-preview
+          name: AnixQ-AB-preview
           path: android/mobile/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
       - name: Run regression tests
         working-directory: android
-        run: BUILD_NUMBER=200 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:testDebugUnitTest
+        run: BUILD_NUMBER=201 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:testDebugUnitTest
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4

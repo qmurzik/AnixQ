@@ -17,7 +17,7 @@ internal object NewsTitleNames {
     private val latin = Regex("[A-Za-z]")
     private val seasonContext = Regex("""сезон|продолжен|франшиз|част[ьи]|сиквел""", RegexOption.IGNORE_CASE)
     private val seasonTail = Regex("""(?i)\s+(?:season\s*\d+|\d+(?:st|nd|rd|th)?\s+season|part\s*\d+|\d+|ii|iii|iv|v)(?:\s+(?:part\s*\d+|season\s*\d+))*\s*$""")
-    private val russianTail = Regex("""(?i)(?:[.\s]+часть\s*\d+|\s+\d+|\s+ii|\s+iii|\s+iv|\s+v|\s+\d+[-–]й\s+сезон)\s*$""")
+    private val russianTail = Regex("""(?:[.\s]+часть\s*\d+|\s+\d+|\s+ii|\s+iii|\s+iv|\s+v|\s+\d+[-–]й\s+сезон)\s*$""", RegexOption.IGNORE_CASE)
     private val words = Regex("""[^\p{L}\p{N}]+""")
     private fun normalize(value: String) = words.replace(Normalizer.normalize(value, Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace('ё', 'е'), " ").trim()

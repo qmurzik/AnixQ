@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Legacy Android 6/7 fallback, with identical monogram. -->
+    <path android:fillColor="#261A40" android:pathData="M28,6 H80 Q102,6 102,28 V80 Q102,102 80,102 H28 Q6,102 6,80 V28 Q6,6 28,6 Z"/>
+    <path android:fillColor="#4D2F65" android:pathData="M28,6 H80 Q102,6 102,28 V34 C77,9 32,17 6,45 V28 Q6,6 28,6 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#BEA7F9" android:strokeWidth="7.4"
+        android:strokeLineCap="round" android:pathData="M54,30.5 A23.5,23.5 0,1 1,53.99 77.5 A23.5,23.5 0,1 1,54 30.5 M70.4,70.4 L75,75"/>
+    <path android:fillColor="#F2E7FF" android:pathData="M48,43.2 Q46.1,42.1 46.1,44.4 L46.1,63.7 Q46.1,66 48.2,64.8 L65.4,55.2 Q67.2,54.1 65.4,53 Z"/>
+</vector>

@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The entire Q/play monogram fits inside the adaptive icon's 66dp safe circle. -->
+    <path android:fillColor="#00000000" android:strokeColor="#28000000" android:strokeWidth="10"
+        android:strokeLineCap="round" android:pathData="M54,32 A23,23 0,1 1,53.99 78 A23,23 0,1 1,54 32 M70.4,72.4 L75,77"/>
+    <path android:pathData="M54,28.5 A25.5,25.5 0,1 1,53.99 79.5 A25.5,25.5 0,1 1,54 28.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30" android:startY="27" android:endX="80" android:endY="83">
+                <item android:offset="0" android:color="#52CEB6FF"/>
+                <item android:offset="0.45" android:color="#116B50A4"/>
+                <item android:offset="1" android:color="#353D7CCA"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#00000000" android:strokeWidth="7.4" android:strokeLineCap="round"
+        android:pathData="M54,30.5 A23.5,23.5 0,1 1,53.99 77.5 A23.5,23.5 0,1 1,54 30.5 M70.4,70.4 L75,75">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="29" android:startY="28" android:endX="80" android:endY="81">
+                <item android:offset="0" android:color="#FFF7FF"/>
+                <item android:offset="0.25" android:color="#E0BFFF"/>
+                <item android:offset="0.58" android:color="#9D8CFC"/>
+                <item android:offset="1" android:color="#78CBE6"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#00000000" android:strokeColor="#B3FFFFFF" android:strokeWidth="1"
+        android:strokeLineCap="round" android:pathData="M33.5,46 C36.4,36.4 44.5,32.2 52.5,31.8"/>
+    <path android:fillColor="#00000000" android:strokeColor="#7BE2FFFF" android:strokeWidth="1"
+        android:strokeLineCap="round" android:pathData="M59,76 C65,74 69,71 71.8,66.5"/>
+    <!-- A rounded play symbol nested inside the ring. -->
+    <path android:pathData="M48,43.2 Q46.1,42.1 46.1,44.4 L46.1,63.7 Q46.1,66 48.2,64.8 L65.4,55.2 Q67.2,54.1 65.4,53 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="46" android:startY="43" android:endX="65" android:endY="66">
+                <item android:offset="0" android:color="#FFF9FF"/>
+                <item android:offset="0.48" android:color="#E6D5FF"/>
+                <item android:offset="1" android:color="#B2CDFF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

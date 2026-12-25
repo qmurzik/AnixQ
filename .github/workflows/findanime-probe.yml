@@ -20,11 +20,8 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Generate silent local test video
-        run: |
-          mkdir -p android/findprobe/src/main/res/raw
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -t 8 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart android/findprobe/src/main/res/raw/silent_probe.mp4
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of json android/findprobe/src/main/res/raw/silent_probe.mp4
+      - name: Verify bundled silent local test video
+        run: echo "d9bb1393c65a8c2e9562d470ae53fe4c1335dba1f3730bb4ce58b50d568e842d  android/findprobe/src/main/res/raw/silent_probe.mp4" | sha256sum -c -
       - name: Unit tests and APK
         working-directory: android
         run: gradle --no-daemon :findprobe:testDebugUnitTest :findprobe:assembleDebug

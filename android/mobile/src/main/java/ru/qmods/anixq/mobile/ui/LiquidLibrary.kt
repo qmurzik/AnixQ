@@ -87,19 +87,20 @@ internal fun LiquidLibrary(nav: Nav) {
         }
         if (orbit && daily && active.isNotEmpty()) item("featured") {
             val latest = active.first()
+            val info = latest.smartResume()
             Box(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 6.dp)
                 .clip(RoundedCornerShape(20.dp)).background(Film.raised)) {
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { nav.play(PlayerRoute(latest.title, resume = true)) }
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { nav.continueFrom(latest, info) }
                     .padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.size(70.dp, 90.dp).clip(RoundedCornerShape(10.dp))) {
                         CinemaArt(latest.title.thumb, Modifier.matchParentSize())
                         LocalPreview(latest, Modifier.matchParentSize())
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        CinemaLabel("ПРОДОЛЖИТЬ", color = Film.ticket)
+                        CinemaLabel(info.action, color = Film.ticket)
                         Text(latest.title.title, color = Film.paper, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
-                        CinemaLabel("Серия ${latest.ep} · ${fmt(latest.pos)}")
+                        SmartResumeDetails(info, Film.secondary)
                         ProgressLine(latest.progress.toFloat(), height = 3.dp)
                     }
                     var more by remember { mutableStateOf(false) }
@@ -147,7 +148,8 @@ internal fun LiquidLibrary(nav: Nav) {
         }
         if (daily && recents.isNotEmpty()) {
             item("recent-heading") { ShelfHeading("Недавние просмотры") }
-            items(recents, key = { "rec-${it.title.id}" }) { e ->
+            items(recents, key = { "rec-${it.title.slug}" }) { e ->
+                val info = e.smartResume()
                 Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 3.dp)
                     .clip(RoundedCornerShape(16.dp)).background(Film.panel).padding(7.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -160,12 +162,13 @@ internal fun LiquidLibrary(nav: Nav) {
                         Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
                             Text(e.title.title, color = Film.paper, fontWeight = FontWeight.Medium, fontSize = 14.sp,
                                 lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            CinemaLabel("Серия ${e.ep} · ${fmt(e.pos)}")
+                            SmartResumeDetails(info, Film.secondary)
+                            if (info.action != "Продолжить") CinemaLabel(info.action, color = Film.ticket)
                             ProgressLine(e.progress.toFloat(), Modifier.padding(top = 5.dp), 3.dp)
                         }
                     }
-                    IconButton({ nav.play(PlayerRoute(e.title, resume = true)) }) {
-                        Icon(Icons.Default.PlayArrow, "Продолжить ${e.title.title}", tint = Film.ticket)
+                    IconButton({ nav.continueFrom(e, info) }) {
+                        Icon(if (info.openTitle) Icons.Default.List else Icons.Default.PlayArrow, "${info.action}: ${e.title.title}", tint = Film.ticket)
                     }
                     IconButton({ Store.removeFromHistory(e.title.id) }) {
                         Icon(Icons.Default.Close, "Убрать ${e.title.title} из истории", tint = Film.secondary)

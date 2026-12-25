@@ -76,10 +76,10 @@ internal enum class PrefSection(val title: String) { APPEARANCE("Внешний 
 @Composable internal fun GlassQualityGroup() {
     val context = LocalContext.current
     val current = GlassPreferences.quality
-    Group("Жидкое стекло", "Эффект применяется к плавающим панелям и управлению. Содержимое остаётся резким.") {
+    Group("Жидкое стекло", "Оптика реагирует на цвета живого фона; на Android 13+ работает преломление. В плеере оттенок берётся из сохранённой обложки, а не видеокадров. Содержимое остаётся резким.") {
         GlassQuality.entries.forEachIndexed { index, value ->
             val (label, hint) = when (value) {
-                GlassQuality.AUTO -> "Автоматически" to "Подобрать качество для устройства"
+                GlassQuality.AUTO -> "Автоматически" to "Подстраивается под фон. При нагреве или экономии батареи упрощает эффекты."
                 GlassQuality.HIGH -> "Детально" to "Преломление и более чёткая кромка на совместимых устройствах"
                 GlassQuality.ECONOMY -> "Экономно" to "Упрощённая обработка для плавной прокрутки"
                 GlassQuality.OFF -> "Без стекла" to "Сплошные панели без оптических эффектов"

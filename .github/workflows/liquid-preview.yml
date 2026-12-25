@@ -11,7 +11,7 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -40,14 +40,15 @@ jobs:
                       }
                   }
                   project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
-                      systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+                      systemProperty 'robolectric.offline', 'true'
+                      systemProperty 'robolectric.dependency.dir', System.getenv('RUNNER_TEMP') + '/anixq-robolectric-sdk'
                   }
               }
           }
           INIT
           mkdir -p mobile/src/debug/res/values
           printf '%s\n' '<resources><string name="app_name">AnixQ Lumen &amp; Orbit Preview</string></resources>' > mobile/src/debug/res/values/liquid_preview_name.xml
-          BUILD_NUMBER=201 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:assembleDebug
+          BUILD_NUMBER=202 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:assembleDebug
       - name: Upload preview APK
         uses: actions/upload-artifact@v4
         with:
@@ -55,9 +56,15 @@ jobs:
           path: android/mobile/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/anixq-robolectric-sdk
+          key: anixq-robolectric-4.14.1-api28-34-35-v1
+      - name: Prepare verified Robolectric runtimes
+        run: bash android/mobile/ci/prepare-robolectric.sh "$RUNNER_TEMP/anixq-robolectric-sdk"
       - name: Run regression tests
         working-directory: android
-        run: BUILD_NUMBER=201 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:testDebugUnitTest
+        run: BUILD_NUMBER=202 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:testDebugUnitTest
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4

@@ -70,6 +70,7 @@ internal fun BrowseMasthead(nav: Nav, overArt: Boolean) {
 internal fun LumenCover(nav: Nav, title: Title, art: String?, entry: WatchEntry?) {
     // A true bleed to the top edge (incl. status bar); cap the height in landscape.
     val config = LocalConfiguration.current
+    val info = entry?.smartResume()
     val height = (config.screenHeightDp * .70f).coerceIn(365f, 625f).dp
     GlassBackdrop(modifier = Modifier.fillMaxWidth().height(height), content = {
         CinemaArt(art, Modifier.fillMaxSize())
@@ -85,11 +86,12 @@ internal fun LumenCover(nav: Nav, title: Title, art: String?, entry: WatchEntry?
             Text(title.title, Modifier.clickable(role = Role.Button) { nav.open(title) }, color = Color.White,
                 fontFamily = FontFamily.Serif, fontSize = if (config.screenWidthDp < 360) 32.sp else 39.sp,
                 lineHeight = 41.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (title.meta.isNotBlank()) Text(title.meta, color = Color.White.copy(alpha = .88f),
+            if (info != null) SmartResumeDetails(info, Color.White.copy(alpha = .9f))
+            else if (title.meta.isNotBlank()) Text(title.meta, color = Color.White.copy(alpha = .88f),
                 fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaAction(if (entry == null) "Открыть тайтл" else "Продолжить · серия ${entry.ep}",
-                    { if (entry == null) nav.open(title) else nav.play(PlayerRoute(title, resume = true)) },
+                CinemaAction(info?.action ?: "Открыть тайтл",
+                    { if (entry == null || info == null) nav.open(title) else nav.continueFrom(entry, info) },
                     Modifier.weight(1f), icon = if (entry == null) Icons.Default.Theaters else Icons.Default.PlayArrow, filled = true)
                 if (entry != null) GlassSurface(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { nav.open(title) },
                     radius = 24.dp, dark = true) {
@@ -125,7 +127,7 @@ internal fun OrbitResumeRow(nav: Nav, entries: List<WatchEntry>, featured: Title
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = if (entries.size > 1) (maxWidth - 48.dp).coerceAtMost(500.dp) else maxWidth - 30.dp
             LazyRow(contentPadding = PaddingValues(horizontal = 15.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(entries.take(10), key = { it.title.id }) { entry ->
+                items(entries.take(10), key = { it.title.slug }) { entry ->
                     OrbitStill(nav, entry.title, entry.title.poster, entry, Modifier.width(width))
                 }
             }
@@ -135,6 +137,7 @@ internal fun OrbitResumeRow(nav: Nav, entries: List<WatchEntry>, featured: Title
 
 @Composable
 private fun OrbitStill(nav: Nav, title: Title, image: String?, entry: WatchEntry?, modifier: Modifier) {
+    val info = entry?.smartResume()
     GlassBackdrop(modifier = modifier.heightIn(min = 166.dp, max = 245.dp).aspectRatio(1.72f).clip(RoundedCornerShape(23.dp)), content = {
         CinemaArt(image, Modifier.matchParentSize())
         if (entry != null) LocalPreview(entry, Modifier.matchParentSize())
@@ -144,21 +147,21 @@ private fun OrbitStill(nav: Nav, title: Title, image: String?, entry: WatchEntry
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().clickable(role = Role.Button) { nav.open(title) }.padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (entry != null) "Продолжить" else "В эфире", color = Color.White.copy(alpha = .84f), fontSize = 12.sp)
+                Text(info?.action ?: "В эфире", color = Color.White.copy(alpha = .84f), fontSize = 12.sp)
                 Text(title.title, color = Color.White, fontSize = 20.sp, lineHeight = 23.sp, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 if (entry != null) {
-                    Text("Серия ${entry.ep} · ${fmt(entry.pos)}", color = Color.White.copy(alpha = .9f), fontSize = 12.sp)
+                    if (info != null) SmartResumeDetails(info, Color.White.copy(alpha = .9f))
                     Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(3.dp).background(Color.White.copy(alpha = .30f))) {
                         Box(Modifier.fillMaxWidth(entry.progress.toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(Film.ticket))
                     }
                 }
             }
             GlassSurface(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
-                if (entry == null) nav.open(title) else nav.play(PlayerRoute(title, resume = true))
+                if (entry == null || info == null) nav.open(title) else nav.continueFrom(entry, info)
             }, radius = 24.dp, clear = false, dark = true) {
-                Icon(if (entry == null) Icons.Default.ArrowForward else Icons.Default.PlayArrow,
-                    if (entry == null) "Открыть тайтл" else "Продолжить ${title.title}",
+                Icon(if (entry == null || info?.openTitle == true) Icons.Default.ArrowForward else Icons.Default.PlayArrow,
+                    info?.let { "${it.action}: ${title.title}" } ?: "Открыть тайтл",
                     Modifier.align(Alignment.Center).size(26.dp), tint = Color.White)
             }
         }

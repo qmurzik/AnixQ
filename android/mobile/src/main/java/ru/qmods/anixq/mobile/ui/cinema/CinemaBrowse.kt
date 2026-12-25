@@ -105,9 +105,9 @@ internal fun CinemaHome(nav: Nav) {
                     TextButton(onClick = { nav.push(HistoryRoute) }) { Text("История", color = Film.ticket) }
                 }
             }
-            items(history.drop(1).take(3), key = { "continue-${it.title.id}" }) { entry ->
+            items(history.drop(1).take(3), key = { "continue-${it.title.slug}" }) { entry ->
                 CinemaWatch(entry, onOpen = { nav.open(entry.title) },
-                    onPlay = { nav.play(PlayerRoute(entry.title, resume = true)) },
+                    onPlay = { nav.continueFrom(entry) },
                     onRemove = { Store.removeFromHistory(entry.title.id) })
             }
         }
@@ -159,6 +159,7 @@ private fun CinemaShelf(label: String, titles: List<Title>, nav: Nav, onAll: () 
 
 @Composable
 private fun CinemaWatch(entry: WatchEntry, onOpen: () -> Unit, onPlay: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+    val info = entry.smartResume()
     Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp))
         .background(Film.panel).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(70.dp, 68.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen)) {
@@ -167,12 +168,13 @@ private fun CinemaWatch(entry: WatchEntry, onOpen: () -> Unit, onPlay: (() -> Un
         }
         Column(Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(entry.title.title, color = Film.paper, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            CinemaLabel("Серия ${entry.ep} · ${fmt(entry.pos)}")
+            SmartResumeDetails(info, Film.secondary)
+            if (onPlay != null && info.action != "Продолжить") CinemaLabel(info.action, color = Film.ticket)
             Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(5.dp)).background(Film.rule)) {
-                Box(Modifier.fillMaxWidth(entry.progress.toFloat()).fillMaxHeight().background(Film.ticket))
+                Box(Modifier.fillMaxWidth(entry.progress.toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f).fillMaxHeight().background(Film.ticket))
             }
         }
-        if (onPlay != null) CinemaIcon(Icons.Default.PlayArrow, "Продолжить ${entry.title.title}", onPlay)
+        if (onPlay != null) CinemaIcon(if (info.openTitle) Icons.Default.List else Icons.Default.PlayArrow, "${info.action}: ${entry.title.title}", onPlay)
         if (onRemove != null) CinemaIcon(Icons.Default.Close, "Убрать ${entry.title.title} из истории", onRemove)
     }
 }

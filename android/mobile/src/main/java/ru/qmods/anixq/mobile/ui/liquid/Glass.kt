@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -44,6 +45,7 @@ object GlassPreferences {
         private set
 
     fun load(context: Context) {
+        GlassBudget.start(context)
         val stored = context.getSharedPreferences("anixq_liquid_ui", Context.MODE_PRIVATE)
             .getString("opticalQuality", null)
         quality = GlassQuality.values().firstOrNull { it.name == stored } ?: GlassQuality.AUTO
@@ -76,7 +78,7 @@ fun GlassBackdrop(
     overlay: @Composable BoxScope.() -> Unit,
     active: Boolean = true,
 ) {
-    val quality = GlassPreferences.quality
+    val quality = GlassBudget.effective
     val capture = active && Build.VERSION.SDK_INT >= 31 &&
         (quality == GlassQuality.AUTO || quality == GlassQuality.HIGH)
     val layer = if (capture) rememberGraphicsLayer() else null
@@ -115,19 +117,23 @@ fun GlassSurface(
     dark: Boolean = !Looks.light,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
-    val quality = GlassPreferences.quality
+    val quality = GlassBudget.effective
     val scene = LocalScene.current
     val view = LocalView.current
     val live = scene != null && scene.view === view && view.isHardwareAccelerated &&
         Build.VERSION.SDK_INT >= 31 && (quality == GlassQuality.AUTO || quality == GlassQuality.HIGH)
     val shape = RoundedCornerShape(radius)
     val lumen = Looks.design == Looks.Design.LUMEN
-    val base = if (dark) if (lumen) Color(0xFF1B141A) else Color(0xFF221A2A)
+    val neutral = if (dark) if (lumen) Color(0xFF1B141A) else Color(0xFF221A2A)
         else if (lumen) Color(0xFFF5F0E7) else Color(0xFFF7F4EE)
+    // The decoder lives outside Compose. Only tint non-live islands, bounded so
+    // white player controls remain legible even over all-white subtitles or snow.
+    val art = if (!live && quality != GlassQuality.OFF && quality != GlassQuality.ECONOMY) LocalMediaTone.current else null
+    val base = if (art == null) neutral else lerp(neutral, art, if (dark) .13f else .08f)
     val alpha = when {
         quality == GlassQuality.OFF -> 1f
         live -> if (clear) .25f else .54f
-        else -> if (clear) .78f else .91f
+        else -> if (clear && art != null) .84f else if (clear) .78f else .91f
     }
     val rim = remember(dark) { Brush.linearGradient(listOf(
         Color.White.copy(alpha = if (dark) .46f else .82f),
@@ -155,7 +161,7 @@ private fun SampledPane(
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
         val corner = min(radius.toPx(), min(size.width, size.height) * .5f)
         val effect = if (size.width > 0 && size.height > 0 && Build.VERSION.SDK_INT >= 31) {
-            GlassOptics.effect(size.width, size.height, corner, density, clear, quality)
+            GlassOptics.effect(size.width, size.height, corner, density, clear, quality, dark)
         } else null
         scratch.renderEffect = effect
         val veil = base.copy(alpha = if (clear) .24f else if (dark) .53f else .55f)

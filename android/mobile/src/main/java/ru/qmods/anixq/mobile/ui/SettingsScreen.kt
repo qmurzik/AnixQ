@@ -231,6 +231,7 @@ fun SettingsScreen(nav: Nav) {
     @Suppress("UNUSED_VARIABLE") val accountRevision = version
     PreferenceFrame(liquid, section, { section = it }, nav::pop) {
         if (shows(PrefSection.APPEARANCE)) AppearanceChoices()
+        if (liquid && section == PrefSection.APPEARANCE) PlayerConstructorGroup()
         if (liquid && section == PrefSection.APPEARANCE) GlassQualityGroup()
         if (shows(PrefSection.DEVICES)) Group("YummyAnime", "Войдите в аккаунт — доступ к каталогу и видео настроится автоматически.") {
             GroupRow(if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) "Выйти из YummyAnime" else "Войти в YummyAnime", icon = Icons.Default.AccountCircle, iconColor = Pal.pink) {

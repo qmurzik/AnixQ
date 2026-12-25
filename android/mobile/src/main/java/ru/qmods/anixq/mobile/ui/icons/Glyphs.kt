@@ -58,6 +58,11 @@ internal fun glyph(n: String, orbit: Boolean): Glyph? {
     val spark = "M10 5 Q10.9 10.3 16 11.5 Q10.9 12.7 10 18 Q9.1 12.7 4 11.5 Q9.1 10.3 10 5 Z "
     return when (n) {
         // App sections and artwork
+        "List" -> Glyph("M9 6 H20 M9 12 H20 M9 18 H20", points(5 to 6, 5 to 12, 5 to 18))
+        "KeyboardArrowUp" -> l("M6 15 L12 9 L18 15")
+        "Layers" -> l("M3 8 L12 3 L21 8 L12 13 Z M4 12 L12 16 L20 12 M4 16 L12 20 L20 16")
+        "Save" -> l(frame(4,3,20,21) + "M8 3 V10 H16 V3 M8 21 V15 H16 V21")
+
         "ConfirmationNumber" -> l("M3.5 7.2 H20.5 V10.0 Q17.4 10.2 17.4 12 Q17.4 13.8 20.5 14 V16.8 H3.5 V14 Q6.6 13.8 6.6 12 Q6.6 10.2 3.5 10 Z M12 8.5 V10 M12 12 V13 M12 15 V16")
         "Explore" -> l(circle(12.0,12.0,8.6) + "M15.8 7.8 L13.5 13.5 L7.8 15.8 L10.5 10.5 Z M10.5 10.5 L13.5 13.5")
         "Public" -> Glyph("M15.7 5.1 A7.4 7.4 0 1 0 19.0 11.9 M2.2 16.8 C6 10.4 16.6 6 21.0 7.8 C24 11 15.5 18.8 7.3 20.1 C4.3 20.8 2.0 19.8 2.2 16.8", circle(19.0,4.8,1.45))

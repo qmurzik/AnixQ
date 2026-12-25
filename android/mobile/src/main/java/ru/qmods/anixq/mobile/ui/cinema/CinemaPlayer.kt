@@ -35,6 +35,10 @@ import androidx.compose.ui.unit.sp
 import ru.qmods.anixq.mobile.ui.liquid.GlassBackdrop
 import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
 import ru.qmods.anixq.mobile.ui.liquid.WithoutGlassBackdrop
+import ru.qmods.anixq.mobile.ui.DockAction
+import ru.qmods.anixq.mobile.ui.PlayerDockSpec
+import ru.qmods.anixq.mobile.ui.rememberPlayerDock
+import ru.qmods.anixq.mobile.ui.icon
 import ru.qmods.anixq.mobile.ui.Nav
 import ru.qmods.anixq.mobile.ui.Panel
 import ru.qmods.anixq.mobile.ui.PlayerModel
@@ -70,6 +74,7 @@ internal fun CinemaControls(
 ) {
     val orbit = Looks.playerStyle == Looks.PlayerStyle.ORBIT
     val left = orbit && Looks.playerLeftHanded
+    val dock = rememberPlayerDock(orbit)
     var scrub by remember(m.episode?.id) { mutableStateOf<Double?>(null) }
     var tools by remember(m.episode?.id, orbit, landscape) { mutableStateOf(false) }
     BackHandler(enabled = tools) { tools = false; touched() }
@@ -83,11 +88,48 @@ internal fun CinemaControls(
         PlayerGlyph(if (m.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
             if (m.playing) "Пауза" else "Воспроизвести", { m.toggle(); touched() }, tint = accent)
     }
-    val voice: @Composable () -> Unit = {
-        PlayerGlyph(Icons.Default.GraphicEq, "Выбрать озвучку", { onPanel(Panel.TEAMS) })
+    fun available(action: DockAction): Boolean = when (action) {
+        DockAction.NEXT -> m.hasNext
+        DockAction.PREVIOUS -> m.hasPrev
+        DockAction.QUALITY -> m.qualities.size > 1
+        DockAction.SOURCE -> m.sourceOptions.size > 1
+        DockAction.BALANCER -> m.balancerOptions.size > 1
+        DockAction.TV -> Store.remoteChannel.isNotEmpty()
+        DockAction.PIP -> Build.VERSION.SDK_INT >= 26
+        else -> true
     }
-    val episodes: @Composable () -> Unit = {
-        PlayerGlyph(Icons.Default.ViewList, "Выбрать серию", { onPanel(Panel.EPISODES) })
+    fun label(action: DockAction): String = when (action) {
+        DockAction.SPEED -> "Скорость · ${m.speed}×"
+        DockAction.SCALE -> if (fill) "Вписать видео" else "Заполнить экран"
+        DockAction.ROOM -> if (roomActive) "Открыть комнату" else action.label
+        DockAction.TV -> "Продолжить на ТВ"
+        else -> action.label
+    }
+    fun execute(action: DockAction) {
+        touched()
+        when (action) {
+            DockAction.EPISODES -> onPanel(Panel.EPISODES)
+            DockAction.VOICE -> onPanel(Panel.TEAMS)
+            DockAction.QUALITY -> onPanel(Panel.QUALITY)
+            DockAction.SOURCE -> onPanel(Panel.SOURCE)
+            DockAction.BALANCER -> onPanel(Panel.BALANCER)
+            DockAction.SPEED -> onPanel(Panel.SPEED)
+            DockAction.SUBTITLES -> onPanel(Panel.SUBS)
+            DockAction.AV -> onPanel(Panel.TUNE)
+            DockAction.SLEEP -> onPanel(Panel.SLEEP)
+            DockAction.PREVIOUS -> m.prev()
+            DockAction.NEXT -> m.next()
+            DockAction.BACK_10 -> m.seekBy(-10.0)
+            DockAction.FORWARD_10 -> m.seekBy(10.0)
+            DockAction.SCALE -> onFill()
+            DockAction.LOCK -> onLock()
+            DockAction.PIP -> onPip()
+            DockAction.TV -> onTv()
+            DockAction.ROOM -> onRoom()
+        }
+    }
+    val slot: @Composable (DockAction) -> Unit = { action ->
+        PlayerGlyph(action.icon, label(action), { execute(action) })
     }
     Box(Modifier.fillMaxSize()) {
         // Two short gradients, not a scrim over the frame. Text remains legible on snow and whites.
@@ -97,9 +139,11 @@ internal fun CinemaControls(
             Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .80f)))))
         BoxWithConstraints(Modifier.fillMaxSize().then(if (landscape) Modifier.safeDrawingPadding() else Modifier)
             .padding(horizontal = if (landscape) 12.dp else 4.dp)) {
-            val showsTimes = maxWidth >= 350.dp
-            val wide = maxWidth >= 590.dp
             val verticalPod = orbit && maxHeight >= 198.dp && maxWidth >= 300.dp
+            val showsTimes = maxWidth >= 350.dp && (verticalPod || maxWidth >= 500.dp || dock.slots.isEmpty())
+            val inlineLimit = PlayerDockSpec.inlineCount(maxWidth.value.toInt(), showsTimes)
+            val limit = if (verticalPod) PlayerDockSpec.sideCount(maxHeight.value.toInt()) else inlineLimit
+            val visible = dock.slots.filter(::available).take(limit)
             // The header gives the pod its entire column (including on a left-handed phone).
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = if (left && verticalPod) 56.dp else 0.dp,
                 end = if (orbit && !left && verticalPod) 56.dp else 0.dp),
@@ -113,16 +157,17 @@ internal fun CinemaControls(
                         lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontFamily = if (orbit) FontFamily.SansSerif else FontFamily.Serif)
                 }
-                if (wide && Store.remoteChannel.isNotEmpty()) PlayerGlyph(Icons.Default.Tv, "Продолжить на ТВ", onTv)
                 PlayerGlyph(Icons.Default.Tune, "Действия плеера", { touched(); tools = !tools })
             }
             if (verticalPod) {
-                PlayerIsland(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-                    .offset(y = if (maxHeight < 238.dp) (-22).dp else (-4).dp), radius = 24.dp) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        episodes()
-                        play()
-                        voice()
+                Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .fillMaxHeight().padding(bottom = 54.dp), contentAlignment = Alignment.Center) {
+                    PlayerIsland(radius = 24.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            visible.take(1).forEach { slot(it) }
+                            play()
+                            visible.drop(1).forEach { slot(it) }
+                        }
                     }
                 }
             }
@@ -130,16 +175,13 @@ internal fun CinemaControls(
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (landscape) 6.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (!verticalPod) play()
-                if (orbit && !verticalPod && showsTimes) { episodes(); voice() }
-                ClockLabel(fmt(scrub ?: m.pos))
+                val beforeTime = orbit || dock.leading
+                if (!verticalPod && beforeTime) visible.forEach { slot(it) }
+                if (maxWidth >= 210.dp) ClockLabel(fmt(scrub ?: m.pos))
                 Scrubber(m, scrub, { scrub = it; touched() }, { m.seekFromTimeline(it); scrub = null; touched() },
                     { scrub = null }, Modifier.weight(1f).padding(horizontal = 8.dp), accent)
-                if (showsTimes && (!orbit || verticalPod || wide)) ClockLabel(if (m.dur > 0) fmt(m.dur) else "–:––")
-                if (!orbit && wide) {
-                    PlayerGlyph(Icons.Default.ViewList, "Выбрать серию", { onPanel(Panel.EPISODES) })
-                    PlayerGlyph(Icons.Default.GraphicEq, "Выбрать озвучку", { onPanel(Panel.TEAMS) })
-                }
-                if (wide && m.hasNext) PlayerGlyph(Icons.Default.SkipNext, "Следующая серия", { m.next(); touched() })
+                if (showsTimes) ClockLabel(if (m.dur > 0) fmt(m.dur) else "–:––")
+                if (!verticalPod && !beforeTime) visible.forEach { slot(it) }
                 PlayerGlyph(if (landscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                     if (landscape) "Свернуть полный экран" else "Во весь экран", { onFullscreen(!landscape) })
             }
@@ -158,24 +200,10 @@ internal fun CinemaControls(
                             PlayerGlyph(Icons.Default.Close, "Закрыть действия", { tools = false; touched() })
                         }
                         Column(Modifier.verticalScroll(rememberScrollState())) {
-                        ToolItem(Icons.Default.ViewList, "Серии") { choose { onPanel(Panel.EPISODES) } }
-                        ToolItem(Icons.Default.GraphicEq, "Озвучка") { choose { onPanel(Panel.TEAMS) } }
-                        if (m.qualities.size > 1) ToolItem(Icons.Default.HighQuality, "Качество") { choose { onPanel(Panel.QUALITY) } }
-                        if (m.sourceOptions.size > 1) ToolItem(Icons.Default.GraphicEq, "Источник") { choose { onPanel(Panel.SOURCE) } }
-                        if (m.balancerOptions.size > 1) ToolItem(Icons.Default.Tune, "Балансер") { choose { onPanel(Panel.BALANCER) } }
-                        ToolItem(Icons.Default.Speed, "Скорость · ${m.speed}×") { choose { onPanel(Panel.SPEED) } }
-                        ToolItem(Icons.Default.ClosedCaption, "Субтитры") { choose { onPanel(Panel.SUBS) } }
-                        ToolItem(Icons.Default.Equalizer, "Картинка и звук") { choose { onPanel(Panel.TUNE) } }
-                        ToolItem(Icons.Default.Bedtime, "Таймер сна") { choose { onPanel(Panel.SLEEP) } }
-                        if (m.hasPrev) ToolItem(Icons.Default.SkipPrevious, "Предыдущая серия") { choose { m.prev() } }
-                        if (m.hasNext) ToolItem(Icons.Default.SkipNext, "Следующая серия") { choose { m.next() } }
-                        ToolItem(Icons.Default.Replay10, "Назад на 10 секунд") { choose { m.seekBy(-10.0) } }
-                        ToolItem(Icons.Default.Forward10, "Вперёд на 10 секунд") { choose { m.seekBy(10.0) } }
-                        ToolItem(Icons.Default.ZoomOutMap, if (fill) "Вписать видео" else "Заполнить экран") { choose(onFill) }
-                        ToolItem(Icons.Default.Lock, "Заблокировать управление") { choose(onLock) }
-                        if (Build.VERSION.SDK_INT >= 26) ToolItem(Icons.Default.PictureInPictureAlt, "Картинка в картинке") { choose(onPip) }
-                        if (Store.remoteChannel.isNotEmpty()) ToolItem(Icons.Default.Tv, "Продолжить на ТВ") { choose(onTv) }
-                        ToolItem(Icons.Default.Groups, if (roomActive) "Открыть комнату" else "Смотреть вместе") { choose(onRoom) }
+                        // All available actions stay reachable regardless of slot choices or phone size.
+                        DockAction.entries.filter(::available).forEach { action ->
+                            ToolItem(action.icon, label(action)) { choose { execute(action) } }
+                        }
                         ToolItem(Icons.Default.MoreHoriz, "Ещё действия") { choose(onMore) }
                         }
                       }
@@ -270,7 +298,7 @@ internal fun CinemaPlayerDetails(m: PlayerModel, nav: Nav, onPanel: (Panel) -> U
             val panels = buildList {
                 if (m.sourceOptions.size > 1) add(Panel.SOURCE to player?.sourceLabel)
                 if (m.balancerOptions.size > 1) add(Panel.BALANCER to player?.balancer?.let(PlaybackLabels::balancer))
-                // Voice has a permanent one-tap control in the floating viewing dock.
+                // The floating detail rail and the overflow always retain voice selection.
                 if (m.qualities.size > 1) add(Panel.QUALITY to m.quality)
                 if (m.native) {
                     add(Panel.SPEED to "${m.speed}×")

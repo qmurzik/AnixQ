@@ -21,6 +21,8 @@ import ru.qmods.anixq.tv.data.AniSkip
 import ru.qmods.anixq.tv.data.sources.AnimeSources
 import ru.qmods.anixq.tv.data.sources.SourceIds
 import ru.qmods.anixq.tv.data.sources.qualityHeight
+import ru.qmods.anixq.tv.data.WatchEntry
+import ru.qmods.anixq.tv.data.PlaybackChoices
 import ru.qmods.anixq.tv.data.PlaybackLabels
 import ru.qmods.anixq.tv.data.Api
 import ru.qmods.anixq.tv.data.Episode
@@ -166,6 +168,9 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     /** Next episode's players, looked up early so switching doesn't wait for AnimeLib. */
     private val playersCache = HashMap<Int, List<Player>>()
     private var startedOnce = false
+    private var firstResume: WatchEntry? = null
+    private var resumeTargetId: Int? = null
+    private var resumeInitialSeconds: Double? = null
     private var loadJob: Job? = null
     private var loadGeneration = 0
     var loading by mutableStateOf(true)
@@ -289,20 +294,36 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                     ?: savedEpisodes ?: throw Exception("Нет связи с AnimeLib")
                 if (eps.isEmpty()) { message = "Серий нет"; failed = true; return@launch }
                 episodes = eps
+                if (PlaybackHistory.canRecord(title)) TitleCache.episodes[title.slug] = eps
                 Store.rememberEpisodeIds(title, eps)
                 if (route.resume && sync != null) withTimeoutOrNull(3_000) { sync.await() }
                 val latest = if (route.resume) PlaybackHistory.lastEntry(title) else null
                 val epId = latest?.episodeId ?: route.episodeId
-                val next = if (latest != null) latest.progress > 0.92 else route.next
-                val matchedEpisode = epId?.let { id -> eps.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-                    ?: latest?.let { l -> eps.indexOfFirst { ru.qmods.anixq.tv.data.sources.YummyAnime.sameNumber(it.number, l.ep) } }?.takeIf { it >= 0 }
+                val matchedEpisode = if (latest != null)
+                    savedEpisodeIndex(eps, latest, latest.title.slug == title.slug && latest.title.id == title.id).takeIf { it >= 0 }
+                else epId?.let { id -> eps.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
                 if (latest != null && matchedEpisode == null) {
-                    message = "Серия ${latest.ep} недоступна в этом каталоге. Позиция сохранена."
+                    message = "Серия недоступна в этом каталоге. Позиция сохранена."
+                    failed = true
+                    return@launch
+                }
+                if (route.resume && latest == null) {
+                    message = "Запись просмотра больше недоступна. Выберите серию в карточке тайтла."
                     failed = true
                     return@launch
                 }
                 var i = matchedEpisode ?: 0
-                if (next && i + 1 < eps.size) i += 1
+                if (latest != null && ContinueRules.finished(latest.pos, latest.dur)) {
+                    i = followingEpisode(eps, i) { Store.isWatched(title, it.number) }
+                    if (i < 0) {
+                        message = "Следующей доступной серии пока нет. Позиция сохранена."
+                        failed = true
+                        return@launch
+                    }
+                } else if (latest == null && route.next && i + 1 < eps.size) i += 1
+                firstResume = latest
+                resumeTargetId = if (latest != null) eps[i].id else null
+                resumeInitialSeconds = latest?.takeIf { i == matchedEpisode }?.pos?.takeIf { it.isFinite() && it > 0 }
                 load(i, teamId = latest?.teamId ?: route.teamId)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = e.message ?: "Ошибка"; failed = true }
@@ -357,7 +378,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                 val preferredChoice = Store.playbackChoice(title, list)
                 val favourite = list.firstOrNull { p -> Store.dubs.any { it.equals(p.team.name, true) } }?.team?.id
                 val candidates = forTeam(teamId).ifEmpty { preferredChoice?.let { listOf(it) }.orEmpty() }.ifEmpty { forTeam(favourite) }.ifEmpty { list.filter { it.isNative }.ifEmpty { list } }
-                val exact = selected ?: previousChoice?.takeIf { it.team.id==teamId && !preferKodik }?.let { old ->
+                val resumeChoice = firstResume?.takeIf { !startedOnce && resumeTargetId == ep.id && selected == null }?.let { saved ->
+                    list.firstOrNull { p -> AnimeSources.supported(p) && p.source == saved.playbackSource &&
+                        p.balancer.orEmpty() == saved.balancer.orEmpty() && PlaybackChoices.sameDub(p.team.name, saved.teamName) }
+                }
+                val exact = selected ?: resumeChoice ?: previousChoice?.takeIf { it.team.id==teamId && !preferKodik }?.let { old ->
                     list.firstOrNull { it.team.id==old.team.id && it.source==old.source && it.balancer==old.balancer && it.isKodik==old.isKodik }
                 }
                 val first = exact ?: (if (preferKodik) candidates.firstOrNull { it.isKodik } else null)
@@ -376,7 +401,8 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
                 if (chosen !== offline && "Скачано" !in chosen.hrefs) Store.setPlaybackChoice(title, chosen)
                 val local = savedPosition(ep)
                 val remote = chosen.serverTimecode?.takeIf { PlaybackHistory.canRecord(title) && it > 5 && (route.episodeId != ep.id || local == null) }
-                var startAt = keepPos ?: (if (!startedOnce) route.startAt else null) ?: local ?: remote ?: 0.0
+                val historyStart = resumeInitialSeconds?.takeIf { !startedOnce && resumeTargetId == ep.id }
+                var startAt = keepPos ?: (if (!startedOnce) route.startAt else null) ?: local ?: historyStart ?: remote ?: 0.0
                 if(sameEpisode && keepPos!=null && previousChoice!=null && previousChoice.team.id!=chosen.team.id) {
                     startAt=alignedPosition(startAt,previousChoice.segments,chosen.segments)
                 }

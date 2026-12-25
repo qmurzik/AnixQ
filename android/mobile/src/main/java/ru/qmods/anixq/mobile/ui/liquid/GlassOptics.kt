@@ -12,14 +12,14 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 internal object GlassOptics {
     fun effect(
         width: Float, height: Float, corner: Float, density: Float,
-        clear: Boolean, quality: GlassQuality,
+        clear: Boolean, quality: GlassQuality, dark: Boolean,
     ): RenderEffect? {
         val blurPx = (if (clear) 1.4f else 3.4f) * density
         val blur = AndroidEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
         val glass = if (Build.VERSION.SDK_INT >= 33) {
             // A driver that rejects AGSL must not prevent the phone UI from rendering.
             try {
-                LiquidApi33.lens(width, height, corner, density, quality == GlassQuality.HIGH)
+                LiquidApi33.lens(width, height, corner, density, quality == GlassQuality.HIGH, dark)
             } catch (_: IllegalArgumentException) { null }
         } else null
         return if (glass == null) blur.asComposeRenderEffect()
@@ -39,6 +39,8 @@ private object LiquidApi33 {
         uniform float edge;
         uniform float bend;
         uniform float spread;
+        // -1 for light text on a dark material, +1 for dark text on a light material.
+        uniform float polarity;
         half4 main(float2 p) {
             float2 a = p - bounds * 0.5;
             float2 q = abs(a) - (bounds * 0.5 - radius);
@@ -55,6 +57,17 @@ private object LiquidApi33 {
                 c.r = min(scene.eval(at - n * spread * t).r, c.a);
                 c.b = min(scene.eval(at + n * spread * t).b, c.a);
             }
+            // Read the already-sampled, pre-blurred scene. Shade a bright patch under
+            // white labels or lift a dark one under dark labels; never read pixels on CPU.
+            half3 rgb = clamp(c.rgb / max(c.a, half(0.001)), 0.0, 1.0);
+            half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+            half shade = half(max(-polarity, 0.0)) * smoothstep(half(0.28), half(0.92), luma);
+            half lift = half(max(polarity, 0.0)) * (half(1.0) - smoothstep(half(0.10), half(0.75), luma));
+            // A touch of the scene's own hue stays in the material as it changes.
+            half3 pigment = max(rgb - half3(luma), half3(0.0));
+            half3 adjusted = mix(rgb, half3(0.055) + pigment * half(0.18), shade * half(0.48));
+            adjusted = mix(adjusted, half3(0.95) + pigment * half(0.05), lift * half(0.43));
+            c.rgb = clamp(adjusted, 0.0, 1.0) * c.a;
             float light = max(dot(n, float2(-0.64, -0.77)), 0.0);
             half glint = half(0.115 * t * t * light);
             c.rgb = mix(c.rgb, half3(c.a), glint);
@@ -62,9 +75,10 @@ private object LiquidApi33 {
         }
     """
 
-    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean): AndroidEffect {
+    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, dark: Boolean): AndroidEffect {
         val extent = minOf(10f * density, minOf(width, height) * .30f)
         val shader = android.graphics.RuntimeShader(AGSL).apply {
+            setFloatUniform("polarity", if (dark) -1f else 1f)
             setFloatUniform("bounds", width, height)
             setFloatUniform("radius", corner)
             setFloatUniform("edge", extent.coerceAtLeast(1f))

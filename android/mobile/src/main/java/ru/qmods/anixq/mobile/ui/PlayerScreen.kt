@@ -187,7 +187,9 @@ private val Dim = Color.White.copy(alpha = 0.65f)
 fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Modifier = Modifier) {
     val skin = if (Looks.playerStyle == Looks.PlayerStyle.ORBIT) Looks.Design.ORBIT else Looks.Design.LUMEN
     androidx.compose.runtime.CompositionLocalProvider(ru.qmods.anixq.mobile.ui.icons.LocalAnixIconDesign provides skin) {
-        PlayerScreenContent(nav, route, minimized, modifier)
+        ru.qmods.anixq.mobile.ui.liquid.MediaGlassEnvironment(route.title.thumb) {
+            PlayerScreenContent(nav, route, minimized, modifier)
+        }
     }
 }
 

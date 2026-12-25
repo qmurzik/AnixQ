@@ -52,15 +52,15 @@ object Looks {
     var playerStyle by mutableStateOf(PlayerStyle.ORBIT); private set
     var playerLeftHanded by mutableStateOf(false); private set
 
-    fun setDesign(value: Design) {
+    fun chooseDesign(value: Design) {
         design = value
         app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putString("design_ab", value.name).apply()
     }
-    fun setPlayerStyle(value: PlayerStyle) {
+    fun choosePlayerStyle(value: PlayerStyle) {
         playerStyle = value
         app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putString("player_ab", value.name).apply()
     }
-    fun setPlayerLeftHanded(value: Boolean) {
+    fun choosePlayerLeftHanded(value: Boolean) {
         playerLeftHanded = value
         app.getSharedPreferences("looks", Context.MODE_PRIVATE).edit().putBoolean("player_left_handed", value).apply()
     }

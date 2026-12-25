@@ -30,7 +30,7 @@ class CinemaInterfaceTest {
         val route = PlayerRoute(Title(1, "title"), episodeId = 4, startAt = 75.0)
         rule.runOnIdle {
             Looks.init(context)
-            Looks.setDesign(Looks.Design.ORBIT)
+            Looks.chooseDesign(Looks.Design.ORBIT)
         }
         rule.setContent { LiquidNavigation(nav) }
         rule.runOnIdle { nav.play(route); nav.minimizePlayer() }
@@ -43,14 +43,14 @@ class CinemaInterfaceTest {
             assertTrue(nav.focusSearch)
             nav.closeSearch()
             assertSame(route, nav.playerRoute)
-            Looks.setDesign(Looks.Design.LUMEN)
+            Looks.chooseDesign(Looks.Design.LUMEN)
         }
         rule.onNodeWithText("Афиша").performClick().assertIsSelected()
         rule.onNodeWithText("Эфир").performClick().assertIsSelected()
         rule.runOnIdle {
             assertEquals(Tab.HOME, nav.tab)
             assertSame(route, nav.playerRoute)
-            Looks.setDesign(Looks.Design.ORBIT)
+            Looks.chooseDesign(Looks.Design.ORBIT)
         }
     }
 
@@ -58,20 +58,20 @@ class CinemaInterfaceTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         rule.runOnIdle {
             Looks.init(context)
-            Looks.setDesign(Looks.Design.LUMEN)
-            Looks.setPlayerStyle(Looks.PlayerStyle.ORBIT)
-            Looks.setPlayerLeftHanded(true)
+            Looks.chooseDesign(Looks.Design.LUMEN)
+            Looks.choosePlayerStyle(Looks.PlayerStyle.ORBIT)
+            Looks.choosePlayerLeftHanded(true)
             Looks.init(context)
             assertEquals(Looks.Design.LUMEN, Looks.design)
             assertEquals(Looks.PlayerStyle.ORBIT, Looks.playerStyle)
             assertTrue(Looks.playerLeftHanded)
-            Looks.setDesign(Looks.Design.ORBIT)
-            Looks.setPlayerStyle(Looks.PlayerStyle.LUMEN)
+            Looks.chooseDesign(Looks.Design.ORBIT)
+            Looks.choosePlayerStyle(Looks.PlayerStyle.LUMEN)
             Looks.init(context)
             assertEquals(Looks.Design.ORBIT, Looks.design)
             assertEquals(Looks.PlayerStyle.LUMEN, Looks.playerStyle)
-            Looks.setPlayerStyle(Looks.PlayerStyle.ORBIT)
-            Looks.setPlayerLeftHanded(false)
+            Looks.choosePlayerStyle(Looks.PlayerStyle.ORBIT)
+            Looks.choosePlayerLeftHanded(false)
         }
     }
 

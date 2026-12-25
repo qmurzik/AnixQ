@@ -97,7 +97,7 @@ internal enum class PrefSection(val title: String) { APPEARANCE("Внешний 
             val selected = Looks.interfaceMode == Looks.Interface.CINEMA && Looks.design == d
             val tone = if (d == Looks.Design.LUMEN) androidx.compose.ui.graphics.Color(0xFFD9A774) else androidx.compose.ui.graphics.Color(0xFF8DE9C5)
             Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
-                Looks.setDesign(d)
+                Looks.chooseDesign(d)
                 if (Looks.interfaceMode != Looks.Interface.CINEMA) Looks.setInterface(Looks.Interface.CINEMA)
             }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -134,7 +134,7 @@ internal enum class PrefSection(val title: String) { APPEARANCE("Внешний 
     Group("Управление плеером", "Выбирайте независимо от дизайна приложения.") {
         Looks.PlayerStyle.entries.forEach { style ->
             val selected = Looks.playerStyle == style
-            Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { Looks.setPlayerStyle(style) }
+            Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { Looks.choosePlayerStyle(style) }
                 .padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val color = if (style == Looks.PlayerStyle.LUMEN) androidx.compose.ui.graphics.Color(0xFFD9A774) else androidx.compose.ui.graphics.Color(0xFF8DE9C5)
@@ -160,8 +160,8 @@ internal enum class PrefSection(val title: String) { APPEARANCE("Внешний 
         }
         if (Looks.playerStyle == Looks.PlayerStyle.ORBIT) {
             GroupRow("Рукоять слева", "Переместить панель Orbit под левую руку",
-                trailing = { androidx.compose.material3.Switch(Looks.playerLeftHanded, { Looks.setPlayerLeftHanded(it) }) },
-                divider = false, onClick = { Looks.setPlayerLeftHanded(!Looks.playerLeftHanded) })
+                trailing = { androidx.compose.material3.Switch(Looks.playerLeftHanded, { Looks.choosePlayerLeftHanded(it) }) },
+                divider = false, onClick = { Looks.choosePlayerLeftHanded(!Looks.playerLeftHanded) })
         }
     }
 }

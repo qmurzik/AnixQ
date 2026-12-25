@@ -140,6 +140,7 @@ internal fun CinemaControls(
         BoxWithConstraints(Modifier.fillMaxSize().then(if (landscape) Modifier.safeDrawingPadding() else Modifier)
             .padding(horizontal = if (landscape) 12.dp else 4.dp)) {
             val verticalPod = orbit && maxHeight >= 198.dp && maxWidth >= 300.dp
+            val showsElapsed = maxWidth >= 210.dp
             val showsTimes = maxWidth >= 350.dp && (verticalPod || maxWidth >= 500.dp || dock.slots.isEmpty())
             val inlineLimit = PlayerDockSpec.inlineCount(maxWidth.value.toInt(), showsTimes)
             val limit = if (verticalPod) PlayerDockSpec.sideCount(maxHeight.value.toInt()) else inlineLimit
@@ -177,7 +178,7 @@ internal fun CinemaControls(
                 if (!verticalPod) play()
                 val beforeTime = orbit || dock.leading
                 if (!verticalPod && beforeTime) visible.forEach { slot(it) }
-                if (maxWidth >= 210.dp) ClockLabel(fmt(scrub ?: m.pos))
+                if (showsElapsed) ClockLabel(fmt(scrub ?: m.pos))
                 Scrubber(m, scrub, { scrub = it; touched() }, { m.seekFromTimeline(it); scrub = null; touched() },
                     { scrub = null }, Modifier.weight(1f).padding(horizontal = 8.dp), accent)
                 if (showsTimes) ClockLabel(if (m.dur > 0) fmt(m.dur) else "–:––")

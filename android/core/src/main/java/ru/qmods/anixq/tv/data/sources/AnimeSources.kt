@@ -113,6 +113,30 @@ object AnimeSources {
             isolated { SourceIds.shikiId(title)?.let { shiki.players(it, ep.number) } }
         }.orEmpty()
 
+    suspend fun tvPlayers(owner:kotlinx.coroutines.CoroutineScope, title:Title, ep:Episode, teamId:Int?, cached:List<Player>?=null,
+                          update:(List<Player>)->Unit):List<Player> {
+        val preferred=preferredProvider(title,teamId)
+        val loaders=linkedMapOf<String,suspend ()->List<Player>>()
+        if(ep.id>0 && !SourceIds.isYummy(title.slug) && !SourceIds.isShiki(title.slug)) loaders["animelib"]={
+            val base=cached?.filter { it.source=="animelib" }?.takeIf { it.isNotEmpty() } ?: withTimeoutOrNull(5000) { Api.players(ep.id) }.orEmpty()
+            base+librias(base)
+        }
+        if(SourceIds.shikiId(title)!=null) loaders["shiki"]={ shikiPlayers(title,ep) }
+        loaders["yummy"]={ yummyOptions(title,ep) }
+        loaders["animego"]={ withTimeoutOrNull(9000) { animeGo.players(title,ep) }.orEmpty() }
+        return progressive(owner,loaders,preferred, { supported(it) && !requiresYummyLogin(it) },update)
+    }
+
+    private fun librias(base:List<Player>)=base.filter { Libria.isLibria(it.team.name) }.distinctBy { it.team.id }.map {
+        it.copy(team = Team(Int.MIN_VALUE + it.team.id,it.team.name,it.team.isSubtitles), player = "external", hrefs = emptyMap(), source = Libria.SOURCE, headers = emptyMap(), resolverUrl = "anilibria:", balancer = null)
+    }
+
+    private suspend fun yummyOptions(title:Title,ep:Episode)=withTimeoutOrNull(15000) {
+        match(title)?.let { yummy.players(it,ep.number) }
+    }.orEmpty().sortedBy { player ->
+        extractors.indexOfFirst { it.supports(player.resolverUrl.orEmpty()) }.takeIf { it>=0 } ?: Int.MAX_VALUE
+    }
+
     suspend fun players(title: Title, ep: Episode, includeExternal: Boolean = true, preferredTeamId: Int? = null): List<Player> = coroutineScope {
         if (SourceIds.isShiki(title.slug) || preferredTeamId?.let(SourceIds::isShikiTeam) == true ||
             (ep.id <= 0 && !SourceIds.isYummy(title.slug))) {
@@ -130,9 +154,7 @@ object AnimeSources {
         }
         val extra = if (includeExternal || title.id < 0) async { additional(title, ep) } else null
         val base = lib.await()
-        val libria = base.filter { Libria.isLibria(it.team.name) }.distinctBy { it.team.id }.map {
-            it.copy(team = it.team.copy(id = Int.MIN_VALUE + it.team.id), player = "external", hrefs = emptyMap(), source = Libria.SOURCE, headers = emptyMap(), resolverUrl = "anilibria:", balancer = null)
-        }
+        val libria = librias(base)
         val reserve = extra?.await() ?: if (base.none(::supported)) {
             shikiPlayers(title, ep).ifEmpty { additional(title, ep, includeShiki = false) }
         } else emptyList()
@@ -140,17 +162,11 @@ object AnimeSources {
     }
     suspend fun additional(title: Title, ep: Episode, includeShiki: Boolean = true): List<Player> = coroutineScope {
         val shikiPlayers = if (includeShiki) async { shikiPlayers(title, ep) } else null
-        val yummyPlayers = async {
-            withTimeoutOrNull(15_000) {
-                isolated { match(title)?.let { yummy.players(it, ep.number) } }.orEmpty()
-            }.orEmpty()
-        }
+        val yummyPlayers = async { isolated { yummyOptions(title,ep) }.orEmpty() }
         val reserve = async {
             withTimeoutOrNull(9_000) { isolated { animeGo.players(title, ep) }.orEmpty() }.orEmpty()
         }
-        shikiPlayers?.await().orEmpty() + yummyPlayers.await().sortedBy { player ->
-            extractors.indexOfFirst { it.supports(player.resolverUrl.orEmpty()) }.takeIf { it >= 0 } ?: Int.MAX_VALUE
-        } + reserve.await()
+        shikiPlayers?.await().orEmpty() + yummyPlayers.await() + reserve.await()
     }
 
     fun chooseSource(players: List<Player>, current: Player?, source: String): Player? {

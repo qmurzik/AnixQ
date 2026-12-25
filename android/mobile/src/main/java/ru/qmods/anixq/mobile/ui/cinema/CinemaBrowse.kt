@@ -20,6 +20,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import ru.qmods.anixq.mobile.ui.liquid.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -54,34 +58,63 @@ internal fun CinemaHome(nav: Nav) {
     val rows = HomeData.rows
     val hero = HomeData.hero.firstOrNull()
     val featured = hero?.first ?: rows["ongoing"]?.firstOrNull() ?: rows["popular"]?.firstOrNull()
+    val resume = history.firstOrNull()
     val scope = rememberCoroutineScope()
     LaunchedEffect(source) { HomeData.load(source) }
 
-    LazyColumn(Modifier.fillMaxSize().background(Film.canvas), contentPadding = PaddingValues(bottom = 18.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(Film.canvas),
+        contentPadding = PaddingValues(bottom = LocalLiquidDockInset.current + 20.dp),
+    ) {
         item("header") {
-            CinemaHeader("AnixQ") {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("ANIXQ", color = Film.ticket, fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 2.4.sp)
+                    CinemaHeading("Смотреть", size = 34)
+                }
                 CinemaIcon(Icons.Default.SettingsRemote, "Телевизор") { nav.push(RemoteRoute) }
                 CinemaIcon(Icons.Default.Settings, "Настройки") { nav.push(SettingsRoute) }
             }
         }
-        if (featured != null) item("feature") {
-            CinemaFeature(featured, hero?.second ?: featured.poster) { nav.open(featured) }
+        if (resume != null) {
+            item("resume-hero") {
+                CinemaFeature(resume.title, resume.title.poster, resume,
+                    onOpen = { nav.open(resume.title) }, onPlay = { nav.play(PlayerRoute(resume.title, resume = true)) })
+            }
+            item("home-download") { HomeDownloadCard(resume) }
+        } else if (featured != null) item("feature") {
+            CinemaFeature(featured, hero?.second ?: featured.poster, null,
+                onOpen = { nav.open(featured) }, onPlay = null)
         } else item("status") {
             CinemaStatus(HomeData.error, loading = HomeData.error == null, action = HomeData.error?.let {
                 { scope.launch { HomeData.load(source, force = true) }; Unit }
             })
         }
-        if (history.isNotEmpty()) {
-            item("continue-heading") { CinemaHeading("Продолжить", Modifier.padding(Film.edge), 28) }
-            items(history.take(3), key = { "continue-${it.title.id}" }) { entry ->
-                CinemaWatch(entry, onOpen = { nav.open(entry.title) }, onPlay = { nav.play(PlayerRoute(entry.title, resume = true)) })
+        item("shortcuts") {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HomeShortcut("Расписание", "Ближайшие серии", Icons.Default.CalendarMonth,
+                    Modifier.weight(1f)) { nav.push(ScheduleRoute) }
+                HomeShortcut("Загрузки", "Смотреть офлайн", Icons.Default.Download,
+                    Modifier.weight(1f)) { nav.push(DownloadsRoute) }
             }
-            item("home-download") { HomeDownloadCard(history.first()) }
         }
-        item("program") {
-            Column(Modifier.padding(Film.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaRow("Расписание", "Выход ближайших серий", Icons.Default.CalendarMonth, { nav.push(ScheduleRoute) })
-                CinemaRow("Загрузки", "Серии для просмотра без сети", Icons.Default.Download, { nav.push(DownloadsRoute) })
+        item("tv") { NowOnTvCard(nav) }
+        if (history.size > 1) {
+            item("continue-heading") {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 24.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CinemaHeading("В процессе", Modifier.weight(1f), 25)
+                    TextButton(onClick = { nav.push(HistoryRoute) }) { Text("История", color = Film.ticket) }
+                }
+            }
+            items(history.drop(1).take(3), key = { "continue-${it.title.id}" }) { entry ->
+                CinemaWatch(entry, onOpen = { nav.open(entry.title) },
+                    onPlay = { nav.play(PlayerRoute(entry.title, resume = true)) },
+                    onRemove = { Store.removeFromHistory(entry.title.id) })
             }
         }
         item("recent-titles") { ru.qmods.anixq.mobile.ui.RecentTitles(nav) }
@@ -97,21 +130,76 @@ internal fun CinemaHome(nav: Nav) {
 }
 
 @Composable
-private fun CinemaFeature(title: Title, art: String?, onOpen: () -> Unit) {
-    Box(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = 310.dp, max = 460.dp)
-            .aspectRatio(.98f).clip(RoundedCornerShape(22.dp)).clickable(onClick = onOpen),
-    ) {
-        CinemaArt(art, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = .06f), Color.Transparent, ru.qmods.anixq.mobile.ui.posterTone(art).copy(alpha = .96f)))))
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(19.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CinemaLabel(title.meta, color = Film.ticket)
-            Text(title.title, color = Film.paper, fontFamily = FontFamily.Serif, fontSize = 33.sp,
-                lineHeight = 34.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            CinemaAction("Открыть тайтл", onOpen, icon = Icons.Default.ArrowForward, filled = true)
+private fun HomeShortcut(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier, onClick: () -> Unit) {
+    GlassSurface(modifier.heightIn(min = 90.dp).clickable(onClick = onClick), radius = 22.dp) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, modifier = Modifier.size(23.dp), tint = Film.ticket)
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Film.paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                CinemaLabel(subtitle, Modifier.padding(top = 3.dp))
+                Icon(Icons.Default.ArrowForward, null, Modifier.padding(top = 4.dp).size(16.dp), tint = Film.secondary)
+            }
         }
+    }
+}
+
+@Composable
+private fun CinemaFeature(title: Title, art: String?, entry: WatchEntry?,
+    onOpen: () -> Unit, onPlay: (() -> Unit)?) {
+    Box(
+        Modifier.padding(horizontal = 14.dp).fillMaxWidth().heightIn(min = 320.dp, max = 450.dp)
+            .aspectRatio(1.08f).clip(RoundedCornerShape(30.dp)),
+    ) {
+        GlassBackdrop(
+            modifier = Modifier.matchParentSize(),
+            content = {
+                CinemaArt(art, Modifier.matchParentSize())
+                if (entry != null) LocalPreview(entry, Modifier.matchParentSize())
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = .10f), Color.Transparent, Color(0xE7100E19)),
+                    startY = 0f)))
+            },
+            overlay = {
+                GlassSurface(Modifier.align(Alignment.TopStart).padding(14.dp), radius = 18.dp, clear = true, dark = true) {
+                    Text(if (entry != null) "ПРОДОЛЖИТЬ" else "В ЦЕНТРЕ ВНИМАНИЯ", Modifier.padding(12.dp, 8.dp),
+                        color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                }
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title.title, color = Color.White, fontSize = 28.sp,
+                        lineHeight = 31.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(if (entry == null) title.meta else {
+                        val remaining = ((entry.dur - entry.pos) / 60).toInt().coerceAtLeast(0)
+                        "Серия ${entry.ep}" + if (remaining > 0) " · Осталось $remaining мин" else ""
+                    }, color = Color.White.copy(alpha = .88f), fontSize = 13.sp)
+                    if (entry != null) {
+                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = .25f))) {
+                            Box(Modifier.fillMaxWidth(entry.progress.toFloat()).fillMaxHeight().background(Pal.pink))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassSurface(Modifier.weight(1f).height(52.dp).clickable(onClick = onPlay ?: onOpen),
+                            radius = 25.dp, clear = false, dark = true) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                Icon(if (onPlay != null) Icons.Default.PlayArrow else Icons.Default.ArrowForward,
+                                    null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (onPlay != null) "Смотреть" else "Открыть тайтл", color = Color.White,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                        if (onPlay != null) GlassSurface(Modifier.size(52.dp).clickable(onClick = onOpen),
+                            radius = 26.dp, clear = true, dark = true) {
+                            Icon(Icons.Default.Info, "О тайтле", Modifier.align(Alignment.Center).size(23.dp), tint = Color.White)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -160,10 +248,19 @@ internal fun CinemaCatalog(nav: Nav, route: CatalogRoute? = null) {
     if (filters && route == null) FilterSheet(query, { nav.catalogQuery = it }) { filters = false }
 
     Column(Modifier.fillMaxSize().background(Film.canvas)) {
-        CinemaHeader(route?.title ?: "Каталог", if (route != null) nav::pop else null) {
-            if (route == null) CinemaIcon(Icons.Default.Settings, "Настройки") { nav.push(SettingsRoute) }
+        CinemaHeader(route?.title ?: "Открыть", if (route != null) nav::pop else null) {
+            if (route == null) CinemaIcon(Icons.Default.Casino, "Случайный тайтл") { nav.push(RandomRoute) }
         }
         if (route == null) {
+            GlassSurface(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 5.dp)
+                .height(54.dp).clickable { nav.openSearch() }, radius = 27.dp, clear = true) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.Search, null, tint = Film.ticket)
+                    Text("Найти аниме", Modifier.weight(1f), fontSize = 16.sp, color = Film.secondary)
+                    Text("Поиск", color = Film.ticket, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -215,7 +312,8 @@ internal fun CinemaCatalog(nav: Nav, route: CatalogRoute? = null) {
                 if (last >= loader.items.lastIndex - 5 && loader.error == null) loader.loadMore()
             }
             LazyVerticalGrid(GridCells.Adaptive(103.dp), Modifier.fillMaxSize(), state,
-                contentPadding = PaddingValues(horizontal = Film.edge, vertical = 12.dp),
+                contentPadding = PaddingValues(start = Film.edge, end = Film.edge, top = 12.dp,
+                    bottom = 12.dp + LocalLiquidDockInset.current),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(loader.items, key = { it.id }) { title -> CinemaPoster(title) { nav.open(title) } }
                 if (loader.error != null) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -229,6 +327,15 @@ internal fun CinemaCatalog(nav: Nav, route: CatalogRoute? = null) {
 @Composable
 internal fun CinemaSearch(nav: Nav) {
     val focus = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(nav.focusSearch) {
+        if (nav.focusSearch) {
+            nav.focusSearch = false
+            fieldFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
     val query = CatalogQuery(text = nav.searchText.trim(), source = nav.searchSource)
     val cached = nav.searchResult?.takeIf { it.query == query }
     var error by remember(query) { mutableStateOf<String?>(null) }
@@ -248,12 +355,15 @@ internal fun CinemaSearch(nav: Nav) {
     }
 
     Column(Modifier.fillMaxSize().background(Film.canvas)) {
-        CinemaHeader("Найти аниме")
-        Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp))
-            .background(Film.raised).padding(horizontal = 12.dp, vertical = 10.dp),
+        CinemaHeader("Поиск", onBack = { focus.clearFocus(); nav.closeSearch() }) {
+            CinemaIcon(Icons.Default.ImageSearch, "Поиск по кадру") { focus.clearFocus(); nav.push(TraceRoute) }
+        }
+        GlassSurface(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().height(56.dp),
+            radius = 28.dp, clear = true) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Search, null, tint = Film.ticket)
-            BasicTextField(nav.searchText, { nav.searchText = it }, modifier = Modifier.weight(1f),
+            BasicTextField(nav.searchText, { nav.searchText = it }, modifier = Modifier.weight(1f).focusRequester(fieldFocus),
                 singleLine = true, textStyle = TextStyle(color = Film.paper, fontSize = 16.sp), cursorBrush = SolidColor(Film.ticket),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
@@ -265,6 +375,7 @@ internal fun CinemaSearch(nav: Nav) {
                 })
             if (nav.searchText.isNotEmpty()) CinemaIcon(Icons.Default.Close, "Очистить") { nav.searchText = "" }
         }
+        }
         LazyRow(contentPadding = PaddingValues(horizontal = Film.edge, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(MobileCatalogSources, key = { it.first }) { (source, name) ->
                 CinemaAction(name, { nav.searchSource = source }, filled = source == query.source)
@@ -272,7 +383,8 @@ internal fun CinemaSearch(nav: Nav) {
         }
         val scroll = remember(nav, query) { nav.searchScrollFor(query) }
         LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(horizontal = Film.edge, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            contentPadding = PaddingValues(start = Film.edge, end = Film.edge, top = 10.dp,
+                bottom = 10.dp + LocalLiquidDockInset.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (query.text.length < 2) {
                 item { CinemaRow("Поиск по кадру", null, Icons.Default.ImageSearch, { nav.push(TraceRoute) }) }
                 item { CinemaRow("Случайный тайтл", null, Icons.Default.Casino, { nav.push(RandomRoute) }) }

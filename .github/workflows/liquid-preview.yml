@@ -1,0 +1,62 @@
+name: Android Liquid preview
+on:
+  push:
+    branches: ["anixq-liquid-preview"]
+    paths:
+      - "android/mobile/**"
+      - ".github/workflows/liquid-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Set up Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Build isolated test APK
+        working-directory: android
+        run: |
+          cat > "$RUNNER_TEMP/liquid-preview.gradle" <<'INIT'
+          gradle.beforeProject { project ->
+              if (project.path == ':mobile') {
+                  project.pluginManager.withPlugin('com.android.application') {
+                      project.extensions.getByName('androidComponents').finalizeDsl { extension ->
+                        extension.buildTypes.getByName('debug').applicationIdSuffix = '.liquidpreview'
+                        extension.buildTypes.getByName('debug').versionNameSuffix = '-liquid-preview'
+                      }
+                  }
+              }
+          }
+          INIT
+          mkdir -p mobile/src/debug/res/values
+          printf '%s\n' '<resources><string name="app_name">AnixQ Liquid Preview</string></resources>' > mobile/src/debug/res/values/liquid_preview_name.xml
+          BUILD_NUMBER=200 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:assembleDebug
+      - name: Upload preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnixQ-Liquid-preview
+          path: android/mobile/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run regression tests
+        working-directory: android
+        run: BUILD_NUMBER=200 gradle --no-daemon -I "$RUNNER_TEMP/liquid-preview.gradle" :mobile:testDebugUnitTest
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Liquid-preview-tests
+          path: android/mobile/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -2,6 +2,8 @@ package ru.qmods.anixq.mobile.ui
 
 import android.content.Context
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import ru.qmods.anixq.mobile.ui.liquid.GlassPreferences
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -23,9 +25,9 @@ import androidx.compose.ui.unit.sp
 
 /** Look of the app, like the iPhone's styles: dark (classic), OLED, light or as the system; accent colour. */
 object Looks {
-    enum class Interface(val title: String) { CLASSIC("Классический"), CINEMA("Кинозал") }
+    enum class Interface(val title: String) { CLASSIC("Классический"), CINEMA("Liquid Glass") }
 
-    var interfaceMode by mutableStateOf(Interface.CLASSIC)
+    var interfaceMode by mutableStateOf(Interface.CINEMA)
         private set
 
     fun setInterface(value: Interface) {
@@ -60,7 +62,14 @@ object Looks {
         app = c.applicationContext
         val p = app.getSharedPreferences("looks", Context.MODE_PRIVATE)
         if(p.contains("posterAccent")) custom=Color(p.getInt("posterAccent",0))
-        interfaceMode = Interface.entries.firstOrNull { it.name == p.getString("interface", null) } ?: Interface.CLASSIC
+        // A one-time adoption of the new interface; users can always return to Classic.
+        if (!p.getBoolean("liquid_v2_seen", false)) {
+            interfaceMode = Interface.CINEMA
+            p.edit().putString("interface", Interface.CINEMA.name).putBoolean("liquid_v2_seen", true).apply()
+        } else {
+            interfaceMode = Interface.entries.firstOrNull { it.name == p.getString("interface", null) } ?: Interface.CINEMA
+        }
+        GlassPreferences.load(app)
         mode = Mode.entries.getOrElse(p.getInt("mode", 0)) { Mode.DARK }
         accent = Accent.entries.getOrElse(p.getInt("accent", 0)) { Accent.ROSE }
         if (Build.VERSION.SDK_INT >= 31) dynamic = Color(app.getColor(android.R.color.system_accent1_400))
@@ -74,14 +83,17 @@ object Pal {
     private val dark get() = !Looks.light
     private val oled get() = Looks.mode == Looks.Mode.OLED
 
-    val bg get() = if (dark) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val card get() = if (dark) (if (oled) Color(0xFF0E0E10) else Color(0xFF1C1C1E)) else Color(0xFFFFFFFF)
-    val cardHi get() = if (dark) (if (oled) Color(0xFF1C1C1E) else Color(0xFF2C2C2E)) else Color(0xFFE5E5EA)
+    private val liquid get() = Looks.interfaceMode == Looks.Interface.CINEMA
+    val bg get() = if (liquid) {
+        if (dark) if (oled) Color.Black else Color(0xFF100F18) else Color(0xFFF8F6FA)
+    } else if (dark) Color(0xFF000000) else Color(0xFFF2F2F7)
+    val card get() = if (liquid) { if (dark) if (oled) Color(0xFF111118) else Color(0xFF1D1B28) else Color.White } else if (dark) (if (oled) Color(0xFF0E0E10) else Color(0xFF1C1C1E)) else Color(0xFFFFFFFF)
+    val cardHi get() = if (liquid) { if (dark) if (oled) Color(0xFF1D1B25) else Color(0xFF2B2838) else Color(0xFFEFEAF2) } else if (dark) (if (oled) Color(0xFF1C1C1E) else Color(0xFF2C2C2E)) else Color(0xFFE5E5EA)
     val stroke get() = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-    val text get() = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-    val muted get() = if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
+    val text get() = if (liquid) { if (dark) Color(0xFFF7F2F8) else Color(0xFF18141E) } else if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
+    val muted get() = if (liquid) { if (dark) Color(0xFFB2ABB9) else Color(0xFF685F72) } else if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
     val faint get() = if (dark) Color(0xFF48484A) else Color(0xFFC7C7CC)
-    val pink: Color get() = Looks.custom ?: if (Looks.accent == Looks.Accent.YOU) Looks.dynamic ?: Looks.accent.color else Looks.accent.color
+    val pink: Color get() = Looks.custom ?: if (Looks.accent == Looks.Accent.YOU) Looks.dynamic ?: Looks.accent.color else if (liquid && Looks.accent == Looks.Accent.ROSE) { if (dark) Color(0xFFF1A5BB) else Color(0xFF9C385F) } else Looks.accent.color
     val violet: Color get() = Looks.accent.second
     val gold = Color(0xFFFFD60A)
     val green = Color(0xFF30D158)
@@ -103,15 +115,16 @@ fun AnixTheme(content: @Composable () -> Unit) {
     Looks.light = when (Looks.mode) { Looks.Mode.LIGHT -> true; Looks.Mode.SYSTEM -> !system; else -> false }
     val base = Typography()
     val context = LocalContext.current
+    val onAccent = if (Pal.pink.luminance() > .45f) Color(0xFF201524) else Color.White
     val scheme = if (Looks.light) {
         (if (Looks.accent == Looks.Accent.YOU && Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) else lightColorScheme()).copy(
-            primary = Pal.pink, onPrimary = Color.White, secondary = Pal.violet, background = Pal.bg, onBackground = Pal.text,
+            primary = Pal.pink, onPrimary = onAccent, secondary = Pal.violet, background = Pal.bg, onBackground = Pal.text,
             surface = Pal.bg, onSurface = Pal.text, surfaceVariant = Pal.card, onSurfaceVariant = Pal.muted, surfaceContainer = Pal.card,
             surfaceContainerHigh = Pal.card, surfaceContainerHighest = Pal.cardHi, surfaceContainerLow = Pal.card, surfaceContainerLowest = Pal.bg,
             outline = Pal.faint, outlineVariant = Pal.cardHi, secondaryContainer = Pal.cardHi, onSecondaryContainer = Pal.text)
     } else {
         (if (Looks.accent == Looks.Accent.YOU && Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(context) else darkColorScheme()).copy(
-            primary = Pal.pink, onPrimary = Color.White, secondary = Pal.violet, onSecondary = Color.White,
+            primary = Pal.pink, onPrimary = onAccent, secondary = Pal.violet, onSecondary = Color.White,
             background = Pal.bg, onBackground = Pal.text, surface = Pal.bg, onSurface = Pal.text,
             surfaceVariant = Pal.card, onSurfaceVariant = Pal.muted, surfaceContainer = Pal.card,
             surfaceContainerHigh = Pal.cardHi, surfaceContainerHighest = Pal.cardHi, surfaceContainerLow = Pal.card,
@@ -121,8 +134,11 @@ fun AnixTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = scheme,
         typography = base.copy(
-            titleLarge = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-            titleMedium = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+            titleLarge = TextStyle(fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold),
+            titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            headlineLarge = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
+            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
         ),
     ) {
         // Without a Surface the default text colour is black: use the theme's text colour everywhere.

@@ -94,6 +94,19 @@ class Nav(initialCatalog: String = "animelib") {
         return searchScroll
     }
     var tab by mutableStateOf(Tab.HOME)
+    // A search lens tap starts typing immediately; returning from a title does not
+    // reopen the keyboard or erase the saved search result.
+    internal var focusSearch by mutableStateOf(false)
+    private var searchReturnTab = Tab.HOME
+    internal fun openSearch() {
+        if (tab != Tab.SEARCH) searchReturnTab = tab
+        focusSearch = true
+        tab = Tab.SEARCH
+    }
+    internal fun closeSearch() {
+        focusSearch = false
+        tab = searchReturnTab
+    }
     var sharedFrame by mutableStateOf<android.net.Uri?>(null)
     val recentTitles = mutableStateListOf<Title>()
     val stack = mutableStateListOf<Route>()

@@ -26,6 +26,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.luminance
+import ru.qmods.anixq.mobile.ui.Pal
+import ru.qmods.anixq.mobile.ui.Looks
+import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,15 +40,15 @@ import ru.qmods.anixq.mobile.ui.Tab
 import ru.qmods.anixq.tv.data.Title
 
 internal object Film {
-    val canvas = Color(0xFF141614)
-    val panel = Color(0xFF202420)
-    val raised = Color(0xFF2B312A)
-    val paper = Color(0xFFF2EBDD)
-    val secondary = Color(0xFFB8BBAE)
-    val ticket = Color(0xFFF1CB8E)
-    val ink = Color(0xFF282319)
-    val rule = Color(0xFF42483E)
-    val edge = 22.dp
+    val canvas get() = Pal.bg
+    val panel get() = Pal.card
+    val raised get() = Pal.cardHi
+    val paper get() = Pal.text
+    val secondary get() = Pal.muted
+    val ticket get() = Pal.pink
+    val ink get() = if (ticket.luminance() > .45f) Color(0xFF211625) else Color.White
+    val rule get() = if (Looks.light) Color.Black.copy(alpha=.10f) else Color.White.copy(alpha=.12f)
+    val edge = 20.dp
 }
 
 internal val CinemaNavigationHeight = 68.dp
@@ -83,8 +87,8 @@ internal fun CinemaNavigation(nav: Nav) {
 
 @Composable
 internal fun CinemaHeading(text: String, modifier: Modifier = Modifier, size: Int = 36) {
-    Text(text, modifier, color = Film.paper, fontFamily = FontFamily.Serif, fontSize = size.sp,
-        lineHeight = (size + 2).sp, fontWeight = FontWeight.Medium)
+    Text(text, modifier, color = Film.paper, fontFamily = FontFamily.Default, fontSize = size.sp,
+        lineHeight = (size + 2).sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -94,9 +98,9 @@ internal fun CinemaLabel(text: String, modifier: Modifier = Modifier, color: Col
 
 @Composable
 internal fun CinemaIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(46.dp).clip(CircleShape).background(Film.raised)
-        .clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(21.dp), tint = Film.paper)
+    GlassSurface(Modifier.size(48.dp).clip(CircleShape)
+        .clickable(role = Role.Button, onClick = onClick), radius = 24.dp, clear = true) {
+        Icon(icon, label, Modifier.size(22.dp).align(Alignment.Center), tint = Film.paper)
     }
 }
 
@@ -112,9 +116,9 @@ internal fun CinemaHeader(title: String, onBack: (() -> Unit)? = null, trailing:
 
 @Composable
 internal fun CinemaAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, filled: Boolean = false) {
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(23.dp)
     val color = if (filled) Film.ink else Film.paper
-    Row(modifier.heightIn(min = 46.dp).clip(shape).background(if (filled) Film.ticket else Film.raised)
+    Row(modifier.heightIn(min = 48.dp).clip(shape).background(if (filled) Film.ticket else Film.raised)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (icon != null) {

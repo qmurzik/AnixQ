@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,6 +19,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import ru.qmods.anixq.mobile.ui.liquid.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -175,175 +181,236 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
         confirmButton = { TextButton({ showBookmark = false }) { Text("Закрыть", color = Film.paper) } },
     )
 
-    LazyColumn(Modifier.fillMaxSize().background(Film.canvas), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item("header") {
-            CinemaHeader(playbackSourceLabel(SourceIds.catalogSource(start.slug)), nav::pop) {
-                CinemaIcon(Icons.Default.Share, "Поделиться", ::share)
-            }
-        }
-        item("title") {
-            Column {
-                Box(Modifier.fillMaxWidth().aspectRatio(1.75f)) {
+    var episodesTab by rememberSaveable(start.slug) { mutableStateOf(false) }
+    var audioExpanded by rememberSaveable(start.slug) { mutableStateOf(false) }
+    val summaryScroll = rememberLazyListState()
+    val episodeScroll = rememberLazyListState()
+    val scroll = if (episodesTab) episodeScroll else summaryScroll
+    GlassBackdrop(modifier = Modifier.fillMaxSize().background(Film.canvas), content = {
+        LazyColumn(Modifier.fillMaxSize().background(Film.canvas), state = scroll,
+            contentPadding = PaddingValues(bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+            item("hero") {
+                Box(Modifier.fillMaxWidth().heightIn(min = 318.dp)) {
                     CinemaArt(detail?.background ?: title.poster, Modifier.matchParentSize())
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                        listOf(Color.Transparent, Film.canvas.copy(alpha = .18f), Film.canvas))))
-                }
-                Row(Modifier.padding(horizontal = Film.edge).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    CinemaArt(title.thumb, Modifier.width(89.dp).aspectRatio(.72f).clip(RoundedCornerShape(10.dp)))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        CinemaLabel(title.meta, color = Film.ticket)
-                        CinemaHeading(title.title, size = 32)
-                        title.episodeInfo?.let { CinemaLabel(it) }
+                        listOf(Color.Black.copy(alpha = .32f), Color.Black.copy(alpha = .18f), Color.Black.copy(alpha = .9f)))))
+                    Column(
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp)
+                            .statusBarsPadding().padding(top = 104.dp, bottom = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(playbackSourceLabel(SourceIds.catalogSource(start.slug)).uppercase(),
+                            color = Color.White.copy(alpha = .87f), fontSize = 11.sp, letterSpacing = 1.5.sp)
+                        Text(title.title, color = Color.White, fontSize = 32.sp, lineHeight = 35.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        val metadata = listOfNotNull(
+                            title.meta.takeIf { it.isNotBlank() },
+                            title.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }
+                        ).joinToString("   ·   ")
+                        if (metadata.isNotBlank()) Text(metadata, color = Color.White, fontSize = 14.sp)
+                        title.episodeInfo?.let { Text(it, color = Color.White.copy(alpha = .83f), fontSize = 13.sp) }
                     }
                 }
-                Row(Modifier.padding(horizontal = Film.edge, vertical = 17.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (next != null) {
-                        val resume = Store.resumeEpisode(title, next)
-                        CinemaAction(if (resume != null) "Продолжить · серия ${next.number}" else "Смотреть серию ${next.number}",
-                            { play(next) }, Modifier.weight(1f), Icons.Default.PlayArrow, filled = true)
+            }
+            item("tabs") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Film.edge, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaAction("Обзор", { episodesTab = false }, Modifier.weight(1f), filled = !episodesTab)
+                    CinemaAction(if (list.isEmpty()) "Серии" else "Серии · ${list.size}",
+                        { episodesTab = true }, Modifier.weight(1f), filled = episodesTab)
+                }
+            }
+            if (degraded) item("alternatives") {
+                Column(Modifier.padding(horizontal = Film.edge, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CinemaLabel(when {
+                        alternatives == null -> "Ищем этот тайтл в других каталогах…"
+                        alternatives.isNullOrEmpty() -> "Других совпадающих карточек пока нет"
+                        else -> "Доступные карточки в других каталогах"
+                    })
+                    alternatives.orEmpty().forEach { alternative ->
+                        CinemaRow(playbackSourceLabel(SourceIds.catalogSource(alternative.slug)), alternative.title, Icons.Default.SwapHoriz,
+                            { route.openCatalogTitle(alternative) })
                     }
-                    CinemaIcon(if (bookmark == null) Icons.Default.BookmarkBorder else Icons.Default.Bookmark,
-                        "Закладки") { showBookmark = true }
-                    if (list.isNotEmpty()) Box {
-                        CinemaIcon(Icons.Default.Download, "Скачать серии") { showDownload = true }
-                        DropdownMenu(showDownload, { showDownload = false }, containerColor = Film.panel) {
-                            listOf("Следующие три" to list.drop(idx).take(3), "Все серии" to list).forEach { (label, batch) ->
-                                DropdownMenuItem(text = { Text(label, color = Film.paper) }, onClick = {
-                                    showDownload = false
-                                    download(batch)
+                }
+            }
+            if (last != null && list.isNotEmpty() && list.none { YummyAnime.sameNumber(it.number, last.ep) }) {
+                item("saved") { CinemaLabel("Позиция серии ${last.ep} сохранена. В этом каталоге серии пока нет.", Modifier.padding(Film.edge)) }
+            }
+            if (!ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) item("yummy-sign-in") {
+                Box(Modifier.padding(horizontal = Film.edge, vertical = 5.dp)) {
+                    CinemaRow("Вход в YummyAnime", "Для озвучек, доступных после входа", Icons.Default.PersonAdd, { nav.push(AdvancedSettingsRoute) })
+                }
+            }
+            if (options.isNotEmpty()) item("audio") {
+                val selected = options.firstOrNull { it.team.id == team } ?: options.first()
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Box(Modifier.padding(horizontal = Film.edge)) {
+                        CinemaRow("Звук и источник", "${selected.dubLabel} · ${selected.sourceLabel}",
+                            Icons.Default.Headphones, { audioExpanded = !audioExpanded })
+                    }
+                    if (audioExpanded) PlaybackSelector(options, team) { option ->
+                        team = option.team.id
+                        Store.setPlaybackOption(title, option)
+                        Store.useDub(option.team.name)
+                    }
+                }
+            }
+            if (episodesTab) {
+                item("episodes-title") { CinemaHeading("Серии", Modifier.padding(Film.edge), 27) }
+                if (episodes == null || error != null || list.isEmpty()) item("episodes-status") {
+                    CinemaStatus(error ?: if (episodes != null) "Серии пока недоступны" else null,
+                        loading = episodes == null && error == null,
+                        action = if (error != null || episodes != null && list.isEmpty()) ({ attempt++ }) else null)
+                }
+                items(list, key = { "episode-${it.id}" }) { ep ->
+                    val saved = downloads[ep.id]
+                    val progress = remember(title, ep, version) { Store.episodeProgress(title, ep) }
+                    Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (ep.id == next?.id) Film.raised else Film.panel).padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(ep.number, Modifier.width(40.dp).padding(start = 5.dp), color = Film.ticket, fontSize = 19.sp)
+                        Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { play(ep) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val watched = Store.isWatched(title, ep.number)
+                            Text(Spoilers.title(ep, watched), color = Film.paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            CinemaLabel(when {
+                                saved?.state == Downloads.State.DONE -> "Скачано"
+                                saved?.state == Downloads.State.RUNNING -> "Скачивается · ${(saved.progress * 100).toInt()}%"
+                                watched -> "Просмотрено"
+                                else -> Store.resumeEpisode(title, ep)?.let { "На ${fmt(it)}" }.orEmpty()
+                            })
+                            if (progress > .01) Box(Modifier.fillMaxWidth().height(3.dp).background(Film.rule)) {
+                                Box(Modifier.fillMaxWidth(progress.toFloat()).fillMaxHeight().background(Film.ticket))
+                            }
+                        }
+                        CinemaIcon(Icons.Default.PlayArrow, "Смотреть серию ${ep.number}", { play(ep) })
+                        Box {
+                            CinemaIcon(Icons.Default.MoreVert, "Действия серии ${ep.number}") { activeEpisode = ep }
+                            DropdownMenu(activeEpisode?.id == ep.id, { activeEpisode = null }, containerColor = Film.panel) {
+                                fun dismiss() { activeEpisode = null }
+                                DropdownMenuItem({ Text("Смотреть с начала", color = Film.paper) }, { dismiss(); play(ep, 0.0) })
+                                DropdownMenuItem({ Text("Отметить просмотренной", color = Film.paper) }, { dismiss(); Store.markWatched(title, ep) })
+                                if (saved == null || saved.state == Downloads.State.FAILED) {
+                                    DropdownMenuItem({ Text("Скачать", color = Film.paper) }, { dismiss(); download(listOf(ep)) })
+                                } else DropdownMenuItem({ Text("Удалить загрузку", color = Film.paper) }, { dismiss(); Downloads.remove(ep.id) })
+                                DropdownMenuItem({ Text("Заметка к серии", color = Film.paper) }, { dismiss(); noteEpisode = ep })
+                                if (ep.id > 0) DropdownMenuItem({ Text("Обсуждение серии", color = Film.paper) }, {
+                                    dismiss()
+                                    nav.push(CommentsRoute(ep.id, "episodes", "${title.title} · серия ${ep.number}"))
+                                })
+                                if (Store.remoteChannel.isNotEmpty()) DropdownMenuItem({ Text("Смотреть на ТВ", color = Film.paper) }, {
+                                    dismiss()
+                                    Remote.playOnTv(title, ep.id, team, Store.resumeEpisode(title, ep))
+                                    nav.push(RemoteRoute)
                                 })
                             }
                         }
                     }
                 }
-            }
-        }
-        if (degraded) item("alternatives") {
-            Column(Modifier.padding(horizontal = Film.edge, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                CinemaLabel(when {
-                    alternatives == null -> "Ищем этот тайтл в других каталогах…"
-                    alternatives.isNullOrEmpty() -> "Других совпадающих карточек пока нет"
-                    else -> "Доступные карточки в других каталогах"
-                })
-                alternatives.orEmpty().forEach { alternative ->
-                    CinemaRow(playbackSourceLabel(SourceIds.catalogSource(alternative.slug)), alternative.title, Icons.Default.SwapHoriz,
-                        { route.openCatalogTitle(alternative) })
-                }
-            }
-        }
-        if (last != null && list.isNotEmpty() && list.none { YummyAnime.sameNumber(it.number, last.ep) }) {
-            item("saved") { CinemaLabel("Позиция серии ${last.ep} сохранена. В этом каталоге серии пока нет.", Modifier.padding(Film.edge)) }
-        }
-        if (!ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) item("yummy-sign-in") {
-            Box(Modifier.padding(horizontal = Film.edge, vertical = 5.dp)) {
-                CinemaRow("Вход в YummyAnime", "Для озвучек, доступных после входа", Icons.Default.PersonAdd, { nav.push(AdvancedSettingsRoute) })
-            }
-        }
-        if (options.isNotEmpty()) item("audio") {
-            PlaybackSelector(options, team) { option ->
-                team = option.team.id
-                Store.setPlaybackOption(title, option)
-                Store.useDub(option.team.name)
-            }
-        }
-        item("episodes-title") { CinemaHeading("Серии", Modifier.padding(Film.edge), 27) }
-        if (episodes == null || error != null || list.isEmpty()) item("episodes-status") {
-            CinemaStatus(error ?: if (episodes != null) "Серии пока недоступны" else null,
-                loading = episodes == null && error == null,
-                action = if (error != null || episodes != null && list.isEmpty()) ({ attempt++ }) else null)
-        }
-        items(list, key = { "episode-${it.id}" }) { ep ->
-            val saved = downloads[ep.id]
-            val progress = remember(title, ep, version) { Store.episodeProgress(title, ep) }
-            Row(Modifier.padding(horizontal = Film.edge, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(if (ep.id == next?.id) Film.raised else Film.panel).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(ep.number, Modifier.width(40.dp).padding(start = 5.dp), color = Film.ticket, fontSize = 19.sp)
-                Column(Modifier.weight(1f).clickable { play(ep) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val watched = Store.isWatched(title, ep.number)
-                    Text(Spoilers.title(ep, watched), color = Film.paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    CinemaLabel(when {
-                        saved?.state == Downloads.State.DONE -> "Скачано"
-                        saved?.state == Downloads.State.RUNNING -> "Скачивается · ${(saved.progress * 100).toInt()}%"
-                        watched -> "Просмотрено"
-                        else -> Store.resumeEpisode(title, ep)?.let { "На ${fmt(it)}" }.orEmpty()
-                    })
-                    if (progress > .01) Box(Modifier.fillMaxWidth().height(3.dp).background(Film.rule)) {
-                        Box(Modifier.fillMaxWidth(progress.toFloat()).fillMaxHeight().background(Film.ticket))
+            } else {
+                detail?.summary?.takeIf { it.isNotBlank() }?.let { synopsis ->
+                    item("synopsis") {
+                        Column(Modifier.padding(Film.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinemaHeading("О тайтле", size = 27)
+                            CinemaLabel(detail?.genres.orEmpty().joinToString(" · "), color = Film.ticket)
+                            Text(synopsis, color = Film.paper, maxLines = if (expanded) Int.MAX_VALUE else 5,
+                                overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
+                            TextButton({ expanded = !expanded }) { Text(if (expanded) "Свернуть" else "Читать полностью", color = Film.ticket) }
+                        }
                     }
                 }
-                CinemaIcon(Icons.Default.PlayArrow, "Смотреть серию ${ep.number}", { play(ep) })
-                Box {
-                    CinemaIcon(Icons.Default.MoreVert, "Действия серии ${ep.number}") { activeEpisode = ep }
-                    DropdownMenu(activeEpisode?.id == ep.id, { activeEpisode = null }, containerColor = Film.panel) {
-                        fun dismiss() { activeEpisode = null }
-                        DropdownMenuItem({ Text("Смотреть с начала", color = Film.paper) }, { dismiss(); play(ep, 0.0) })
-                        DropdownMenuItem({ Text("Отметить просмотренной", color = Film.paper) }, { dismiss(); Store.markWatched(title, ep) })
-                        if (saved == null || saved.state == Downloads.State.FAILED) {
-                            DropdownMenuItem({ Text("Скачать", color = Film.paper) }, { dismiss(); download(listOf(ep)) })
-                        } else DropdownMenuItem({ Text("Удалить загрузку", color = Film.paper) }, { dismiss(); Downloads.remove(ep.id) })
-                        DropdownMenuItem({ Text("Заметка к серии", color = Film.paper) }, { dismiss(); noteEpisode = ep })
-                        if (ep.id > 0) DropdownMenuItem({ Text("Обсуждение серии", color = Film.paper) }, {
-                            dismiss()
-                            nav.push(CommentsRoute(ep.id, "episodes", "${title.title} · серия ${ep.number}"))
-                        })
-                        if (Store.remoteChannel.isNotEmpty()) DropdownMenuItem({ Text("Смотреть на ТВ", color = Film.paper) }, {
-                            dismiss()
-                            Remote.playOnTv(title, ep.id, team, Store.resumeEpisode(title, ep))
-                            nav.push(RemoteRoute)
-                        })
+                detail?.sourceUrl?.let { url ->
+                    item("source-page") {
+                        val online = options.any { it.source == "shiki" }
+                        Box(Modifier.padding(horizontal = Film.edge)) {
+                            CinemaAction(if (online) "Смотреть на Шикимори" else "Открыть на Шикимори",
+                                { openInBrowser(context, if (online) "$url/watch" else url) })
+                        }
+                    }
+                }
+                if (list.size > 1 && options.size > 1) item("compare-dubs") {
+                    DubCompareSection(title, list, team) { id ->
+                        options.firstOrNull { it.team.id == id }?.let {
+                            team = id
+                            Store.setPlaybackOption(title, it)
+                            Store.useDub(it.team.name)
+                        }
+                    }
+                }
+                item("notes") { NotesCard(title) }
+                title.shikiId?.let { id ->
+                    item("rating") { ShikiRateCard(id, list.size) }
+                    item("franchise") {
+                        Box(Modifier.padding(horizontal = Film.edge)) {
+                            CinemaRow("Порядок просмотра", null, Icons.Default.AccountTree, { nav.push(FranchiseMapRoute(id, title.title)) })
+                        }
+                    }
+                    item("videos") { VideosShelf(id) }
+                    item("people") { PeopleShelves(id, nav) }
+                }
+                for ((label, cards) in listOf("Другие части" to related.map { it.first }, "Похожие тайтлы" to similar)) {
+                    if (cards.isNotEmpty()) item(label) {
+                        CinemaHeading(label, Modifier.padding(Film.edge), 26)
+                        LazyRow(contentPadding = PaddingValues(horizontal = Film.edge), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            items(cards, key = { it.id }) { card -> CinemaPoster(card, Modifier.width(116.dp)) { nav.open(card) } }
+                        }
+                    }
+                }
+                if (title.id > 0) item("comments") { CommentsPreview(title, nav) }
+            }
+        }
+    }, overlay = {
+        Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 7.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            GlassSurface(radius = 24.dp) {
+                androidx.compose.material3.IconButton(nav::pop, Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Film.paper)
+                }
+            }
+            GlassSurface(radius = 24.dp) {
+                androidx.compose.material3.IconButton(::share, Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Share, "Поделиться", tint = Film.paper)
+                }
+            }
+        }
+        GlassSurface(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp).widthIn(max = 570.dp).fillMaxWidth(), radius = 28.dp) {
+            Row(Modifier.fillMaxWidth().padding(5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val resume = next?.let { Store.resumeEpisode(title, it) }
+                val watchLabel = when {
+                    next == null -> "К сериям"
+                    resume != null -> "Продолжить"
+                    else -> "Смотреть"
+                }
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Film.ticket)
+                    .clickable(role = Role.Button) { if (next != null) play(next) else episodesTab = true }
+                    .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PlayArrow, null, tint = Film.ink)
+                    Column {
+                        Text(watchLabel, color = Film.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        next?.let { Text("Серия ${it.number}" + (resume?.let { pos -> " · ${fmt(pos)}" } ?: ""),
+                            fontSize = 11.sp, color = Film.ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                androidx.compose.material3.IconButton({ showBookmark = true }, Modifier.size(48.dp)) {
+                    Icon(if (bookmark == null) Icons.Default.BookmarkBorder else Icons.Default.Bookmark,
+                        if (bookmark == null) "Добавить в закладки" else "Изменить закладку", tint = Film.paper)
+                }
+                if (list.isNotEmpty()) Box {
+                    androidx.compose.material3.IconButton({ showDownload = true }, Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Download, "Скачать серии", tint = Film.paper)
+                    }
+                    DropdownMenu(showDownload, { showDownload = false }, containerColor = Film.panel) {
+                        listOf("Следующие три" to list.drop(idx).take(3), "Все серии" to list).forEach { (label, batch) ->
+                            DropdownMenuItem(text = { Text(label, color = Film.paper) }, onClick = {
+                                showDownload = false
+                                download(batch)
+                            })
+                        }
                     }
                 }
             }
         }
-        detail?.summary?.takeIf { it.isNotBlank() }?.let { synopsis ->
-            item("synopsis") {
-                Column(Modifier.padding(Film.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaHeading("О тайтле", size = 27)
-                    CinemaLabel(detail?.genres.orEmpty().joinToString(" · "), color = Film.ticket)
-                    Text(synopsis, color = Film.paper, maxLines = if (expanded) Int.MAX_VALUE else 5,
-                        overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
-                    TextButton({ expanded = !expanded }) { Text(if (expanded) "Свернуть" else "Читать полностью", color = Film.ticket) }
-                }
-            }
-        }
-        detail?.sourceUrl?.let { url ->
-            item("source-page") {
-                val online = options.any { it.source == "shiki" }
-                Box(Modifier.padding(horizontal = Film.edge)) {
-                    CinemaAction(if (online) "Смотреть на Шикимори" else "Открыть на Шикимори",
-                        { openInBrowser(context, if (online) "$url/watch" else url) })
-                }
-            }
-        }
-        if (list.size > 1 && options.size > 1) item("compare-dubs") {
-            DubCompareSection(title, list, team) { id ->
-                options.firstOrNull { it.team.id == id }?.let {
-                    team = id
-                    Store.setPlaybackOption(title, it)
-                    Store.useDub(it.team.name)
-                }
-            }
-        }
-        item("notes") { NotesCard(title) }
-        title.shikiId?.let { id ->
-            item("rating") { ShikiRateCard(id, list.size) }
-            item("franchise") {
-                Box(Modifier.padding(horizontal = Film.edge)) {
-                    CinemaRow("Порядок просмотра", null, Icons.Default.AccountTree, { nav.push(FranchiseMapRoute(id, title.title)) })
-                }
-            }
-            item("videos") { VideosShelf(id) }
-            item("people") { PeopleShelves(id, nav) }
-        }
-        for ((label, cards) in listOf("Другие части" to related.map { it.first }, "Похожие тайтлы" to similar)) {
-            if (cards.isNotEmpty()) item(label) {
-                CinemaHeading(label, Modifier.padding(Film.edge), 26)
-                LazyRow(contentPadding = PaddingValues(horizontal = Film.edge), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    items(cards, key = { it.id }) { card -> CinemaPoster(card, Modifier.width(116.dp)) { nav.open(card) } }
-                }
-            }
-        }
-        if (title.id > 0) item("comments") { CommentsPreview(title, nav) }
-    }
+    })
 }

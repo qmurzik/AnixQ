@@ -39,6 +39,7 @@ import ru.qmods.anixq.mobile.data.Downloads
 /** Saved episodes, grouped by title: play offline, watch progress, delete. */
 @Composable
 fun DownloadsScreen(nav: Nav) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) { LiquidDownloads(nav); return }
     val context = androidx.compose.ui.platform.LocalContext.current
     val items by Downloads.items.collectAsState()
     val groups = items.values.groupBy { it.title.id }.values.sortedBy { it.first().title.title }

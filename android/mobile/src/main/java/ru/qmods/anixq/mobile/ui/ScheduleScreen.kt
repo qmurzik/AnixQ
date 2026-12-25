@@ -40,13 +40,13 @@ import kotlinx.coroutines.launch
 import ru.qmods.anixq.tv.data.Franchise
 import ru.qmods.anixq.tv.data.Schedule
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /** When the next episodes come out (Shikimori calendar); yours are marked and can be shown alone. */
 @Composable
 fun ScheduleScreen(nav: Nav) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) { LiquidSchedule(nav); return }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<Schedule.Item>?>(null) }
@@ -96,16 +96,5 @@ fun ScheduleScreen(nav: Nav) {
                 }
             }
         }
-    }
-}
-
-fun dayLabel(at: Long): String {
-    val c = Calendar.getInstance().apply { timeInMillis = at }
-    val today = Calendar.getInstance()
-    val diff = ((c.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis -
-        today.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis) / 86_400_000L).toInt()
-    return when (diff) {
-        0 -> "Сегодня"; 1 -> "Завтра"
-        else -> SimpleDateFormat("EEEE, d MMMM", Locale("ru")).format(Date(at)).replaceFirstChar { it.uppercase() }
     }
 }

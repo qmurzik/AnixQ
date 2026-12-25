@@ -1,6 +1,9 @@
 package ru.qmods.anixq.mobile.ui
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -112,7 +115,7 @@ fun Img(url: String?, modifier: Modifier = Modifier, contentScale: ContentScale 
 fun Modifier.pressable(enabled: Boolean = true, onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) 0.96f else 1f, label = "press")
+    val s by animateFloatAsState(if (pressed) 0.96f else 1f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "press")
     return if (onLongClick == null) this.scale(s).clickable(src, null, enabled = enabled, onClick = onClick)
     else this.scale(s).combinedClickable(src, null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
 }
@@ -226,10 +229,12 @@ fun MetaChip(text: String, icon: ImageVector? = null, tint: Color = Color.White)
 /** Main "Смотреть" button: accent → violet gradient slab with a soft glow. */
 @Composable
 fun PrimaryButton(modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val liquid = Looks.interfaceMode == Looks.Interface.CINEMA
+    val shape = RoundedCornerShape(if (liquid) 26.dp else 14.dp)
+    val actionPaint = if (liquid) Brush.horizontalGradient(listOf(Color(0xFF91456A), Color(0xFF714A9B))) else Pal.accent
     Row(
-        modifier.heightIn(min = 50.dp).shadow(if (enabled) 14.dp else 0.dp, shape, ambientColor = Pal.pink, spotColor = Pal.pink)
-            .clip(shape).background(if (enabled) Pal.accent else Brush.horizontalGradient(listOf(Pal.cardHi, Pal.cardHi)))
+        modifier.heightIn(min = 52.dp).shadow(if (enabled && !liquid) 14.dp else 0.dp, shape, ambientColor = Pal.pink, spotColor = Pal.pink)
+            .clip(shape).background(if (enabled) actionPaint else Brush.horizontalGradient(listOf(Pal.cardHi, Pal.cardHi)))
             .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent)), shape)
             .pressable(enabled, onClick = onClick).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, content = content,
@@ -239,6 +244,12 @@ fun PrimaryButton(modifier: Modifier = Modifier, enabled: Boolean = true, onClic
 /** Square secondary button next to "Смотреть" (glassy card). */
 @Composable
 fun GlassButton(icon: ImageVector, description: String?, modifier: Modifier = Modifier, tint: Color = Color.White, onClick: () -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        GlassSurface(modifier.size(50.dp).pressable(onClick = onClick), radius = 25.dp, clear = true, dark = true) {
+            Icon(icon, description, Modifier.align(Alignment.Center), tint = tint)
+        }
+        return
+    }
     Box(modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.12f))
         .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp)).pressable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, description, tint = tint)
@@ -248,6 +259,12 @@ fun GlassButton(icon: ImageVector, description: String?, modifier: Modifier = Mo
 /** Round translucent button over artwork (back, share…). */
 @Composable
 fun CircleButton(icon: ImageVector, description: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        GlassSurface(modifier.size(48.dp).pressable(onClick = onClick), radius = 24.dp, clear = true, dark = true) {
+            Icon(icon, description, Modifier.size(22.dp).align(Alignment.Center), tint = Color.White)
+        }
+        return
+    }
     Box(modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, description, Modifier.size(20.dp), tint = Color.White)
     }
@@ -255,7 +272,8 @@ fun CircleButton(icon: ImageVector, description: String?, modifier: Modifier = M
 
 @Composable
 fun Capsule(text: String, icon: ImageVector? = null, selected: Boolean = false, trailing: ImageVector? = null, onClick: () -> Unit) {
-    Row(Modifier.clip(CircleShape).background(if (selected) Pal.text else Pal.cardHi).clickable(onClick = onClick)
+    Row(Modifier.heightIn(min = if (Looks.interfaceMode == Looks.Interface.CINEMA) 48.dp else 32.dp)
+        .clip(CircleShape).background(if (selected) Pal.text else Pal.cardHi).clickable(onClick = onClick)
         .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         val c = if (selected) Pal.bg else Pal.text
         if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = c)
@@ -276,8 +294,12 @@ fun ColoredIcon(icon: ImageVector, color: Color, size: Dp = 28.dp) {
 @Composable
 fun Group(header: String? = null, footer: String? = null, content: @Composable () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 22.dp)) {
-        if (header != null) Text(header.uppercase(), fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(start = 16.dp, bottom = 7.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pal.card)) { content() }
+        val liquid = Looks.interfaceMode == Looks.Interface.CINEMA
+        if (header != null) Text(if (liquid) header else header.uppercase(),
+            fontSize = if (liquid) 15.sp else 13.sp, fontWeight = if (liquid) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (liquid) Pal.text else Pal.muted, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+        val shape = RoundedCornerShape(if (liquid) 22.dp else 12.dp)
+        Column(Modifier.fillMaxWidth().clip(shape).background(Pal.card).then(if (liquid) Modifier.border(.5.dp, Pal.stroke, shape) else Modifier)) { content() }
         if (footer != null) Text(footer, fontSize = 13.sp, color = Pal.muted, lineHeight = 17.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp))
     }
 }

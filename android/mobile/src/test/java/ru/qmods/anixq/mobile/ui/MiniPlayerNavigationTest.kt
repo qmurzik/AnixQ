@@ -25,6 +25,30 @@ class MiniPlayerNavigationTest {
         assertSame(SettingsRoute, nav.top)
     }
 
+    @Test fun searchLensRetainsSearchTextAndMiniplayerSession() {
+        val nav = Nav()
+        nav.searchText = "anime"
+        val playback = PlayerRoute(Title(1, "title"), episodeId = 12)
+        nav.play(playback)
+        nav.minimizePlayer()
+        nav.tab = Tab.CATALOG
+        nav.openSearch()
+        assertEquals(Tab.SEARCH, nav.tab)
+        assertTrue(nav.focusSearch)
+        assertEquals("anime", nav.searchText)
+        assertSame(playback, nav.playerRoute)
+        nav.focusSearch = false
+        nav.open(Title(2, "another"))
+        nav.pop()
+        assertFalse(nav.focusSearch)
+        assertEquals(Tab.SEARCH, nav.tab)
+        assertSame(playback, nav.playerRoute)
+        nav.closeSearch()
+        assertEquals(Tab.CATALOG, nav.tab)
+        assertEquals("anime", nav.searchText)
+        assertSame(playback, nav.playerRoute)
+    }
+
     @Test fun startingAnotherEpisodeReplacesTheMinimizedSession() {
         val nav = Nav()
         val first = PlayerRoute(Title(1, "first"), episodeId = 1)

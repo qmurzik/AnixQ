@@ -1,11 +1,18 @@
 package ru.qmods.anixq.mobile.ui
 
 import ru.qmods.anixq.mobile.ui.cinema.CinemaControls
+import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
+import ru.qmods.anixq.mobile.ui.liquid.WithoutGlassBackdrop
 import ru.qmods.anixq.mobile.ui.cinema.CinemaPlayerDetails
 import ru.qmods.anixq.mobile.ui.cinema.Film
 
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.asImageBitmap
@@ -324,7 +331,17 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
             }
             AnimatedVisibility(panel != null, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
                 panel?.let { p ->
-                    Column(Modifier.fillMaxHeight().width(360.dp).background(Color(0xF2141418)).safeDrawingPadding().padding(top = 8.dp)) {
+                    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+                        WithoutGlassBackdrop {
+                            GlassSurface(Modifier.safeDrawingPadding().padding(8.dp).fillMaxHeight().width(360.dp),
+                                radius = 26.dp, dark = true) {
+                                Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+                                    PlayerPanelHeading(p, { panel = null })
+                                    PanelContent(p, m, { panel = null }, { pickSubs.launch(arrayOf("*/*")) })
+                                }
+                            }
+                        }
+                    } else Column(Modifier.fillMaxHeight().width(360.dp).background(Color(0xF2141418)).safeDrawingPadding().padding(top = 8.dp)) {
                         Text(p.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
                         PanelContent(p, m, { panel = null }, { pickSubs.launch(arrayOf("*/*")) })
                     }
@@ -692,15 +709,30 @@ internal fun Scrubber(
     val shown = scrub ?: m.pos
     val buffered = (m.exo?.exo?.bufferedPosition ?: 0L) / 1000.0
     val op = m.opening
-    BoxWithConstraints(modifier.height(28.dp)) {
+    val cinematic = Looks.interfaceMode == Looks.Interface.CINEMA
+    BoxWithConstraints(modifier.height(if (cinematic) 48.dp else 28.dp)) {
         val wPx = with(LocalDensity.current) { maxWidth.toPx() }
-        fun at(x: Float) = (x / wPx).coerceIn(0f, 1f) * dur
-        Canvas(Modifier.fillMaxSize()
-            .pointerInput(dur, wPx) { detectTapGestures { o -> latestDone(at(o.x)) } }
-            .pointerInput(dur, wPx) {
+        fun at(x: Float) = (x / wPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * dur
+        Canvas(Modifier.fillMaxSize().semantics {
+            contentDescription = "Позиция воспроизведения"
+            progressBarRangeInfo = ProgressBarRangeInfo((shown / dur).toFloat().coerceIn(0f, 1f), 0f..1f)
+            setProgress { fraction ->
+                if (m.dur > 0) { latestDone(fraction.coerceIn(0f, 1f) * dur); true } else false
+            }
+        }
+            .pointerInput(dur, wPx, m.dur > 0) { if (m.dur > 0) detectTapGestures { o -> latestDone(at(o.x)) } }
+            .pointerInput(dur, wPx, cinematic, m.dur > 0) {
+                if (m.dur <= 0) return@pointerInput
                 var last = 0.0
-                detectHorizontalDragGestures(onDragStart = { o -> last = at(o.x); latestScrub(last) }, onDragEnd = { latestDone(last) }, onDragCancel = { latestCancel() }) { c, _ ->
-                    c.consume(); last = at(c.position.x); latestScrub(last)
+                var anchorY = 0f
+                detectHorizontalDragGestures(onDragStart = { o ->
+                    anchorY = o.y; last = at(o.x); latestScrub(last)
+                }, onDragEnd = { latestDone(last) }, onDragCancel = { latestCancel() }) { c, dx ->
+                    c.consume()
+                    // Drag above the rail for fine adjustment without jumping across a long episode.
+                    val fine = anchorY - c.position.y > 40.dp.toPx()
+                    last = if (cinematic) cinemaSeekStep(last, dx, wPx, dur, fine) else at(c.position.x)
+                    latestScrub(last)
                 }
             }) {
             val h = if (scrub != null) 6.dp.toPx() else 4.dp.toPx()
@@ -810,9 +842,33 @@ private fun EpisodeRow(m: PlayerModel, i: Int, ep: ru.qmods.anixq.tv.data.Episod
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PanelSheet(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSubs: () -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        ModalBottomSheet(onClose, containerColor = Color.Transparent, contentColor = Color.White, dragHandle = null) {
+            WithoutGlassBackdrop {
+                GlassSurface(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
+                    radius = 26.dp, dark = true) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        PlayerPanelHeading(p, onClose)
+                        PanelContent(p, m, onClose, onPickSubs)
+                    }
+                }
+            }
+        }
+        return
+    }
     ModalBottomSheet(onClose, containerColor = Color(0xFF16161A), contentColor = Color.White) {
         Text(p.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
         Box(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) { PanelContent(p, m, onClose, onPickSubs) }
+    }
+}
+
+@Composable
+private fun PlayerPanelHeading(p: Panel, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(p.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Закрыть", tint = Color.White) }
     }
 }
 
@@ -1088,8 +1144,11 @@ private object ScrubFrames {
 @Composable
 private fun scrubThumb(m: PlayerModel, at: Double): androidx.compose.ui.graphics.ImageBitmap? {
     val src = m.previewSource ?: return null
+    // Never spin up a second remote decoder just to style the timeline. Local
+    // downloaded episodes can provide previews; streams still have exact time cues.
+    if (Looks.interfaceMode == Looks.Interface.CINEMA && !src.first.startsWith("file:")) return null
     val bucket = (at / 5).toLong()
-    var shown by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var shown by remember(src.first, bucket) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(src.first, bucket) {
         ScrubFrames.cached(src.first, bucket)?.let { shown = it; return@LaunchedEffect }
         delay(120)   // only where the finger rests for a moment

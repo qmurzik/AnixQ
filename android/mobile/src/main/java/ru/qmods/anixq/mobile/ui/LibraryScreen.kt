@@ -37,7 +37,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -132,7 +132,7 @@ fun LibraryScreen(nav: Nav) {
                             ProgressLine(e.progress.toFloat(), Modifier.padding(top = 7.dp), 3.dp)
                         }
                         androidx.compose.material3.IconButton({ Store.removeFromHistory(e.title.id) }) {
-                            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Close, "Убрать из истории", tint = Pal.faint)
+                            Icon(androidx.compose.material.icons.Icons.Default.Close, "Убрать из истории", tint = Pal.faint)
                         }
                     }
                     if (i < history.lastIndex) androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 72.dp), thickness = 0.5.dp, color = Pal.stroke)

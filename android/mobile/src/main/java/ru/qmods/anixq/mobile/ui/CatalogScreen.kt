@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,7 +27,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -186,6 +189,18 @@ fun LargeTitle(text: String, trailing: @Composable () -> Unit = {}) {
 /** Inline navigation bar: back chevron + centred title. */
 @Composable
 fun TopBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        GlassSurface(Modifier.padding(horizontal = 14.dp, vertical = 7.dp).fillMaxWidth(), radius = 25.dp) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 2.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Pal.text) }
+                Text(title, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
+                trailing()
+            }
+        }
+        return
+    }
     Box(Modifier.padding(horizontal = 4.dp).padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Pal.pink) }

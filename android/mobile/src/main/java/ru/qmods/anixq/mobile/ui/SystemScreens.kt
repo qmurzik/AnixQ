@@ -19,6 +19,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +44,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -55,6 +57,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +82,22 @@ import ru.qmods.anixq.tv.data.Crashes
 import ru.qmods.anixq.tv.data.Schedule
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Sync
+
+/** Keep actions reachable above long diagnostic output and above the keyboard in bug reports. */
+@Composable
+private fun SystemFrame(nav: Nav, label: String, section: String, trailing: @Composable () -> Unit = {}, body: @Composable ColumnScope.() -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        SecondaryGlassFrame(label, section, nav::pop, trailing) { inset ->
+            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
+                .padding(top = inset, bottom = 24.dp), content = body)
+        }
+    } else {
+        Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
+            TopBar(label, nav::pop, trailing)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp), content = body)
+        }
+    }
+}
 
 // MARK: - Diagnostics: is each server reachable from this network?
 
@@ -121,9 +140,7 @@ fun DiagnosticsScreen(nav: Nav) {
     }
 
     androidx.compose.runtime.LaunchedEffect(Unit) { run() }
-    Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
-        TopBar("Проверка связи", { nav.pop() }) { TextButton({ run() }, enabled = !running) { Text("Ещё раз") } }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    SystemFrame(nav, "Проверка связи", "Диагностика", { TextButton({ run() }, enabled = !running) { Text("Ещё раз") } }) {
             Group(network, "Запросы идут без входа в аккаунт. Строки видеосерверов показывают HTTP-ответ хоста, проверка серии не выполняется.") {
                 GroupRow("Скопировать отчёт", icon = Icons.Default.NetworkCheck, iconColor = Pal.blue, onClick = if (running || results.none { it != null }) null else ::copy)
                 probes.forEachIndexed { i, p ->
@@ -146,7 +163,6 @@ fun DiagnosticsScreen(nav: Nav) {
                 Group("Последний сбой") { SelectionContainer { Text(c.takeLast(2500), fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(12.dp)) } }
             }
             Group { GroupRow("Сообщить о проблеме", icon = Icons.Default.BugReport, iconColor = Pal.red, chevron = true, divider = false) { nav.push(ReportRoute) } }
-        }
     }
 }
 
@@ -182,12 +198,11 @@ private suspend fun ownLog(): String = withContext(Dispatchers.IO) {
 fun ReportScreen(nav: Nav) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-    var withLog by remember { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding()) {
-        TopBar("Сообщить о проблеме", { nav.pop() })
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+    var title by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var withLog by rememberSaveable { mutableStateOf(false) }
+    SystemFrame(nav, "Сообщить о проблеме", "Обратная связь") {
+        Column(Modifier.padding(horizontal = 16.dp)) {
             val colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Pal.pink, cursorColor = Pal.pink)
             OutlinedTextField(title, { title = it }, label = { Text("Коротко: что не так") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = colors)
             Spacer(Modifier.height(10.dp))
@@ -196,7 +211,7 @@ fun ReportScreen(nav: Nav) {
                 Text("Приложить журнал и последний сбой", modifier = Modifier.weight(1f))
                 Switch(withLog, { withLog = it }, colors = SwitchDefaults.colors(checkedTrackColor = Pal.green, checkedThumbColor = Color.White))
             }
-            Text("Откроется страница GitHub с заполненным отчётом — останется нажать «Submit». Личные данные в журнал не попадают.", fontSize = 12.sp, color = Pal.muted, modifier = Modifier.padding(top = 8.dp))
+            Text("Откроется черновик на GitHub. Проверьте текст и приложенные данные перед публикацией.", fontSize = 12.sp, color = Pal.muted, modifier = Modifier.padding(top = 8.dp))
             PrimaryButton(Modifier.fillMaxWidth().padding(top = 16.dp), onClick = {
                 scope.launch {
                     val parts = mutableListOf("## Что случилось", text.ifBlank { "_(опишите проблему)_" }, "## Устройство", deviceInfo(context))
@@ -250,12 +265,16 @@ object CalendarSync {
     suspend fun sync(c: Context): Int {
         if (!enabled(c) || !hasPermission(c)) return 0
         val cal = calendarId(c) ?: return 0
-        val items = Schedule.load().filter { Schedule.isMine(it.shikiId) && it.at * 1000 < System.currentTimeMillis() + 14 * 86_400_000L }
+        val fetched = Schedule.load()
+        // An empty response can also mean the host is offline; keep existing events then.
+        if (fetched.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val items = fetched.filter { Schedule.isMine(it.shikiId) && inUpcomingCalendarWindow(it.at, now) }
         return withContext(Dispatchers.IO) {
             clear(c)
             val ids = HashSet<String>()
             items.forEach { i ->
-                val start = i.at * 1000
+                val start = i.at // Calendar timestamps returned by Schedule are already in milliseconds.
                 val v = ContentValues().apply {
                     put(CalendarContract.Events.CALENDAR_ID, cal)
                     put(CalendarContract.Events.TITLE, "${i.title} — серия ${i.episode}")
@@ -318,6 +337,7 @@ object Shortcuts {
 
 @Composable
 fun Onboarding(nav: Nav, onDone: () -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) { LiquidWelcome(nav, onDone); return }
     Column(Modifier.fillMaxSize().background(Pal.bg).statusBarsPadding().navigationBarsPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
         Text("AnixQ", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Pal.pink)
         Text("Аниме с AnimeLib — без рекламы, с синхронизацией между телефоном, телевизором и iPhone.", fontSize = 17.sp, color = Pal.muted, modifier = Modifier.padding(top = 8.dp))

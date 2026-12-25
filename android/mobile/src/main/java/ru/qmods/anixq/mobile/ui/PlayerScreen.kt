@@ -1,11 +1,24 @@
 package ru.qmods.anixq.mobile.ui
 
 import ru.qmods.anixq.mobile.ui.cinema.CinemaControls
+import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
+import ru.qmods.anixq.mobile.ui.liquid.WithoutGlassBackdrop
 import ru.qmods.anixq.mobile.ui.cinema.CinemaPlayerDetails
 import ru.qmods.anixq.mobile.ui.cinema.Film
+import ru.qmods.anixq.mobile.ui.cinema.playerHighlight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.asImageBitmap
@@ -95,7 +108,7 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -104,6 +117,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -171,6 +185,16 @@ private val Dim = Color.White.copy(alpha = 0.65f)
  */
 @Composable
 fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Modifier = Modifier) {
+    val skin = if (Looks.playerStyle == Looks.PlayerStyle.ORBIT) Looks.Design.ORBIT else Looks.Design.LUMEN
+    androidx.compose.runtime.CompositionLocalProvider(ru.qmods.anixq.mobile.ui.icons.LocalAnixIconDesign provides skin) {
+        ru.qmods.anixq.mobile.ui.liquid.MediaGlassEnvironment(route.title.thumb) {
+            PlayerScreenContent(nav, route, minimized, modifier)
+        }
+    }
+}
+
+@Composable
+private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     val activity = context as Activity
     val scope = rememberCoroutineScope()
@@ -317,8 +341,44 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
             },
             compact = { CompactPlayerControls(m, nav) })
         if (Pip.videoOnly || minimized) return@BoxWithConstraints
-        if (land) {
-            // Settings slide in from the right over the picture.
+        val modern = Looks.interfaceMode == Looks.Interface.CINEMA
+        val orbit = Looks.playerStyle == Looks.PlayerStyle.ORBIT
+        val compactPicker = modern && (land || (orbit && (panel == Panel.TEAMS || panel == Panel.EPISODES)))
+        if (compactPicker && panel != null) {
+            // Attach to the control edge; the Android popup traps focus for accessibility
+            // and dismisses on Back/outside tap. The film around it stays undimmed.
+            val leftRail = orbit && Looks.playerLeftHanded
+            val screenHeight = maxHeight
+            val screenWidth = maxWidth
+            val railInset = if (orbit && screenWidth >= 300.dp) 66.dp else 12.dp
+            val heightCap = if (land) minOf(320.dp, screenHeight * .79f) else minOf(336.dp, screenHeight * .56f)
+            val widthCap = minOf(if (orbit) 292.dp else 308.dp, (screenWidth - railInset - 14.dp).coerceAtLeast(96.dp))
+            val edge = if (leftRail) Alignment.CenterStart else Alignment.CenterEnd
+            val portraitEdge = if (leftRail) Alignment.TopStart else Alignment.TopEnd
+            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(
+                start = if (leftRail) railInset else 8.dp, end = if (!leftRail) railInset else 8.dp,
+                top = if (land) 0.dp else (screenWidth * .28f).coerceAtMost(145.dp))) {
+                val p = panel
+                if (p != null) Popup(alignment = if (land) edge else portraitEdge, onDismissRequest = { panel = null },
+                    properties = PopupProperties(focusable = true)) {
+                    WithoutGlassBackdrop {
+                        GlassSurface(Modifier.width(widthCap).heightIn(max = heightCap), radius = if (orbit) 20.dp else 14.dp,
+                            clear = true, dark = true) {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                                PlayerPanelHeading(p, { panel = null })
+                                key(p) {
+                                    // Never place a lazy list inside another unbounded vertical scroller.
+                                    val lazy = p == Panel.EPISODES || p == Panel.TEAMS || p == Panel.TUNE
+                                    Box(Modifier.fillMaxWidth().then(if (lazy) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
+                                        PanelContent(p, m, { panel = null }, { pickSubs.launch(arrayOf("*/*")) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (land && !modern) {
             AnimatedVisibility(panel != null, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(remember { MutableInteractionSource() }, null) { panel = null })
             }
@@ -330,7 +390,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute, minimized: Boolean, modifier: Mod
                     }
                 }
             }
-        } else {
+        } else if (!land) {
             panel?.let { p -> PanelSheet(p, m, { panel = null }, { pickSubs.launch(arrayOf("*/*")) }) }
         }
         RoomOverlay(Modifier.fillMaxSize())
@@ -692,18 +752,33 @@ internal fun Scrubber(
     val shown = scrub ?: m.pos
     val buffered = (m.exo?.exo?.bufferedPosition ?: 0L) / 1000.0
     val op = m.opening
-    BoxWithConstraints(modifier.height(28.dp)) {
+    val cinematic = Looks.interfaceMode == Looks.Interface.CINEMA
+    BoxWithConstraints(modifier.height(if (cinematic) 48.dp else 28.dp)) {
         val wPx = with(LocalDensity.current) { maxWidth.toPx() }
-        fun at(x: Float) = (x / wPx).coerceIn(0f, 1f) * dur
-        Canvas(Modifier.fillMaxSize()
-            .pointerInput(dur, wPx) { detectTapGestures { o -> latestDone(at(o.x)) } }
-            .pointerInput(dur, wPx) {
+        fun at(x: Float) = (x / wPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * dur
+        Canvas(Modifier.fillMaxSize().semantics {
+            contentDescription = "Позиция воспроизведения"
+            progressBarRangeInfo = ProgressBarRangeInfo((shown / dur).toFloat().coerceIn(0f, 1f), 0f..1f)
+            setProgress { fraction ->
+                if (m.dur > 0) { latestDone(fraction.coerceIn(0f, 1f) * dur); true } else false
+            }
+        }
+            .pointerInput(dur, wPx, m.dur > 0) { if (m.dur > 0) detectTapGestures { o -> latestDone(at(o.x)) } }
+            .pointerInput(dur, wPx, cinematic, m.dur > 0) {
+                if (m.dur <= 0) return@pointerInput
                 var last = 0.0
-                detectHorizontalDragGestures(onDragStart = { o -> last = at(o.x); latestScrub(last) }, onDragEnd = { latestDone(last) }, onDragCancel = { latestCancel() }) { c, _ ->
-                    c.consume(); last = at(c.position.x); latestScrub(last)
+                var anchorY = 0f
+                detectHorizontalDragGestures(onDragStart = { o ->
+                    anchorY = o.y; last = at(o.x); latestScrub(last)
+                }, onDragEnd = { latestDone(last) }, onDragCancel = { latestCancel() }) { c, dx ->
+                    c.consume()
+                    // Drag above the rail for fine adjustment without jumping across a long episode.
+                    val fine = anchorY - c.position.y > 40.dp.toPx()
+                    last = if (cinematic) cinemaSeekStep(last, dx, wPx, dur, fine) else at(c.position.x)
+                    latestScrub(last)
                 }
             }) {
-            val h = if (scrub != null) 6.dp.toPx() else 4.dp.toPx()
+            val h = (if (scrub != null) 5.dp else if (cinematic) 2.dp else 4.dp).toPx()
             val y = size.height / 2 - h / 2
             val r = CornerRadius(h / 2)
             drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(0f, y), Size(size.width, h), r)
@@ -711,7 +786,7 @@ internal fun Scrubber(
             op?.let { drawRect(Color(0xFFFFD60A).copy(alpha = 0.55f), Offset(size.width * (it.from / dur).toFloat(), y), Size(size.width * ((it.to - it.from) / dur).toFloat(), h)) }
             drawRoundRect(accent, Offset(0f, y), Size(size.width * (shown / dur).toFloat().coerceIn(0f, 1f), h), r)
             if (Store.danmaku) m.timed.forEach { c -> drawCircle(Color.White.copy(alpha = 0.7f), 1.6.dp.toPx(), Offset(size.width * (c.time / dur).toFloat(), y - 4.dp.toPx())) }
-            drawCircle(Color.White, if (scrub != null) 9.dp.toPx() else 6.5.dp.toPx(), Offset(size.width * (shown / dur).toFloat().coerceIn(0f, 1f), size.height / 2))
+            drawCircle(Color.White, (if (scrub != null) 8.dp else if (cinematic) 4.dp else 6.5.dp).toPx(), Offset(size.width * (shown / dur).toFloat().coerceIn(0f, 1f), size.height / 2))
         }
         if (scrub != null) {
             val x = (wPx * (scrub / dur)).toFloat()
@@ -810,9 +885,33 @@ private fun EpisodeRow(m: PlayerModel, i: Int, ep: ru.qmods.anixq.tv.data.Episod
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PanelSheet(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSubs: () -> Unit) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        ModalBottomSheet(onClose, containerColor = Color.Transparent, contentColor = Color.White, dragHandle = null) {
+            WithoutGlassBackdrop {
+                GlassSurface(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
+                    radius = 26.dp, dark = true) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        PlayerPanelHeading(p, onClose)
+                        PanelContent(p, m, onClose, onPickSubs)
+                    }
+                }
+            }
+        }
+        return
+    }
     ModalBottomSheet(onClose, containerColor = Color(0xFF16161A), contentColor = Color.White) {
         Text(p.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
         Box(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) { PanelContent(p, m, onClose, onPickSubs) }
+    }
+}
+
+@Composable
+private fun PlayerPanelHeading(p: Panel, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(p.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Закрыть", tint = Color.White) }
     }
 }
 
@@ -872,12 +971,13 @@ private fun PanelContent(p: Panel, m: PlayerModel, onClose: () -> Unit, onPickSu
 
 @Composable
 private fun OptionRow(title: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val chosen = if (Looks.interfaceMode == Looks.Interface.CINEMA) playerHighlight else Pal.pink
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (selected) Pal.pink else Color.White, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+            Text(title, color = if (selected) chosen else Color.White, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
             sub?.let { Text(it, color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp) }
         }
-        if (selected) Icon(Icons.Default.CheckCircle, null, tint = Pal.pink, modifier = Modifier.size(20.dp))
+        if (selected) Icon(Icons.Default.CheckCircle, "Выбрано", tint = chosen, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -1088,8 +1188,11 @@ private object ScrubFrames {
 @Composable
 private fun scrubThumb(m: PlayerModel, at: Double): androidx.compose.ui.graphics.ImageBitmap? {
     val src = m.previewSource ?: return null
+    // Never spin up a second remote decoder just to style the timeline. Local
+    // downloaded episodes can provide previews; streams still have exact time cues.
+    if (Looks.interfaceMode == Looks.Interface.CINEMA && !src.first.startsWith("file:")) return null
     val bucket = (at / 5).toLong()
-    var shown by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var shown by remember(src.first, bucket) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(src.first, bucket) {
         ScrubFrames.cached(src.first, bucket)?.let { shown = it; return@LaunchedEffect }
         delay(120)   // only where the finger rests for a moment

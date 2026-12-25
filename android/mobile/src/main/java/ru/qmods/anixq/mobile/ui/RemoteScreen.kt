@@ -37,7 +37,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -71,12 +71,15 @@ fun RemoteScreen(nav: Nav) {
     val state by Remote.tvState.collectAsState()
     val online by Remote.online.collectAsState()
     val view = LocalView.current
-    rememberTicker()
-    val tv = tvNow(state)
+    val ticker = rememberTicker()
+    val tv = remember(state, ticker) { tvNow(state) }
     var drag by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(Unit) { Remote.ensureConnected(); Remote.send("ping") }
     fun cmd(c: String, extra: JSONObject = JSONObject()) { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); Remote.send(c, extra) }
 
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) {
+        LiquidRemote(nav, tv, online) { command, extra -> cmd(command, extra) }; return
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         TopBar(tv?.device?.let { "Пульт · $it" } ?: "Пульт ТВ", { nav.pop() }) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) Pal.green else Pal.gold))

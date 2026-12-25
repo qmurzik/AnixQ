@@ -1,5 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*

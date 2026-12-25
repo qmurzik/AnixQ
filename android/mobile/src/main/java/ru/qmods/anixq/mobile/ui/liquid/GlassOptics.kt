@@ -1,0 +1,90 @@
+package ru.qmods.anixq.mobile.ui.liquid
+
+import android.os.Build
+import android.graphics.RenderEffect as AndroidEffect
+import android.graphics.Shader
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+
+/** Kept separate so older Android versions never load the class using RuntimeShader. */
+@RequiresApi(31)
+internal object GlassOptics {
+    fun effect(
+        width: Float, height: Float, corner: Float, density: Float,
+        clear: Boolean, quality: GlassQuality, dark: Boolean,
+    ): RenderEffect? {
+        val blurPx = (if (clear) 1.4f else 3.4f) * density
+        val blur = AndroidEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+        val glass = if (Build.VERSION.SDK_INT >= 33) {
+            // A driver that rejects AGSL must not prevent the phone UI from rendering.
+            try {
+                LiquidApi33.lens(width, height, corner, density, quality == GlassQuality.HIGH, dark)
+            } catch (_: IllegalArgumentException) { null }
+        } else null
+        return if (glass == null) blur.asComposeRenderEffect()
+        else AndroidEffect.createChainEffect(glass, blur).asComposeRenderEffect()
+    }
+}
+
+@RequiresApi(33)
+private object LiquidApi33 {
+    // Coordinates are local to the glass surface. A rounded-box SDF and its analytic
+    // normal bend the live source near the edge; the centre stays optically neutral.
+    // Input returns premultiplied colours, also preserved by the specular term.
+    private const val AGSL = """
+        uniform shader scene;
+        uniform float2 bounds;
+        uniform float radius;
+        uniform float edge;
+        uniform float bend;
+        uniform float spread;
+        // -1 for light text on a dark material, +1 for dark text on a light material.
+        uniform float polarity;
+        half4 main(float2 p) {
+            float2 a = p - bounds * 0.5;
+            float2 q = abs(a) - (bounds * 0.5 - radius);
+            float2 e = max(q, float2(0.0));
+            float len = length(e);
+            float sd = len + min(max(q.x, q.y), 0.0) - radius;
+            float2 n = len > 0.001 ? e / max(len, 0.001) * sign(a) :
+                (q.x > q.y ? float2(sign(a.x), 0.0) : float2(0.0, sign(a.y)));
+            float t = 1.0 - smoothstep(0.0, edge, max(-sd, 0.0));
+            float2 at = p - n * (bend * t * t);
+            half4 c = scene.eval(at);
+            if (spread > 0.0 && t > 0.05) {
+                // Tiny edge-only dispersion; never rainbow text.
+                c.r = min(scene.eval(at - n * spread * t).r, c.a);
+                c.b = min(scene.eval(at + n * spread * t).b, c.a);
+            }
+            // Read the already-sampled, pre-blurred scene. Shade a bright patch under
+            // white labels or lift a dark one under dark labels; never read pixels on CPU.
+            half3 rgb = clamp(c.rgb / max(c.a, half(0.001)), 0.0, 1.0);
+            half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+            half shade = half(max(-polarity, 0.0)) * smoothstep(half(0.28), half(0.92), luma);
+            half lift = half(max(polarity, 0.0)) * (half(1.0) - smoothstep(half(0.10), half(0.75), luma));
+            // A touch of the scene's own hue stays in the material as it changes.
+            half3 pigment = max(rgb - half3(luma), half3(0.0));
+            half3 adjusted = mix(rgb, half3(0.055) + pigment * half(0.18), shade * half(0.48));
+            adjusted = mix(adjusted, half3(0.95) + pigment * half(0.05), lift * half(0.43));
+            c.rgb = clamp(adjusted, 0.0, 1.0) * c.a;
+            float light = max(dot(n, float2(-0.64, -0.77)), 0.0);
+            half glint = half(0.115 * t * t * light);
+            c.rgb = mix(c.rgb, half3(c.a), glint);
+            return c;
+        }
+    """
+
+    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, dark: Boolean): AndroidEffect {
+        val extent = minOf(10f * density, minOf(width, height) * .30f)
+        val shader = android.graphics.RuntimeShader(AGSL).apply {
+            setFloatUniform("polarity", if (dark) -1f else 1f)
+            setFloatUniform("bounds", width, height)
+            setFloatUniform("radius", corner)
+            setFloatUniform("edge", extent.coerceAtLeast(1f))
+            setFloatUniform("bend", extent * .66f)
+            setFloatUniform("spread", if (high) .55f * density else 0f)
+        }
+        return AndroidEffect.createRuntimeShaderEffect(shader, "scene")
+    }
+}

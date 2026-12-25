@@ -29,8 +29,8 @@ permissions:
 jobs:
   build:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
@@ -68,6 +68,20 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.14.3" }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Set up Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - uses: actions/cache@v4
+        if: steps.targets.outputs.phone == 'true'
+        with:
+          path: ${{ runner.temp }}/anixq-robolectric-sdk
+          key: anixq-robolectric-4.14.1-api28-34-35-v1
+      - name: Prepare verified Robolectric runtimes
+        if: steps.targets.outputs.phone == 'true'
+        run: bash android/mobile/ci/prepare-robolectric.sh "$RUNNER_TEMP/anixq-robolectric-sdk"
       # One signing key for every build, so the app can update itself over the installed version.
       # A key in the repository secrets wins; otherwise a key made once and kept in the Actions cache
       # (the "keepalive" job below touches it so it never expires).
@@ -109,6 +123,8 @@ jobs:
       - name: Phone playback, picker and PiP regression tests
         if: steps.targets.outputs.phone == 'true'
         working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
         run: gradle --no-daemon :mobile:testDebugUnitTest
       - name: Build selected Android releases
         working-directory: android
@@ -129,6 +145,7 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
+          set -euo pipefail
           SIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           CHANNELS=()
           if [ "${{ steps.targets.outputs.phone }}" = true ]; then CHANNELS+=(android); fi

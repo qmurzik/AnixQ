@@ -58,7 +58,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -222,16 +222,18 @@ fun SettingsScreen(nav: Nav) {
     val status by Sync.status.collectAsState()
     val online by Remote.online.collectAsState()
     val update by Updater.state.collectAsState()
-    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-        TopBar("Настройки", { nav.pop() })
-        Group("Интерфейс") {
-            Looks.Interface.entries.forEach { mode ->
-                GroupRow(mode.title, value = if (Looks.interfaceMode == mode) "Выбран" else null) {
-                    Looks.setInterface(mode)
-                }
-            }
-        }
-        Group("YummyAnime", "Войдите в аккаунт — доступ к каталогу и видео настроится автоматически.") {
+    val liquid = Looks.interfaceMode == Looks.Interface.CINEMA
+    var section by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (nav.top == AdvancedSettingsRoute) PrefSection.DEVICES else PrefSection.APPEARANCE)
+    }
+    fun shows(value: PrefSection) = !liquid || value == section
+    // Settings mirror account/provider changes even when the connection is updated externally.
+    @Suppress("UNUSED_VARIABLE") val accountRevision = version
+    PreferenceFrame(liquid, section, { section = it }, nav::pop) {
+        if (shows(PrefSection.APPEARANCE)) AppearanceChoices()
+        if (liquid && section == PrefSection.APPEARANCE) PlayerConstructorGroup()
+        if (liquid && section == PrefSection.APPEARANCE) GlassQualityGroup()
+        if (shows(PrefSection.DEVICES)) Group("YummyAnime", "Войдите в аккаунт — доступ к каталогу и видео настроится автоматически.") {
             GroupRow(if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) "Выйти из YummyAnime" else "Войти в YummyAnime", icon = Icons.Default.AccountCircle, iconColor = Pal.pink) {
                 if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) auth { ru.qmods.anixq.tv.data.sources.YummyAccount.logout() } else { tokenLogin = false; authMessage = null; authOpen = true }
             }
@@ -240,7 +242,7 @@ fun SettingsScreen(nav: Nav) {
             authMessage?.let { Text(it, color = Pal.muted, modifier = Modifier.padding(16.dp)) }
         }
 
-        Group("Синхронизация", if (Sync.isOn) null else "Прогресс, закладки и озвучки — общие для телефона, телевизора и iPhone. Хранятся в вашем приватном GitHub Gist.") {
+        if (shows(PrefSection.DEVICES)) Group("Синхронизация", if (Sync.isOn) null else "Прогресс, закладки и озвучки — общие для телефона, телевизора и iPhone. Хранятся в вашем приватном GitHub Gist.") {
             if (Sync.isOn) {
                 GroupRow("GitHub · ${Store.githubLogin ?: "подключено"}", status, Icons.Default.CloudSync, Pal.blue)
                 GroupRow("Синхронизировать сейчас", icon = Icons.Default.Refresh, iconColor = Pal.green) { Sync.syncNow() }
@@ -252,10 +254,10 @@ fun SettingsScreen(nav: Nav) {
                 }
             }
         }
-        PairFlow.message?.let { Text(it, color = Pal.gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) }
+        if (shows(PrefSection.DEVICES)) PairFlow.message?.let { Text(it, color = Pal.gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) }
 
-        PersonalSettings(nav)
-        Group("Телевизор и компьютер", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
+        if (shows(PrefSection.APPEARANCE)) PersonalSettings(nav)
+        if (shows(PrefSection.DEVICES)) Group("Телевизор и компьютер", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
             GroupRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
                 Icons.Default.SettingsRemote, Pal.pink, chevron = Store.remoteChannel.isNotEmpty()) { if (Store.remoteChannel.isNotEmpty()) nav.push(RemoteRoute) }
             GroupRow("Подключить ТВ или ПК по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
@@ -265,35 +267,39 @@ fun SettingsScreen(nav: Nav) {
             NearTvRows()
         }
 
-        Group("AnimeLib", if (Store.libToken == null) "Вход нужен для части серий и сохранения отметок на сайте." else null) {
+        if (shows(PrefSection.DEVICES)) Group("AnimeLib", if (Store.libToken == null) "Вход нужен для части серий и сохранения отметок на сайте." else null) {
             if (Store.libToken != null) {
                 GroupRow(Store.libUser ?: "Вы вошли", "Аккаунт AnimeLib", Icons.Default.AccountCircle, Pal.orange)
                 GroupRow("Выйти", icon = Icons.AutoMirrored.Filled.Logout, iconColor = Pal.red, titleColor = Pal.red, divider = false) { Store.setLib(null, null, null, null) }
             } else GroupRow("Войти в AnimeLib", icon = Icons.Default.AccountCircle, iconColor = Pal.orange, chevron = true, divider = false) { nav.push(LibLoginRoute) }
         }
 
-        Group("Shikimori", if (Store.shikiJson == null) "Просмотренные серии отмечаются в вашем профиле Shikimori — на телефоне, ТВ и iPhone." else null) {
+        if (shows(PrefSection.DEVICES)) Group("Shikimori", if (Store.shikiJson == null) "Просмотренные серии отмечаются в вашем профиле Shikimori — на телефоне, ТВ и iPhone." else null) {
             if (Store.shikiJson != null) {
                 GroupRow(Store.shikiNickname ?: "Вы вошли", "Аккаунт Shikimori", Icons.Default.AccountCircle, Pal.blue)
                 GroupRow("Выйти", icon = Icons.AutoMirrored.Filled.Logout, iconColor = Pal.red, titleColor = Pal.red, divider = false) { Store.setShiki(null) }
             } else GroupRow("Войти в Shikimori", icon = Icons.Default.AccountCircle, iconColor = Pal.blue, chevron = true, divider = false) { nav.push(ShikiLoginRoute) }
         }
 
-        Group("Каталог") {
+        if (shows(PrefSection.PLAY)) Group("Каталог") {
             GroupRow("Каталог по умолчанию", icon = Icons.Default.GridView, iconColor = Pal.blue,
                 value = MobileCatalogSources.firstOrNull { it.first == nav.defaultCatalog }?.second, chevron = true) {
                 pickCatalog = true
             }
         }
-        Group("Плеер") {
+        if (shows(PrefSection.PLAY)) Group("Плеер") {
             ToggleRow("Синхронизировать автопереход, опенинг, автокачество и жест двойного касания", Icons.Default.Swipe, Pal.blue, Store.syncPlayer) { Store.syncPlayer = it }
             ToggleRow("Уведомлять после выхода выбранной озвучки", Icons.Default.Headphones, Pal.teal, Store.waitDub) { Store.waitDub = it }
             ToggleRow("Ждать подтверждённое 1080p для уведомлений", Icons.Default.HighQuality, Pal.blue, Store.waitHD) { Store.waitHD = it }
+        }
+        if (shows(PrefSection.PLAY)) Group("Воспроизведение") {
             ToggleRow("Пропускать опенинги", Icons.Default.FastForward, Pal.purple, Store.autoSkipOpening) { Store.autoSkipOpening = it }
             ToggleRow("Следующая серия сама", Icons.Default.SkipNext, Pal.green, Store.autoNext) { Store.autoNext = it }
             ToggleRow("Понижать качество при плохой сети", Icons.Default.HighQuality, Pal.blue, Store.automaticQuality) { Store.automaticQuality = it }
             ToggleRow("Субтитры, где есть", Icons.Default.Subtitles, Pal.teal, Store.subtitles) { Store.subtitles = it }
             ToggleRow("Режим марафона", Icons.Default.LocalFireDepartment, Pal.orange, Store.marathon) { Store.marathon = it }
+        }
+        if (shows(PrefSection.PLAY)) Group("Управление") {
             ToggleRow("Открывать плеер во весь экран", Icons.Default.Fullscreen, Pal.blue, Store.playerFullscreen) { Store.playerFullscreen = it }
             ToggleRow("Пропускать эндинг", Icons.Default.FastForward, Pal.indigo, Store.autoSkipEnding) { Store.autoSkipEnding = it }
             ToggleRow("Жесты яркости и громкости", Icons.Default.SwipeVertical, Pal.blue, Store.gestureLevels) { Store.gestureLevels = it }
@@ -302,6 +308,8 @@ fun SettingsScreen(nav: Nav) {
             ToggleRow("Звук в фоне (экран выключен)", Icons.Default.Headphones, Pal.purple, Store.backgroundAudio) { Store.backgroundAudio = it }
             if (!Store.weakDevice) ToggleRow("Превью скачанных MP4 в истории", Icons.Default.HighQuality, Pal.blue, Store.hoverPreview) { Store.hoverPreview = it }
             ToggleRow("Без спойлеров", Icons.Default.VisibilityOff, Pal.indigo, Store.noSpoilers) { Store.noSpoilers = it }
+        }
+        if (shows(PrefSection.PLAY)) Group("Сеть и загрузки") {
             ToggleRow("AniLibria — с их сервера", Icons.Default.Language, Pal.teal, Store.libriaDirect) { Store.libriaDirect = it }
             ToggleRow("Скачивать 3 следующие серии без лимита трафика и удалять просмотренные автозагрузки",
                 Icons.Default.Download, Pal.green, ru.qmods.anixq.mobile.data.Downloads.smart) {
@@ -333,7 +341,7 @@ fun SettingsScreen(nav: Nav) {
             })
         }
 
-        Group("Оформление") {
+        if (shows(PrefSection.APPEARANCE)) Group("Оформление") {
             Column(Modifier.padding(14.dp)) {
                 Text("Тема", fontSize = 13.sp, color = Pal.muted)
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -342,9 +350,9 @@ fun SettingsScreen(nav: Nav) {
                 Text("Акцент", fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(top = 14.dp))
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Looks.Accent.entries.filter { it != Looks.Accent.YOU || android.os.Build.VERSION.SDK_INT >= 31 }.forEach { a ->
-                        val c = if (a == Looks.Accent.YOU) Looks.dynamic ?: a.color else a.color
+                        val c = when (a) { Looks.Accent.YOU -> Looks.dynamic ?: a.color; Looks.Accent.DESIGN -> Pal.designAccent; else -> a.color }
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { Looks.set(a) }) {
-                            Box(Modifier.size(34.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c, a.second)))
+                            Box(Modifier.size(34.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c, if (a == Looks.Accent.DESIGN) c.copy(alpha=.75f) else a.second)))
                                 .border(if (Looks.accent == a) 3.dp else 0.dp, Pal.text, CircleShape))
                             Text(a.title, fontSize = 11.sp, color = Pal.muted, modifier = Modifier.padding(top = 4.dp))
                         }
@@ -352,19 +360,21 @@ fun SettingsScreen(nav: Nav) {
                 }
             }
         }
-        Group("Уведомления и календарь") { CalendarRow() }
-        Group("Данные и защита") {
+        if (shows(PrefSection.APP)) Group("Уведомления и календарь") { CalendarRow() }
+        if (shows(PrefSection.APP)) Group("Данные и защита") {
             GroupRow("Блокировка и закрытые папки", icon = Icons.Default.Lock, iconColor = Pal.indigo, chevron = true) { nav.push(LockRoute) }
             GroupRow("Резервная копия", icon = Icons.Default.Backup, iconColor = Pal.blue, chevron = true) { nav.push(BackupRoute) }
             GroupRow("Экспорт и импорт списка (MAL)", icon = Icons.Default.SwapVert, iconColor = Pal.green, chevron = true, divider = false) { nav.push(ListTransferRoute) }
         }
-        Group("Помощь") {
+        if (shows(PrefSection.APP)) Group("Помощь") {
             GroupRow("Проверка связи", "Какие серверы доступны из вашей сети", Icons.Default.NetworkCheck, Pal.teal, chevron = true) { nav.push(DiagnosticsRoute) }
             GroupRow("Сообщить о проблеме", icon = Icons.Default.BugReport, iconColor = Pal.red, chevron = true, divider = false) { nav.push(ReportRoute) }
         }
-        Group("О приложении") {
+        if (shows(PrefSection.APP)) Group("О приложении") {
             GroupRow("Версия", icon = Icons.Default.Info, iconColor = Pal.faint, value = BuildConfig.VERSION_NAME)
-            GroupRow(when (val u = update) {
+            if (BuildConfig.APPLICATION_ID.endsWith(".liquidpreview")) {
+                GroupRow("Тестовая сборка Liquid", "Автообновление выключено; основная версия не затронута", icon = Icons.Default.Info, iconColor = Pal.pink)
+            } else GroupRow(when (val u = update) {
                 is UpdateState.Available -> "Обновить до ${u.release.name}"
                 is UpdateState.Downloading -> "Загрузка ${(u.progress * 100).toInt()}%"
                 is UpdateState.Installing -> "Установка…"

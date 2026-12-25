@@ -30,6 +30,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.platform.LocalDensity
+import ru.qmods.anixq.mobile.ui.liquid.*
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,7 +51,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -179,8 +185,7 @@ class MainActivity : ComponentActivity() {
             }
             AnixTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                 // Status bar icons follow the theme (dark icons on the light look).
-                val darkInterface = n.top is PlayerRoute ||
-                    (Looks.interfaceMode == Looks.Interface.CINEMA && cinemaRoute(n.top))
+                val darkInterface = n.top is PlayerRoute
                 androidx.compose.runtime.LaunchedEffect(Looks.light, darkInterface, n.top) {
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = Looks.light && !darkInterface
@@ -253,7 +258,7 @@ class MainActivity : ComponentActivity() {
         ru.qmods.anixq.tv.data.Crashes.upload()
         Remote.start(applicationContext)
         NearTv.sync(applicationContext)
-        Updater.checkSometimes()
+        if (!BuildConfig.APPLICATION_ID.endsWith(".liquidpreview")) Updater.checkSometimes()
     }
 
     override fun onResume() {
@@ -367,11 +372,22 @@ fun Root(nav: Nav) {
         savedCatalogKeys.clear()
         savedCatalogKeys.addAll(catalogKeys)
     }
-    BackHandler(enabled = nav.top != null || nav.tab != Tab.HOME) { if (nav.top != null) nav.pop() else nav.tab = Tab.HOME }
+    BackHandler(enabled = nav.top != null || nav.tab != Tab.HOME) {
+        if (nav.top != null) nav.pop()
+        else if (nav.tab == Tab.SEARCH && Looks.interfaceMode == Looks.Interface.CINEMA) nav.closeSearch()
+        else nav.tab = Tab.HOME
+    }
     val minimized = nav.playerRoute != null && nav.top !is PlayerRoute && !Pip.videoOnly
     val cinema = Looks.interfaceMode == Looks.Interface.CINEMA
-    val tabBarHeight = if (cinema) CinemaNavigationHeight else TabBarHeight
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val dockVisible = cinema && nav.top == null && !keyboardOpen
+    val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val tabBarHeight = if (cinema) (if (dockVisible) LiquidDockHeight else 0.dp) else TabBarHeight
+    val rootBottom = systemBottom + tabBarHeight + (if (minimized) MiniPlayerHeight else 0.dp)
     Box(Modifier.fillMaxSize()) {
+        // Leave the scrolling content underneath the dock. The glass receives the live
+        // content layer, not a blank spacer or a static copy of the wallpaper.
+        val routeContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
         // Screens cross-fade; a tapped poster grows into the title page (shared bounds).
         androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize().background(Pal.bg)) {
           androidx.compose.animation.AnimatedContent(nav.top, label = "route",
@@ -397,14 +413,14 @@ fun Root(nav: Nav) {
                     if (cinema) CinemaCatalog(nav, top) else CatalogListScreen(nav, top)
                 }
                 is FolderRoute -> if (cinema) CinemaFolder(nav, top.status) else FolderScreen(nav, top.status)
-                ru.qmods.anixq.mobile.ui.DownloadsRoute -> if (cinema) CinemaDownloads(nav) else ru.qmods.anixq.mobile.ui.DownloadsScreen(nav)
+                ru.qmods.anixq.mobile.ui.DownloadsRoute -> ru.qmods.anixq.mobile.ui.DownloadsScreen(nav)
                 ru.qmods.anixq.mobile.ui.CollectionsRoute -> ru.qmods.anixq.mobile.ui.CollectionsScreen(nav)
                 is ru.qmods.anixq.mobile.ui.CollectionRoute -> ru.qmods.anixq.mobile.ui.CollectionScreen(nav, top.id)
                 ru.qmods.anixq.mobile.ui.ShikiLoginRoute -> ru.qmods.anixq.mobile.ui.ShikiLoginScreen(nav)
-                ru.qmods.anixq.mobile.ui.ScheduleRoute -> if (cinema) CinemaSchedule(nav) else ru.qmods.anixq.mobile.ui.ScheduleScreen(nav)
+                ru.qmods.anixq.mobile.ui.ScheduleRoute -> ru.qmods.anixq.mobile.ui.ScheduleScreen(nav)
                 HistoryRoute -> if (cinema) CinemaHistory(nav) else HistoryScreen(nav)
                 RemoteRoute -> RemoteScreen(nav)
-                SettingsRoute -> if (cinema) CinemaSettings(nav) else SettingsScreen(nav)
+                SettingsRoute -> SettingsScreen(nav)
                 AdvancedSettingsRoute -> SettingsScreen(nav)
                 SyncRoute -> SyncLoginScreen(nav)
                 LibLoginRoute -> LibLoginScreen(nav)
@@ -424,25 +440,49 @@ fun Root(nav: Nav) {
                 ru.qmods.anixq.mobile.ui.RandomRoute -> ru.qmods.anixq.mobile.ui.RandomScreen(nav)
                 ru.qmods.anixq.mobile.ui.SeasonRoute -> ru.qmods.anixq.mobile.ui.SeasonScreen(nav)
                 is ru.qmods.anixq.mobile.ui.CommentsRoute -> ru.qmods.anixq.mobile.ui.CommentsScreen(nav, top)
-                null -> Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) {
-                        holder.SaveableStateProvider(if (cinema) "cinema-${nav.tab.name}" else nav.tab.name) {
+                null -> if (cinema) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalLiquidDockInset provides rootBottom) {
+                        holder.SaveableStateProvider("cinema-${nav.tab.name}") {
                             when (nav.tab) {
-                                Tab.HOME -> if (cinema) CinemaHome(nav) else HomeScreen(nav)
-                                Tab.CATALOG -> if (cinema) CinemaCatalog(nav) else CatalogScreen(nav)
-                                Tab.LIBRARY -> if (cinema) CinemaLibrary(nav) else LibraryScreen(nav)
-                                Tab.SEARCH -> if (cinema) CinemaSearch(nav) else SearchScreen(nav)
+                                Tab.HOME -> CinemaHome(nav)
+                                Tab.CATALOG -> CinemaCatalog(nav)
+                                Tab.LIBRARY -> ru.qmods.anixq.mobile.ui.LiquidLibrary(nav)
+                                Tab.SEARCH -> CinemaSearch(nav)
+                            }
+                        }
+                    }
+                } else Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        holder.SaveableStateProvider(nav.tab.name) {
+                            when (nav.tab) {
+                                Tab.HOME -> HomeScreen(nav)
+                                Tab.CATALOG -> CatalogScreen(nav)
+                                Tab.LIBRARY -> LibraryScreen(nav)
+                                Tab.SEARCH -> SearchScreen(nav)
                             }
                         }
                     }
                     if (minimized) Spacer(Modifier.height(MiniPlayerHeight))
-                    if (cinema) CinemaNavigation(nav) else TabBar(nav)
+                    TabBar(nav)
                 }
             }
           }
           }
           }
         }
+        }
+        if (cinema) {
+            GlassBackdrop(
+                modifier = Modifier.fillMaxSize(),
+                active = dockVisible,
+                content = routeContent,
+                overlay = {
+                    if (dockVisible) Box(Modifier.fillMaxSize()) {
+                        LiquidNavigation(nav, Modifier.align(Alignment.BottomCenter))
+                    }
+                },
+            )
+        } else routeContent()
         nav.playerRoute?.let { route ->
             val playerModifier = if (minimized) {
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding()

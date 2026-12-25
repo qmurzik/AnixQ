@@ -21,7 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +39,7 @@ import ru.qmods.anixq.mobile.data.Downloads
 /** Saved episodes, grouped by title: play offline, watch progress, delete. */
 @Composable
 fun DownloadsScreen(nav: Nav) {
+    if (Looks.interfaceMode == Looks.Interface.CINEMA) { LiquidDownloads(nav); return }
     val context = androidx.compose.ui.platform.LocalContext.current
     val items by Downloads.items.collectAsState()
     val groups = items.values.groupBy { it.title.id }.values.sortedBy { it.first().title.title }

@@ -7,3 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AnixQTV"
 include(":app", ":core", ":mobile")
+
+include(":findprobe")

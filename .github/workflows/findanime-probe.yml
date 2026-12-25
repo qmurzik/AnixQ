@@ -1,0 +1,37 @@
+name: FindAnime diagnostic APK
+on:
+  push:
+    branches: [ "findanime-probe-20261225" ]
+permissions:
+  contents: read
+jobs:
+  test-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Generate silent local test video
+        run: |
+          mkdir -p android/findprobe/src/main/res/raw
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -t 8 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart android/findprobe/src/main/res/raw/silent_probe.mp4
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of json android/findprobe/src/main/res/raw/silent_probe.mp4
+      - name: Unit tests and APK
+        working-directory: android
+        run: gradle --no-daemon :findprobe:testDebugUnitTest :findprobe:assembleDebug
+      - name: Verify signature and application metadata
+        run: |
+          cp android/findprobe/build/outputs/apk/debug/findprobe-debug.apk AnixQ-FindAnime-Test-0.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AnixQ-FindAnime-Test-0.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging AnixQ-FindAnime-Test-0.1.apk | head -15
+      - uses: actions/upload-artifact@v4
+        with: { name: findanime-test-apk, path: AnixQ-FindAnime-Test-0.1.apk }

@@ -36,6 +36,7 @@ internal fun LiquidNavigation(nav: Nav, modifier: Modifier = Modifier) {
     val tabs = listOf(
         Triple(Tab.HOME, "Эфир", if (orbit) Icons.Default.Public else Icons.Default.Sensors),
         Triple(Tab.CATALOG, if (orbit) "Обзор" else "Афиша", if (orbit) Icons.Default.Explore else Icons.Default.ConfirmationNumber),
+        Triple(Tab.NEWS, "Новости", Icons.Default.NewReleases),
         Triple(Tab.LIBRARY, "Полка", Icons.Default.CollectionsBookmark),
     )
     val shape = if (orbit) 32.dp else 17.dp
@@ -44,7 +45,7 @@ internal fun LiquidNavigation(nav: Nav, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center) {
         GlassSurface(Modifier.widthIn(max = 530.dp).fillMaxWidth().fillMaxHeight(), radius = shape, clear = false) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = if (orbit) 6.dp else 2.dp, vertical = 3.dp)) {
-                val cell = maxWidth / 3
+                val cell = maxWidth / tabs.size
                 val selected = tabs.indexOfFirst { it.first == nav.tab }
                 val x by animateDpAsState(cell * selected.coerceAtLeast(0).toFloat(), spring(stiffness = 380f), label = "dock-cell")
                 if (selected >= 0) {

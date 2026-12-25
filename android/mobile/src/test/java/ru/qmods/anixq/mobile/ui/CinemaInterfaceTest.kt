@@ -35,6 +35,7 @@ class CinemaInterfaceTest {
         rule.setContent { LiquidNavigation(nav) }
         rule.runOnIdle { nav.play(route); nav.minimizePlayer() }
         rule.onNodeWithText("Обзор").performClick().assertIsSelected()
+        rule.onNodeWithText("Новости").performClick().assertIsSelected()
         rule.onNodeWithText("Полка").performClick().assertIsSelected()
         rule.runOnIdle {
             assertEquals(Tab.LIBRARY, nav.tab)

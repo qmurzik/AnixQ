@@ -66,6 +66,7 @@ internal fun CinemaNavigation(nav: Nav) {
             Triple(Tab.HOME, "Витрина", Icons.Default.Theaters),
             Triple(Tab.CATALOG, "Каталог", Icons.Default.GridView),
             Triple(Tab.SEARCH, "Поиск", Icons.Default.Search),
+            Triple(Tab.NEWS, "Новости", Icons.Default.NewReleases),
             Triple(Tab.LIBRARY, "Моё", Icons.Default.CollectionsBookmark),
         ).forEach { (tab, title, icon) ->
             val selected = nav.tab == tab

@@ -8,7 +8,7 @@ import ru.qmods.anixq.tv.data.Bookmark
 import ru.qmods.anixq.tv.data.CatalogQuery
 import ru.qmods.anixq.tv.data.Title
 
-enum class Tab(val label: String) { HOME("Главная"), CATALOG("Каталог"), LIBRARY("Медиатека"), SEARCH("Поиск") }
+enum class Tab(val label: String) { HOME("Главная"), CATALOG("Каталог"), NEWS("Новости"), LIBRARY("Медиатека"), SEARCH("Поиск") }
 
 sealed interface Route
 data class TitleRoute(val title: Title) : Route {

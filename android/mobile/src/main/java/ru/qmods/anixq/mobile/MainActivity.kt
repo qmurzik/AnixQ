@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -445,6 +446,7 @@ fun Root(nav: Nav) {
                         holder.SaveableStateProvider("cinema-${nav.tab.name}") {
                             when (nav.tab) {
                                 Tab.HOME -> CinemaHome(nav)
+                                Tab.NEWS -> ru.qmods.anixq.mobile.ui.NewsScreen(nav)
                                 Tab.CATALOG -> CinemaCatalog(nav)
                                 Tab.LIBRARY -> ru.qmods.anixq.mobile.ui.LiquidLibrary(nav)
                                 Tab.SEARCH -> CinemaSearch(nav)
@@ -456,6 +458,7 @@ fun Root(nav: Nav) {
                         holder.SaveableStateProvider(nav.tab.name) {
                             when (nav.tab) {
                                 Tab.HOME -> HomeScreen(nav)
+                                Tab.NEWS -> ru.qmods.anixq.mobile.ui.NewsScreen(nav)
                                 Tab.CATALOG -> CatalogScreen(nav)
                                 Tab.LIBRARY -> LibraryScreen(nav)
                                 Tab.SEARCH -> SearchScreen(nav)
@@ -506,7 +509,7 @@ private fun TabBar(nav: Nav) {
                 Column(Modifier.weight(1f).fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { nav.tab = t }.padding(top = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(when (t) { Tab.HOME -> Icons.Default.Subscriptions; Tab.CATALOG -> Icons.Default.GridView
-                        Tab.LIBRARY -> Icons.Default.VideoLibrary; Tab.SEARCH -> Icons.Default.Search }, t.label, Modifier.size(25.dp), tint = c)
+                        Tab.NEWS -> Icons.Default.NewReleases; Tab.LIBRARY -> Icons.Default.VideoLibrary; Tab.SEARCH -> Icons.Default.Search }, t.label, Modifier.size(25.dp), tint = c)
                     Text(t.label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = c)
                 }
             }

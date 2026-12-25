@@ -96,14 +96,10 @@ internal fun rememberTvTitleData(start: Title, attempt: Int): TvTitleData {
                         state.options = options
                         TitleCache.teams[start.slug] = options
                     }
-                    val base = AnimeSources.players(title, target, includeExternal = false)
+                    val base=AnimeSources.tvPlayers(this,title,target,last?.teamId) { all -> show(all) }
                     show(base)
-                    state.loading = false
-                    if (base.none(AnimeSources::supported)) state.needsAlternative = true
-                    else if (base.none { it.isExternalEmbed } || base.all { it.source == "shiki" }) {
-                        val extra = AnimeSources.additional(title, target, includeShiki = base.none { it.source == "shiki" })
-                        show(base + extra)
-                    }
+                    state.loading=false
+                    if(base.none(AnimeSources::supported)) state.needsAlternative=true
                 }
             }
         } catch (e: CancellationException) {

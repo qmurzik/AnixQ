@@ -1,5 +1,6 @@
 package ru.qmods.anixq.mobile.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.dp
  * region even while Android's navigation bars are hidden. The first swipe from
  * an edge must reveal system bars, not start a seek or change volume.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Modifier.fullscreenPlayerInputPadding(): Modifier = windowInsetsPadding(
     WindowInsets.safeContent

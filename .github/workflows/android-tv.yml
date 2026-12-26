@@ -75,12 +75,12 @@ jobs:
       - name: Set up Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
       - uses: actions/cache@v4
-        if: steps.targets.outputs.phone == 'true'
+        if: steps.targets.outputs.phone == 'true' || steps.targets.outputs.tv == 'true'
         with:
           path: ${{ runner.temp }}/anixq-robolectric-sdk
           key: anixq-robolectric-4.14.1-api28-34-35-v1
       - name: Prepare verified Robolectric runtimes
-        if: steps.targets.outputs.phone == 'true'
+        if: steps.targets.outputs.phone == 'true' || steps.targets.outputs.tv == 'true'
         run: bash android/mobile/ci/prepare-robolectric.sh "$RUNNER_TEMP/anixq-robolectric-sdk"
       # One signing key for every build, so the app can update itself over the installed version.
       # A key in the repository secrets wins; otherwise a key made once and kept in the Actions cache
@@ -108,14 +108,20 @@ jobs:
         if: steps.targets.outputs.tv == 'true'
         continue-on-error: true
         working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
         run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.focus.FocusTest'
       - name: Source selection, remote and sync regression tests
         if: steps.targets.outputs.tv == 'true'
         working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
         run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.focus.YummySourceTest' --tests 'ru.qmods.anixq.tv.focus.PlaybackSelectorTest' --tests 'ru.qmods.anixq.tv.focus.PublicSourcePlaybackTest' --tests 'ru.qmods.anixq.tv.focus.VideoEffectFailureTest' --tests 'ru.qmods.anixq.tv.focus.TvCatalogContinuityTest'
       - name: Alternate TV interface and D-pad regression tests
         if: steps.targets.outputs.tv == 'true'
         working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
         run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.TvGlassPolicyTest' --tests 'ru.qmods.anixq.tv.focus.GlassPlayerLayoutTest'
       - name: Playback recovery regression tests
         working-directory: android

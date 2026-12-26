@@ -4,6 +4,8 @@ import ru.qmods.anixq.tv.data.playbackSourceLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.input.key.*
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -122,16 +128,16 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
                                     modifier = Modifier.padding(top = 15.dp))
                             }
                             TvGlassMaterial(Modifier.padding(top = 20.dp), radius = 24.dp, optical = true, clear = true) {
-                            Row(Modifier.padding(9.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (plan != null) PButton(plan.label, Icons.Rounded.PlayArrow, primary = true,
+                            Row(Modifier.padding(7.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (plan != null) ApertureAction(plan.label, Icons.Rounded.PlayArrow, primary = true,
                                     modifier = Modifier.memo(focusScope, "play", initial = true).testTag("panorama-title-play")) {
                                     nav.play(title, plan.episode.id, teamId, resume = Store.lastEntry(title) != null)
-                                } else if (error != null) PButton("Повторить", modifier = Modifier.memo(focusScope, "retry", initial = true), onClick = onRetry)
+                                } else if (error != null) ApertureAction("Повторить", modifier = Modifier.memo(focusScope, "retry", initial = true), onClick = onRetry)
                                 else if (loading) Text("Загружаем серии…", color = P.muted, fontSize = 16.sp)
                                 else Text("Серий пока нет", color = P.muted, fontSize = 16.sp)
-                                PButton(bookmark?.title ?: "В коллекцию", if (bookmark == null) Icons.Rounded.Add else Icons.Rounded.Check,
+                                ApertureAction(bookmark?.title ?: "В коллекцию", if (bookmark == null) Icons.Rounded.Add else Icons.Rounded.Check,
                                     modifier = Modifier.memo(focusScope, "bookmark").testTag("panorama-title-bookmark")) { picker = "bookmark" }
-                                if (!detail?.summary.isNullOrBlank()) PButton("О тайтле", Icons.Rounded.Notes) { Focus.reset("panorama:synopsis"); picker = "synopsis" }
+                                if (!detail?.summary.isNullOrBlank()) ApertureAction("О тайтле", Icons.Rounded.Notes) { Focus.reset("panorama:synopsis"); picker = "synopsis" }
                             }
                             }
                             plan?.sub?.let { Text(it, color = P.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp)) }
@@ -233,6 +239,42 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
                 "watched" -> Store.markWatched(title, ep)
                 else -> nav.play(title, ep.id, teamId)
             }
+        }
+    }
+}
+
+/**
+ * Inner chrome for the shared action lens. A second optical sample here
+ * would refract and wash out the image twice; the focused action only adds
+ * a short-lived colour highlight and a sharp edge.
+ */
+@Composable
+private fun ApertureAction(
+    label: String, icon: ImageVector? = null, primary: Boolean = false,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val ink = P.ink
+    val accent = P.accent
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.tick(),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (primary) accent.copy(alpha = .22f) else Color.Transparent,
+            focusedContainerColor = if (primary) accent.copy(alpha = .43f) else Color.White.copy(alpha = .15f),
+            pressedContainerColor = Color.White.copy(alpha = .22f),
+            contentColor = ink, focusedContentColor = ink, pressedContentColor = ink,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (motionMillis(1) > 0) 1.025f else 1f),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, ink), shape = shape),
+        ),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            icon?.let { Icon(it, null, Modifier.size(21.dp)) }
+            Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

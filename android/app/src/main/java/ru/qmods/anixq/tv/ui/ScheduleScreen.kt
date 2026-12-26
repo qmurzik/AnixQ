@@ -2,6 +2,8 @@ package ru.qmods.anixq.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -11,10 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -32,10 +36,18 @@ fun ScheduleScreen(nav: Nav) {
     var items by remember { mutableStateOf<List<Schedule.Item>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { items = Schedule.load() }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) { items = null; items = Schedule.load() }
     val days = items?.groupBy { day(it.at) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = TopBarHeight, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Box(Modifier.padding(start = 56.dp)) { ScreenTitle("Расписание") } }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ScreenTitle("Расписание") }
+                // A fixed focus target also works when the catalogue is loading or empty.
+                PillButton(if (items == null) "Загружаем…" else "Обновить",
+                    modifier = Modifier.memo("schedule", "refresh", initial = true)) { if (items != null) reload++ }
+            }
+        }
         note?.let { n -> item { Text(n, fontSize = 16.sp, color = C.pink, modifier = Modifier.padding(start = 56.dp)) } }
         when {
             items == null -> item { Text("Загружаем…", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(start = 56.dp)) }

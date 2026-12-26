@@ -23,6 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,7 +80,7 @@ internal fun FavouritesSaver() {
     val glass = mode == TvAppearance.Mode.GLASS
     val gentleMotion = !glass || glassAmbientMotion()
     LaunchedEffect(glass, slides.size) {
-        if (slides.size > 1) while (true) { delay(if (glass) 24_000L else 12_000L); i += 1 }
+        if (slides.size > 1) while (true) { delay(12_000L); i += 1 }
     }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000L - now % 60_000L) } }
     val slide = slides.getOrNull(if (slides.isEmpty()) 0 else i % slides.size)
@@ -100,7 +101,7 @@ internal fun FavouritesSaver() {
     }
     if (glass) {
         // Static artwork only: the optical plane never contains a TextureView or decoded video.
-        TvGlassBackdrop(Modifier.fillMaxSize().background(Color(0xFF080B14)), active = true,
+        TvGlassBackdrop(Modifier.fillMaxSize().testTag("tv-ambient-gallery").background(Color(0xFF080B14)), active = true,
             content = {
                 Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
                     Color(0xFF101A31), Color(0xFF233653), Color(0xFF080B14)))))
@@ -154,7 +155,7 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
     val shadow = Shadow(Color.Black.copy(alpha = .8f), Offset(0f, 3f), 12f)
     val clock = remember(now / 60_000L) { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)) }
     val date = remember(now / 60_000L) { java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale("ru")).format(java.util.Date(now)) }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().testTag("tv-ambient-overlay")) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .14f), .22f to Color.Transparent,
             .52f to Color.Transparent, .82f to Color.Black.copy(alpha = .36f), 1f to Color.Black.copy(alpha = .64f))))
@@ -163,7 +164,7 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
             horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(clock, fontSize = 100.sp, lineHeight = 106.sp, fontWeight = FontWeight.Light,
-                    color = pearl, style = TextStyle(shadow = shadow))
+                    color = pearl, style = TextStyle(shadow = shadow), modifier = Modifier.testTag("tv-ambient-clock"))
                 Text(date.replaceFirstChar { it.uppercase() }, fontSize = 23.sp, color = pearl.copy(alpha = .96f),
                     style = TextStyle(shadow = shadow))
                 Spacer(Modifier.height(17.dp))
@@ -171,7 +172,7 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
                     style = TextStyle(shadow = shadow))
             }
             if (caption != null) {
-                TvGlassMaterial(modifier = Modifier.widthIn(max = 440.dp), radius = 23.dp,
+                TvGlassMaterial(modifier = Modifier.widthIn(max = 440.dp).testTag("tv-ambient-caption"), radius = 23.dp,
                     optical = optical, clear = true) {
                     Crossfade(caption, animationSpec = tween(if (animate) 430 else 0), label = "ambientCaption") { current ->
                         Column(Modifier.padding(horizontal = 22.dp, vertical = 17.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,7 +196,7 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
 private fun KenBurns(allowed: Boolean = true, ambient: Boolean = false, content: @Composable () -> Unit) {
     val p = remember { Animatable(0f) }
     val dir = remember { listOf(-1f, 1f).random() to listOf(-1f, 1f).random() }
-    LaunchedEffect(allowed, ambient) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(if (ambient) 25_000 else 14_000, easing = LinearEasing)) else p.snapTo(0f) }
+    LaunchedEffect(allowed, ambient) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(14_000, easing = LinearEasing)) else p.snapTo(0f) }
     Box(Modifier.fillMaxSize().graphicsLayer {
         val s = if (ambient) (if (allowed) 1.035f + .045f * p.value else 1f) else 1.06f + .08f * p.value
         scaleX = s; scaleY = s

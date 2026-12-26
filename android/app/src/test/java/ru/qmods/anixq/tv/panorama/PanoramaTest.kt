@@ -98,8 +98,13 @@ class PanoramaTest {
             assertEquals(TvAppearance.Mode.GLASS, TvAppearance.mode.value)
             assertEquals(Tab.SETTINGS, nav.tab)
         }
-        rule.onNodeWithTag("tv-glass-quality-ECONOMY").performSemanticsAction(SemanticsActions.RequestFocus)
-        rule.onNodeWithTag("tv-glass-quality-ECONOMY").performKeyInput { pressKey(Key.DirectionCenter) }
+        // Changing the whole shell schedules the selected style's initial focus restoration.
+        // Wait until it has completed before moving the remote to the quality card.
+        rule.waitUntil(3000) { runCatching { rule.onNodeWithTag("tv-style-GLASS").assertIsFocused() }.isSuccess }
+        val economy = rule.onNodeWithTag("tv-glass-quality-ECONOMY")
+        economy.performSemanticsAction(SemanticsActions.RequestFocus)
+        economy.assertIsFocused()
+        economy.performKeyInput { pressKey(Key.DirectionCenter) }
         rule.runOnIdle { assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value) }
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.onNodeWithTag("panorama-nav-SETTINGS").assertIsFocused()

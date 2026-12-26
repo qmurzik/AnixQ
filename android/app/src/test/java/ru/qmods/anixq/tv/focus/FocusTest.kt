@@ -52,7 +52,7 @@ class FocusTest {
         rule.waitForIdle()
         rule.onAllNodesWithText("Главная")[0].performSemanticsAction(SemanticsActions.RequestFocus)
         rule.waitForIdle()
-        val tabs = listOf(Tab.HOME, Tab.CATALOG, Tab.SEARCH, Tab.LIBRARY, Tab.SETTINGS)
+        val tabs = Tab.entries
         val labels = tabs.map { it.label }
         for ((i, tab) in tabs.withIndex()) {
             if (i > 0) press(Key.DirectionRight)

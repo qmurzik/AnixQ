@@ -40,6 +40,26 @@ object PreviewClips {
         for (t in titles.take(24)) { if (!cache.containsKey(t.id) && t.id !in none) clip(t) }
     }
 
+    /** Screensaver uses the first episode rather than the viewer's resume position.
+     * Same existing native provider as hover previews; no embed extraction or new service.
+     */
+    suspend fun saverClip(t: Title): Pair<String, Double>? {
+        return try {
+            val ep = firstAmbientEpisode(Api.episodes(t.slug)) ?: return null
+            val players = Api.players(ep.id).filter { it.isNative }
+            for (p in players) {
+                val keys = p.hrefs.keys.sortedBy { it.removeSuffix("p").toIntOrNull() ?: 9999 }
+                val key = (if (Store.weakDevice) keys.firstOrNull() else keys.firstOrNull { (it.removeSuffix("p").toIntOrNull() ?: 0) >= 480 })
+                    ?: keys.firstOrNull() ?: continue
+                val href = p.hrefs[key] ?: continue
+                val server = Api.rankServers(href).firstOrNull() ?: continue
+                return Api.videoUrl(server, href) to 0.0
+            }
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
+
     suspend fun clip(t: Title): Pair<String, Double>? {
         cache[t.id]?.let { return it }
         if (t.id in none) return null

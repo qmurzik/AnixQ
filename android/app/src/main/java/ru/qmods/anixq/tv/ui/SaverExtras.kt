@@ -255,7 +255,7 @@ private fun FloatingAmbientGallery(animate: Boolean, artwork: @Composable () -> 
 
 /** Slow zoom and drift across the picture, a new direction each time. */
 @Composable
-private fun KenBurns(allowed: Boolean = true, ambient: Boolean = false, durationMs: Int = 14_000, content: @Composable () -> Unit) {
+internal fun KenBurns(allowed: Boolean = true, ambient: Boolean = false, durationMs: Int = 14_000, content: @Composable () -> Unit) {
     val p = remember { Animatable(0f) }
     val dir = remember { listOf(-1f, 1f).random() to listOf(-1f, 1f).random() }
     LaunchedEffect(allowed, ambient, durationMs) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(durationMs, easing = LinearEasing)) else p.snapTo(0f) }

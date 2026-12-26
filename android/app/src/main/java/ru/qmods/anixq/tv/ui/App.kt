@@ -275,64 +275,98 @@ internal fun Screensaver() {
     val appearance by TvAppearance.mode.collectAsState()
     val glass = appearance == TvAppearance.Mode.GLASS
     val ambientMotion = !glass || glassAmbientMotion()
+    val interval by TvAppearance.ambientInterval.collectAsState()
+    val dwellMs = if (glass) interval.seconds * 1000L else 30_000L
     val context = androidx.compose.ui.platform.LocalContext.current
     val titles = remember {
         val mine = Store.continueList.map { it.title } + Store.titles(ru.qmods.anixq.tv.data.Bookmark.WATCHING)
         (mine.shuffled().take(8) + HomeData.rows.value.flatMap { it.second }.shuffled()).distinctBy { it.id }.take(30)
     }
+    if (titles.isEmpty()) { FavouritesSaver(); return }
     val exo = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(context)
             .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                 androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(ru.qmods.anixq.tv.data.Api.http)
                     .setDefaultRequestProperties(mapOf("Referer" to "${ru.qmods.anixq.tv.data.Api.SITE}/", "Origin" to ru.qmods.anixq.tv.data.Api.SITE))))
             .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(6_000, 20_000, 1_000, 2_000).build())
-            .build().apply { volume = 0f }
+            .build().apply {
+                volume = 0f
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF
+                trackSelectionParameters = muteAmbientTrackSelection(trackSelectionParameters)
+            }
     }
     var shown by remember { mutableStateOf<ru.qmods.anixq.tv.data.Title?>(null) }
     var video by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    androidx.compose.runtime.DisposableEffect(exo) {
-        val l = object : androidx.media3.common.Player.Listener {
-            override fun onRenderedFirstFrame() { video = true }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { android.util.Log.w("AnixQ", "saver: ${error.errorCodeName}") }
-        }
-        exo.addListener(l)
-        onDispose { exo.removeListener(l); exo.release() }
-    }
+    androidx.compose.runtime.DisposableEffect(exo) { onDispose { exo.release() } }
     LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
-    LaunchedEffect(titles) {
-        var i = 0
-        var misses = 0
+    // Covers start immediately; the native decoder is only revealed after its first real frame.
+    // A clip has its own media id and listener so old callbacks cannot reveal the next clip.
+    LaunchedEffect(titles, dwellMs, ambientMotion) {
+        var index = 0
+        fun uptime() = android.os.SystemClock.elapsedRealtime()
         while (titles.isNotEmpty()) {
-            val t = titles[i % titles.size]; i++
-            val clip = PreviewClips.clip(t)
-            if (clip == null) {
-                // No AnimeLib video for this one: show its cover for a while instead.
-                video = false; exo.stop(); shown = t; misses++
-                delay(if (misses > 3) 9_000 else 1_500); continue
-            }
-            misses = 0
+            val t = titles[index % titles.size]
+            val id = "ambient/${t.id}/${index++}"
+            val session = AmbientVideoSession(id, uptime(), dwellMs)
             video = false
+            failed = false
             shown = t
-            // Somewhere into the episode, not always the same scene.
-            val start = clip.second + (0..240).random()
-            exo.setMediaItem(androidx.media3.common.MediaItem.fromUri(clip.first), (start * 1000).toLong())
-            exo.prepare(); exo.playWhenReady = true
-            // Didn't start within 8 s (slow mirror, decoder busy): move on instead of a frozen cover.
-            var waited = 0
-            while (!video && waited < 8_000) { delay(250); waited += 250 }
-            if (!video) { exo.stop(); continue }
-            delay(30_000)
+            val clip = kotlinx.coroutines.withTimeoutOrNull(5_000L) { PreviewClips.saverClip(t) }
+            if (clip == null) {
+                delay(session.remainingCoverMs(uptime()))
+                continue
+            }
+            val listener = object : androidx.media3.common.Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    session.firstFrame(exo.currentMediaItem?.mediaId, uptime())
+                    if (session.showVideo()) video = true
+                }
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == androidx.media3.common.Player.STATE_ENDED) {
+                        session.finish(exo.currentMediaItem?.mediaId)
+                        if (session.terminal) { failed = true; video = false }
+                    }
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    session.finish(exo.currentMediaItem?.mediaId)
+                    if (session.terminal) { failed = true; video = false }
+                    android.util.Log.w("AnixQ", "saver: ${error.errorCodeName}")
+                }
+            }
+            exo.addListener(listener)
+            try {
+                exo.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(clip.first).setMediaId(id).build(),
+                    (clip.second * 1000).toLong())
+                exo.prepare()
+                exo.playWhenReady = true
+                val deadline = uptime() + 8_000L
+                while (session.firstFrameAtMs == null && !session.terminal && uptime() < deadline) delay(100)
+                // Bound stalls and normal play; show the still cover whenever playback ends or fails.
+                while (session.showVideo() && session.remainingVideoMs(uptime()) > 0L) delay(100)
+                video = false
+                if (!session.terminal && session.firstFrameAtMs != null && ambientMotion) delay(650)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { failed = true; video = false }
+            finally {
+                runCatching { exo.removeListener(listener); exo.stop(); exo.clearMediaItems() }
+            }
+            delay(session.remainingCoverMs(uptime()))
         }
     }
-    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f, androidx.compose.animation.core.tween(if (ambientMotion) 1200 else 0), label = "saverVideo")
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f,
+        androidx.compose.animation.core.tween(if (!ambientMotion || failed) 0 else if (video) 1000 else 600), label = "saverVideo")
+    Box(Modifier.fillMaxSize().background(if (glass) Color(0xFF080B14) else Color.Black)) {
+        if (glass) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF142039), Color(0xFF080B14)))))
         androidx.compose.animation.Crossfade(shown, animationSpec = androidx.compose.animation.core.tween(if (ambientMotion) 1200 else 0), label = "saverArt") { cur ->
             if (cur != null) Box(Modifier.fillMaxSize()) {
                 if (glass) {
                     // Still fallback only; do not capture the video layer for glass.
                     val art = (TitleCache.detail[cur.slug] ?: Spotlight.cached(cur.slug))?.background ?: cur.poster
-                    Cover(art, Modifier.fillMaxSize())
+                    KenBurns(allowed = ambientMotion && !video, ambient = true, durationMs = dwellMs.toInt() + 2000) {
+                        Cover(art, Modifier.fillMaxSize())
+                    }
                 } else {
                     Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)
                     Cover(cur.poster, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp).height(440.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)))

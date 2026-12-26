@@ -164,7 +164,7 @@ fun SettingsScreen(nav: Nav) {
                 Toggle("Звуки навигации пультом", Store.navSounds) { Store.navSounds = it }
                 Toggle("Видео-превью, когда задерживаешься на тайтле", Store.hoverPreview) { Store.hoverPreview = it }
                 Toggle("Заставка через 3 минуты без нажатий", Store.screensaver) { Store.screensaver = it }
-                if (version >= 0 && Store.screensaver) Toggle("Заставка с видео (иначе — ваши кадры и любимые тайтлы)", Store.screensaverVideo) { Store.screensaverVideo = it }
+                if (version >= 0 && Store.screensaver) Toggle("Видео без звука (первая серия; если нет видео — обложка)", Store.screensaverVideo) { Store.screensaverVideo = it }
                 if (glass) AmbientPresetSettings()
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

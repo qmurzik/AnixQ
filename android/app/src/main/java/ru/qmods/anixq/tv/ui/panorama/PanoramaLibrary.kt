@@ -51,7 +51,9 @@ fun PanoramaLibrary(nav: Nav) {
             }
         }
     }
-    LazyVerticalGrid(columns = GridCells.Adaptive(if (section == null) (if (aperture) 280.dp else 320.dp) else (if (aperture) 166.dp else 142.dp)), modifier = Modifier.fillMaxSize().testTag("panorama-library"),
+    val libraryArt = featured?.poster ?: if (section == null) history.firstOrNull()?.title?.poster else titles.firstOrNull()?.poster
+    ApertureScene(libraryArt, enabled = aperture) {
+    LazyVerticalGrid(columns = GridCells.Adaptive(if (section == null) (if (aperture) 300.dp else 320.dp) else (if (aperture) 210.dp else 142.dp)), modifier = Modifier.fillMaxSize().testTag("panorama-library"),
         contentPadding = PaddingValues(start = if (aperture) 48.dp else 38.dp, end = if (aperture) 48.dp else 38.dp, bottom = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(if (aperture) 22.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "heading") {
@@ -87,11 +89,15 @@ fun PanoramaLibrary(nav: Nav) {
             if (aperture) ApertureHistoryCard(e, counts[e.title.id], onClick = play, onLongClick = { nav.open(e.title) },
                 modifier = keyModifier.onFocusChanged { if (it.isFocused) featured = e.title })
             else PContinue(e, counts[e.title.id], onClick = play, onLongClick = { nav.open(e.title) }, modifier = keyModifier)
-        } else items(titles, key = { it.id }) { t -> PPoster(t, { nav.open(t) }, Modifier.memo("panorama:library", "title/${t.id}"), width = null,
-            onFocus = { if (aperture) featured = t }) }
+        } else items(titles, key = { it.id }) { t ->
+            val key = Modifier.memo("panorama:library", "title/${t.id}")
+            if (aperture) AperturePoster(t, { nav.open(t) }, key, onFocus = { featured = t })
+            else PPoster(t, { nav.open(t) }, key, width = null)
+        }
         if ((section == null && history.isEmpty()) || (section != null && titles.isEmpty())) item(span = { GridItemSpan(maxLineSpan) }) {
             PMessage(if (section == null) "Всё начинается с первой серии" else "Пока ни одной истории", "Добавляйте аниме в коллекцию на странице тайтла. История и закладки используются общие для обоих интерфейсов.", "Найти аниме") { nav.tab = Tab.CATALOG }
         }
+    }
     }
 }
 
@@ -119,6 +125,8 @@ fun PanoramaSchedule(nav: Nav) {
             if (schedule != null) { schedule = null; retry++ }
         }
     }
+    var featured by remember(selectedDay) { mutableStateOf<Title?>(null) }
+    ApertureScene(featured?.poster ?: day.firstOrNull()?.asTitle()?.poster, enabled = aperture) {
     Column(Modifier.fillMaxSize().testTag("panorama-schedule")) {
         if (aperture) {
             ApertureMasthead("Расписание", "Новые серии · время вашего устройства", day.firstOrNull()?.asTitle()?.poster,
@@ -154,7 +162,8 @@ fun PanoramaSchedule(nav: Nav) {
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth().then(if (aperture) Modifier.memo("panorama:schedule", "item/${item.shikiId}/${item.episode}") else Modifier),
-                    radius = if (aperture) 14.dp else 12.dp, artCard = aperture) {
+                    radius = if (aperture) 18.dp else 12.dp, artCard = false, optical = aperture,
+                    onFocus = { if (aperture && it) featured = item.asTitle() }) {
                     Row(Modifier.fillMaxWidth().height(if (aperture) 108.dp else 94.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(item.at)), fontSize = if (aperture) 26.sp else 22.sp, fontWeight = if (aperture) FontWeight.SemiBold else FontWeight.Light,
                             modifier = Modifier.width(if (aperture) 118.dp else 100.dp).padding(start = 22.dp))
@@ -169,5 +178,6 @@ fun PanoramaSchedule(nav: Nav) {
                 }
             }
         }
+    }
     }
 }

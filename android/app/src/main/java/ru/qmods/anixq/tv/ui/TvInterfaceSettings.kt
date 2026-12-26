@@ -114,7 +114,8 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        ApertureTextPanel {
+        Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Анимации", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text("Авто учитывает производительность устройства", fontSize = 15.sp, color = ApertureMuted)
@@ -125,7 +126,9 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                     fontSize = 18.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 13.dp))
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        }
+        ApertureTextPanel {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("Качество стекла", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvAppearance.GlassQuality.entries.forEach { candidate ->
@@ -143,6 +146,7 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                 }
             }
             Text("Полное — аппаратная оптика на совместимых устройствах. Экономия — лёгкое стекло без преломления.", color = ApertureMuted, fontSize = 15.sp)
+        }
         }
     }
 }

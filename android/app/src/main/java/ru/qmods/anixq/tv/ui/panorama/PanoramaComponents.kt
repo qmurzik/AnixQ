@@ -123,11 +123,11 @@ internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, select
     primary: Boolean = false, onLongClick: (() -> Unit)? = null, onFocus: (Boolean) -> Unit = {},
     radius: Dp = 12.dp, optical: Boolean = false, artCard: Boolean = false, content: @Composable () -> Unit) {
     val crystal = LocalCrystal.current
-    val hasMaterial = crystal && !primary && !artCard
+    val hasMaterial = crystal && !artCard
     val glassRadius = if (crystal && !artCard) maxOf(radius, 18.dp) else radius
     var focus by remember { mutableStateOf(false) }
     val glassFocus by animateFloatAsState(
-        targetValue = if (crystal && focus) .10f else 0f,
+        targetValue = if (crystal && focus) .12f else if (crystal && selected) .055f else 0f,
         animationSpec = tween(motionMillis(180)), label = "aperture-surface-focus"
     )
     Surface(onClick = onClick, onLongClick = onLongClick,
@@ -137,14 +137,18 @@ internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, select
             containerColor = if (hasMaterial) Color.Transparent else if (primary) P.accent else if (selected) P.raised else P.panel,
             contentColor = if (primary) P.bg else P.ink,
             focusedContainerColor = if (hasMaterial) Color.Transparent else if (crystal && artCard) P.panel else P.accent,
-            focusedContentColor = if (hasMaterial || (crystal && artCard)) P.ink else P.bg,
+            focusedContentColor = if (primary) P.bg else if (hasMaterial || (crystal && artCard)) P.ink else P.bg,
             pressedContainerColor = if (hasMaterial) Color.Transparent else P.accent,
-            pressedContentColor = if (hasMaterial || (crystal && artCard)) P.ink else P.bg),
+            pressedContentColor = if (primary) P.bg else if (hasMaterial || (crystal && artCard)) P.ink else P.bg),
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (motionMillis(1) > 0) 1.025f else 1f),
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(BorderStroke(if (crystal) 3.dp else 2.dp, P.ink), shape = RoundedCornerShape(glassRadius)))) {
-        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = selected, clear = true) {
-            // Foreground remains sharp; animate a small contrast-safe focus glint.
+        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = false, clear = true, readable = !primary) {
+            // Primary controls keep their light-glass distinction, not a fully opaque accent slab.
+            if (primary) Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
+                Color(0xFFDCE8FF).copy(alpha = .80f), Color(0xFFB8CFFF).copy(alpha = .73f),
+                Color(0xFFEDE7FA).copy(alpha = .76f)
+            ))))
             if (glassFocus > 0f) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = glassFocus)))
             content()
         } else content()

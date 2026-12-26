@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -138,6 +139,9 @@ class GlassPreviewTest {
         rule.onNodeWithTag("aperture-hero-primary").assertExists()
         rule.mainClock.advanceTimeBy(200)
         capture("01-home")
+        rule.onAllNodesWithTag("panorama-title-${titles[0].id}").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.mainClock.advanceTimeBy(750)
+        capture("01b-home-focused")
     }
 
     @Test fun title() {
@@ -213,6 +217,8 @@ class GlassPreviewTest {
         rule.waitForIdle()
         fun timelineWidth() = rule.onNodeWithTag("glass-player-timeline").fetchSemanticsNode().boundsInRoot.width
         val initial = timelineWidth()
+        fun scrimBounds() = rule.onNodeWithTag("glass-player-scrim").fetchSemanticsNode().boundsInRoot
+        val initialScrim = scrimBounds()
         rule.mainClock.autoAdvance = false
         try {
             rule.runOnIdle { open.value = true }
@@ -223,6 +229,7 @@ class GlassPreviewTest {
             rule.mainClock.advanceTimeBy(500)
             val narrowed = timelineWidth()
             assertTrue("Episode drawer should give itself space", narrowed < initial * .85f)
+            assertEquals(initialScrim, scrimBounds())
             capture("06-player-episodes")
             rule.runOnIdle { open.value = false }
             repeat(14) { frame ->
@@ -231,23 +238,81 @@ class GlassPreviewTest {
             }
             rule.mainClock.advanceTimeBy(500)
             assertEquals("Closing drawer restores full timeline", initial, timelineWidth(), 2f)
+            assertEquals(initialScrim, scrimBounds())
             capture("07-player-drawer-closed")
         } finally {
             rule.mainClock.autoAdvance = true
         }
     }
 
+
+    @Test fun playerOptionsResizeAndRestore() {
+        val m = playerModel()
+        val option = mutableStateOf<GlassPlayerOptionDrawer?>(null)
+        var picked = -1
+        rule.setContent { AnixTheme { Box(Modifier.fillMaxSize()) {
+            FakeVideo()
+            val play = remember { FocusRequester() }
+            val skip = remember { FocusRequester() }
+            val episodes = remember { FocusRequester() }
+            GlassPlayerChrome(m, controlsVisible = true, episodesOpen = false,
+                playBtn = play, skipBtn = skip, episodesBtn = episodes,
+                onAny = {}, onEpisodes = {}, onPickEpisode = {},
+                onCloseEpisodes = {}, onDub = {}, onQuality = {},
+                optionDrawer = option.value, onCloseOptions = { option.value = null })
+        } } }
+        rule.waitForIdle()
+        fun timelineWidth() = rule.onNodeWithTag("glass-player-timeline").fetchSemanticsNode().boundsInRoot.width
+        fun scrimBounds() = rule.onNodeWithTag("glass-player-scrim").fetchSemanticsNode().boundsInRoot
+        val initial = timelineWidth()
+        val scrim = scrimBounds()
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.runOnIdle {
+                option.value = GlassPlayerOptionDrawer("source", "Источник", listOf(Choice("AnimeLib", true), Choice("YummyAnime", false))) { picked = it; option.value = null }
+            }
+            repeat(14) { frame ->
+                rule.mainClock.advanceTimeBy(32)
+                capture("motion-options-open-%02d".format(frame))
+            }
+            rule.mainClock.advanceTimeBy(500)
+            rule.onNodeWithTag("glass-player-option-drawer").assertExists()
+            assertTrue(timelineWidth() < initial * .85f)
+            assertEquals(scrim, scrimBounds())
+            capture("11-player-source")
+            rule.onNodeWithTag("glass-player-option-1").performClick()
+            repeat(14) { frame ->
+                rule.mainClock.advanceTimeBy(32)
+                capture("motion-options-close-%02d".format(frame))
+            }
+            rule.mainClock.advanceTimeBy(500)
+            assertEquals(1, picked)
+            assertEquals(initial, timelineWidth(), 2f)
+            assertEquals(scrim, scrimBounds())
+            rule.runOnIdle {
+                option.value = GlassPlayerOptionDrawer("voice", "Озвучка", listOf(Choice("AniLibria", true), Choice("Studio Band", false))) { option.value = null }
+            }
+            rule.mainClock.advanceTimeBy(500)
+            capture("12-player-voice")
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun catalog() {
+        val nav = Nav().apply { picking = false; tab = Tab.CATALOG }
         CatalogState.items.clear(); CatalogState.items.addAll(titles)
         CatalogState.page = 1; CatalogState.more = false
-        val nav = Nav().apply { picking = false; tab = Tab.CATALOG }
         rule.setContent { AnixTheme { App(nav) } }
         rule.onNodeWithTag("panorama-catalog").assertExists()
         capture("08-catalog")
     }
 
     @Test fun library() {
-        titles.take(5).forEach { Store.setBookmark(it, Bookmark.PLANNED) }
+        titles.take(5).forEachIndexed { i,t ->
+            Store.setBookmark(t, Bookmark.PLANNED)
+            Store.updateProgress(t,Episode(1000+i,"${i+3}",null,i),Team(1,"AniLibria",false),300.0+i*150,1420.0)
+        }
         val nav = Nav().apply { picking = false; tab = Tab.LIBRARY }
         rule.setContent { AnixTheme { App(nav) } }
         rule.mainClock.advanceTimeBy(200)
@@ -256,6 +321,7 @@ class GlassPreviewTest {
 
     @Test fun search() {
         val nav = Nav().apply { picking = false; tab = Tab.SEARCH }
+        Store.recentSearches = listOf("Клинок, рассекающий демонов", "Магическая битва", "Фрирен")
         rule.setContent { AnixTheme { App(nav) } }
         rule.onNodeWithTag("panorama-search").assertExists()
         capture("10-search")

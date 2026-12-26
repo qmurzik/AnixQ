@@ -92,7 +92,8 @@ fun PanoramaCatalog(nav: Nav) {
 
         }
     }
-    LazyVerticalGrid(columns = GridCells.Adaptive(if (aperture) 166.dp else 142.dp), state = grid, modifier = Modifier.fillMaxSize().testTag("panorama-catalog"),
+    ApertureScene(featured?.poster ?: CatalogState.items.firstOrNull()?.poster, enabled = aperture) {
+    LazyVerticalGrid(columns = GridCells.Adaptive(if (aperture) 210.dp else 142.dp), state = grid, modifier = Modifier.fillMaxSize().testTag("panorama-catalog"),
         contentPadding = PaddingValues(start = if (aperture) 48.dp else 38.dp, end = if (aperture) 48.dp else 38.dp, bottom = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(if (aperture) 22.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "heading") {
@@ -111,8 +112,11 @@ fun PanoramaCatalog(nav: Nav) {
                 Text("${playbackSourceLabel(query.source)}  /  ${CatalogState.items.size}${if (CatalogState.more) "+" else ""} тайтлов загружено", color = P.muted, fontSize = 11.sp)
             }
         }
-        items(CatalogState.items, key = { it.id }) { title -> PPoster(title, { nav.open(title) },
-            Modifier.memo("panorama:catalog", "title/${title.id}"), width = null, onFocus = { if (aperture) featured = title }) }
+        items(CatalogState.items, key = { it.id }) { title ->
+            val key = Modifier.memo("panorama:catalog", "title/${title.id}")
+            if (aperture) AperturePoster(title, { nav.open(title) }, key, onFocus = { featured = title })
+            else PPoster(title, { nav.open(title) }, key, width = null)
+        }
         item(span = { GridItemSpan(maxLineSpan) }, key = "state") {
             when {
                 error != null -> PMessage("Каталог недоступен", error!!, "Повторить") { error = null; load() }
@@ -120,6 +124,7 @@ fun PanoramaCatalog(nav: Nav) {
                 CatalogState.items.isEmpty() -> PMessage("Ничего не нашлось", "Попробуйте другой жанр или сбросьте фильтры.", "Сбросить фильтры") { apply(CatalogQuery(source = query.source)) }
             }
         }
+    }
     }
     val sorts = CatalogSort.entries.filter { query.source != "yummy" || it != CatalogSort.UPDATED }
     when(dialog) {

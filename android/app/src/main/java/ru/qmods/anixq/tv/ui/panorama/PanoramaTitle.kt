@@ -89,22 +89,10 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
     val voices = PlaybackChoices.dubs(options, selected)
     fun choose(option: TeamOption) { teamId = option.team.id; Store.setPlaybackOption(title, option); Store.useDub(option.team.name) }
     val scroll = rememberLazyListState()
-    LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().background(P.bg).testTag("panorama-title"), contentPadding = PaddingValues(bottom = 50.dp)) {
+    ApertureScene(detail?.background ?: title.poster, enabled = aperture, titleScene = true) {
+    LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().then(if (aperture) Modifier else Modifier.background(P.bg)).testTag("panorama-title"), contentPadding = PaddingValues(bottom = 50.dp)) {
         item("hero") {
-            if (aperture) CinemaArtwork(
-                Modifier.fillMaxWidth().heightIn(min = 420.dp),
-                art = {
-                    Box(Modifier.matchParentSize().background(P.bg))
-                    if (detail?.background != null) {
-                        Cover(detail.background, Modifier.matchParentSize())
-                    } else {
-                        Cover(title.poster, Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(.58f))
-                    }
-                    val bg = P.bg
-                    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to bg.copy(alpha = .99f), .37f to bg.copy(alpha = .90f), .61f to bg.copy(alpha = .43f), 1f to bg.copy(alpha = .06f))))
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to bg.copy(alpha = .42f), .42f to Color.Transparent, 1f to bg)))
-                },
-                overlay = {
+            if (aperture) Box(Modifier.fillMaxWidth().heightIn(min = 420.dp)) {
                     Column(Modifier.fillMaxWidth().padding(start = 52.dp, end = 52.dp, top = 28.dp, bottom = 36.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             PButton("Назад", Icons.AutoMirrored.Rounded.ArrowBack, modifier = Modifier.testTag("panorama-title-back")) { nav.pop() }
@@ -114,7 +102,7 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
                                 Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp)) { PClock() }
                             }
                         }
-                        Column(Modifier.fillMaxWidth(.66f).padding(top = 34.dp)) {
+                        Column(Modifier.fillMaxWidth(.66f).padding(top = 24.dp)) {
                             val status = when(title.statusId) { 1 -> "Онгоинг"; 2 -> "Завершено"; 3 -> "Скоро"; else -> "Аниме" }
                             Text(title.title, color = P.ink, fontSize = 47.sp, lineHeight = 52.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -133,7 +121,8 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
                                 Text(it, color = P.ink.copy(alpha = .91f), fontSize = 17.sp, lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 15.dp))
                             }
-                            Row(Modifier.padding(top = 24.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TvGlassMaterial(Modifier.padding(top = 20.dp), radius = 24.dp, optical = true, clear = true) {
+                            Row(Modifier.padding(9.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (plan != null) PButton(plan.label, Icons.Rounded.PlayArrow, primary = true,
                                     modifier = Modifier.memo(focusScope, "play", initial = true).testTag("panorama-title-play")) {
                                     nav.play(title, plan.episode.id, teamId, resume = Store.lastEntry(title) != null)
@@ -144,12 +133,12 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
                                     modifier = Modifier.memo(focusScope, "bookmark").testTag("panorama-title-bookmark")) { picker = "bookmark" }
                                 if (!detail?.summary.isNullOrBlank()) PButton("О тайтле", Icons.Rounded.Notes) { Focus.reset("panorama:synopsis"); picker = "synopsis" }
                             }
+                            }
                             plan?.sub?.let { Text(it, color = P.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp)) }
                             Recap.daysAway(start.id)?.let { days -> Text("Прошло $days дн. — начнём на 30 секунд раньше", color = P.accent, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                         }
                     }
-                }
-            ) else CinemaArtwork(Modifier.fillMaxWidth().heightIn(min = if (LocalCrystal.current) 375.dp else 355.dp), art = {
+            } else CinemaArtwork(Modifier.fillMaxWidth().heightIn(min = if (LocalCrystal.current) 375.dp else 355.dp), art = {
                 Cover(detail?.background ?: title.poster, Modifier.align(Alignment.TopEnd).width(790.dp).height(365.dp))
                 Box(Modifier.fillMaxWidth().height(375.dp).background(Brush.horizontalGradient(0f to P.bg, .42f to P.bg.copy(alpha = .97f), 1f to P.bg.copy(alpha = .1f))))
                 Box(Modifier.fillMaxWidth().height(375.dp).background(Brush.verticalGradient(.5f to Color.Transparent, 1f to P.bg)))
@@ -207,9 +196,10 @@ internal fun PanoramaTitleContent(nav: Nav, start: Title, data: TvTitleData, onR
         episodes?.takeIf { it.isNotEmpty() }?.let { eps -> item("episodes") {
             PanoramaEpisodes(title, eps, plan?.episode?.id, focusScope, onPlay = { nav.play(title, it.id, teamId) }, onMenu = { menuEpisode = it })
         } }
-        if (franchise.size > 1) item("franchise") { PTitleRow("Порядок просмотра", franchise, focusScope, nav) }
-        if (related.isNotEmpty()) item("related") { PTitleRow("Другие части", related.map { it.first }, focusScope, nav) }
-        if (similar.isNotEmpty()) item("similar") { PTitleRow("Останьтесь в этом настроении", similar, focusScope, nav) }
+        if (franchise.size > 1) item("franchise") { if (aperture) ApertureTitleRow("Порядок просмотра", franchise, focusScope, nav) else PTitleRow("Порядок просмотра", franchise, focusScope, nav) }
+        if (related.isNotEmpty()) item("related") { if (aperture) ApertureTitleRow("Другие части", related.map { it.first }, focusScope, nav) else PTitleRow("Другие части", related.map { it.first }, focusScope, nav) }
+        if (similar.isNotEmpty()) item("similar") { if (aperture) ApertureTitleRow("Останьтесь в этом настроении", similar, focusScope, nav) else PTitleRow("Останьтесь в этом настроении", similar, focusScope, nav) }
+    }
     }
     when(picker) {
         "source" -> ChoiceDialog("Источник", sources.map { Choice(it.label, it.key == selected?.source) }, { picker = null }) { picker = null; PlaybackChoices.chooseSource(options, selected, sources[it].key)?.let(::choose) }
@@ -259,8 +249,8 @@ private fun PChoiceField(label: String, value: String, modifier: Modifier, enabl
             if (enabled) Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(16.dp))
         }
     }
-    if (enabled) PSurface(onClick, modifier, content = content)
-    else if (aperture) TvGlassMaterial(modifier, radius = 20.dp, optical = false, clear = true) { content() }
+    if (enabled) PSurface(onClick, modifier, optical = aperture, content = content)
+    else if (aperture) TvGlassMaterial(modifier, radius = 20.dp, optical = true, clear = true) { content() }
     else Box(modifier.background(P.panel, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))) { content() }
 }
 

@@ -78,6 +78,7 @@ fun SettingsScreen(nav: Nav) {
     var dialog by remember { mutableStateOf<String?>(null) }
     remember(version) { 0 }
 
+    val page: @Composable () -> Unit = {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 56.dp, end = 56.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(if (glass) 24.dp else 14.dp)) {
         item {
             ScreenTitle("Настройки")
@@ -208,6 +209,8 @@ fun SettingsScreen(nav: Nav) {
 
         item { Hint("AnixQ TV ${BuildConfig.VERSION_NAME}") }
     }
+    }
+    if (glass) ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() } else page()
 
     if (pairing) PairDialog { pairing = false }
     if (dialog == "defaultCatalog") ChoiceDialog("Каталог по умолчанию",
@@ -352,13 +355,15 @@ private fun Section(title: String, content: @Composable () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                     Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                         modifier = Modifier.width(226.dp).padding(top = 5.dp))
-                    Column(Modifier.weight(1f)) { content() }
+                    ApertureTextPanel(Modifier.weight(1f)) {
+                        Column(Modifier.padding(20.dp)) { content() }
+                    }
                 }
             } else {
                 Column {
                     Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     Spacer(Modifier.height(12.dp))
-                    content()
+                    ApertureTextPanel { Column(Modifier.padding(18.dp)) { content() } }
                 }
             }
         }

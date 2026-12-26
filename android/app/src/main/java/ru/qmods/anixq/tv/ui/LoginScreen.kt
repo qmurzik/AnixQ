@@ -173,7 +173,8 @@ fun LoginScreen(nav: Nav) {
 /** Leave the real login WebView completely outside any optical source or capture layer. */
 @Composable
 private fun ApertureLoginLayout(web: WebView, qrUrl: String, status: String, done: Boolean, onBack: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(ApertureCanvas).padding(horizontal = 54.dp, vertical = 34.dp)) {
+    ApertureSystemBackdrop(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 54.dp, vertical = 34.dp)) {
         val compact = maxHeight < 580.dp
         val qrSize = if (compact) 156.dp else 206.dp
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
@@ -192,7 +193,7 @@ private fun ApertureLoginLayout(web: WebView, qrUrl: String, status: String, don
                     AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
                 }
             }
-            TvGlassMaterial(Modifier.weight(1f).fillMaxHeight(), radius = 26.dp, optical = false, strong = true, clear = true) {
+            ApertureTextPanel(Modifier.weight(1f).fillMaxHeight(), radius = 26.dp) {
                 Column(Modifier.padding(if (compact) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Вход с телефона", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
@@ -217,6 +218,7 @@ private fun ApertureLoginLayout(web: WebView, qrUrl: String, status: String, don
                 }
             }
         }
+    }
     }
 }
 

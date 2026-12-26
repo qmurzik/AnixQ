@@ -13,7 +13,9 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -25,9 +27,10 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import androidx.tv.material3.LocalTextStyle
+import kotlinx.coroutines.delay
 import ru.qmods.anixq.tv.data.Detail
 import ru.qmods.anixq.tv.data.Profiles
-import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.ui.*
 import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
 import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
@@ -49,7 +52,7 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
     var scene by remember { mutableStateOf(ApertureScene()) }
     val isHome = nav.tab == Tab.HOME
     val currentScene = if (isHome) scene else ApertureScene()
-    val duration = motionMillis(480)
+    val duration = motionMillis(360)
 
     DisposableEffect(Unit) { onDispose { Focus.barActive = false } }
     BackHandler(enabled = !inBar || nav.tab != Tab.HOME) {
@@ -59,7 +62,7 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
 
     TvGlassBackdrop(
         modifier = Modifier.fillMaxSize().background(P.bg).testTag("aperture-shell"),
-        active = isHome && !Store.hoverPreview,
+        active = isHome,
         content = {
             Crossfade(currentScene, animationSpec = tween(duration), label = "aperture-art") { frame ->
                 Box(Modifier.fillMaxSize().background(P.bg)) {
@@ -67,22 +70,33 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
                         if (!frame.detail?.background.isNullOrBlank()) {
                             Cover(frame.detail!!.background, Modifier.fillMaxSize())
                         } else {
-                            Ambient(title.thumb, Modifier.fillMaxSize(), alpha = .40f)
-                            Cover(title.poster, Modifier.align(Alignment.TopEnd).padding(end = 65.dp).height(470.dp).aspectRatio(.70f))
+                            // A wide thumb is the immediate scene; a portrait-only asset gets
+                            // a deliberate right-aligned composition instead of being stretched.
+                            if (!title.thumb.isNullOrBlank() && title.thumb != title.poster)
+                                Cover(title.thumb, Modifier.fillMaxSize())
+                            else {
+                                Ambient(title.poster, Modifier.fillMaxSize(), alpha = .66f)
+                                Cover(title.poster, Modifier.align(Alignment.TopEnd).padding(end = 65.dp).height(520.dp).aspectRatio(.70f))
+                            }
                         }
                     }
-                    // Editorial text always has a dark field. The lens at the top and the
-                    // right-hand artwork retain depth; no blur on artwork or shelf cards.
-                    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                        0f to P.bg.copy(alpha = .99f), .22f to P.bg.copy(alpha = .86f),
-                        .52f to P.bg.copy(alpha = .32f), 1f to P.bg.copy(alpha = .02f))))
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                        0f to P.bg.copy(alpha = .24f), .43f to Color.Transparent,
-                        .73f to P.bg.copy(alpha = .83f), 1f to P.bg)))
+                    // No contrast veil here. Material samples only actual static art.
                 }
             }
         },
         overlay = {
+            if (isHome) {
+                // All contrast gradients are applied AFTER backdrop capture. The top lens
+                // sees the bright, undimmed artwork even though the editorial region is shaded.
+                Box(Modifier.fillMaxWidth().height(78.dp).background(Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = .42f), 1f to Color.Transparent)))
+                Box(Modifier.fillMaxSize().padding(top = 76.dp).background(Brush.horizontalGradient(
+                    0f to P.bg.copy(alpha = .95f), .26f to P.bg.copy(alpha = .83f),
+                    .59f to P.bg.copy(alpha = .29f), 1f to P.bg.copy(alpha = .03f))))
+                Box(Modifier.fillMaxSize().padding(top = 76.dp).background(Brush.verticalGradient(
+                    0f to Color.Transparent, .41f to Color.Transparent,
+                    .72f to P.bg.copy(alpha = .81f), 1f to P.bg)))
+            }
             Box(Modifier.fillMaxSize().padding(top = 76.dp)
                 .cinemaEntrance(nav.tab).focusRequester(content)
                 .focusProperties { exit = { if (it == FocusDirection.Up) tabs.getValue(nav.tab) else FocusRequester.Default } }
@@ -113,8 +127,8 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
                     Text("A", color = P.accent, fontWeight = FontWeight.Black, fontSize = 28.sp)
                     Text("nixQ", color = P.ink, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
                 }
-                TvGlassMaterial(Modifier.weight(1f).height(49.dp), radius = 26.dp, strong = true,
-                    optical = isHome && !Store.hoverPreview, clear = true) {
+                TvGlassMaterial(Modifier.weight(1f).height(51.dp), radius = 27.dp, strong = false,
+                    optical = isHome, clear = true, focused = inBar, readable = true) {
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -142,7 +156,8 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
                             Text(current?.name?.take(1)?.uppercase() ?: "Я", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                } else Box(Modifier.width(58.dp), contentAlignment = Alignment.CenterEnd) { PClock() }
+                }
+                ApertureClock(optical = isHome)
             }
         }
     )
@@ -164,11 +179,35 @@ private fun ApertureNavItem(tab: Tab, selected: Boolean, modifier: Modifier, onC
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (lens > 0f) TvGlassMaterial(Modifier.matchParentSize().graphicsLayer { alpha = lens },
-                radius = 24.dp, optical = false, strong = focused, clear = true)
+                radius = 24.dp, optical = false, strong = false, clear = true, focused = focused)
             if (tab == Tab.SEARCH) Icon(tab.icon, tab.label, Modifier.size(20.dp))
-            else Text(tab.label, color = if (focused || selected) P.ink else P.muted,
+            else Text(tab.label, color = if (focused || selected) P.ink else Color.White.copy(alpha = .89f),
                 fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 13.sp, maxLines = 1)
+                fontSize = 13.sp, maxLines = 1,
+                style = LocalTextStyle.current.copy(shadow = Shadow(Color.Black.copy(alpha = .9f), Offset(0f, 1f), 5f)))
+        }
+    }
+}
+
+/** A glanceable clock and day/date, also present when a separate profile control is visible. */
+@Composable
+private fun ApertureClock(optical: Boolean) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(60_000L - System.currentTimeMillis() % 60_000L); now = System.currentTimeMillis() }
+    }
+    val locale = remember { java.util.Locale("ru", "RU") }
+    val time = remember(locale) { java.text.SimpleDateFormat("HH:mm", locale) }
+    val date = remember(locale) { java.text.SimpleDateFormat("EEE, d MMM", locale) }
+    TvGlassMaterial(Modifier.width(86.dp).height(51.dp).testTag("aperture-clock"), radius = 23.dp,
+        optical = optical, strong = false, clear = true, readable = true) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            val shadow = LocalTextStyle.current.copy(shadow = Shadow(Color.Black.copy(alpha = .9f), Offset(0f,1f), 5f))
+            Text(time.format(java.util.Date(now)), color = Color.White, fontSize = 20.sp,
+                lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = shadow)
+            Text(date.format(java.util.Date(now)).replace(".", ""), color = Color.White.copy(alpha = .87f),
+                fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, style = shadow)
         }
     }
 }

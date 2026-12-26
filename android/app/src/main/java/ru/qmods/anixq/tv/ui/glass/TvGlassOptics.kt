@@ -14,16 +14,16 @@ internal data class TvGlassEffect(val renderEffect: RenderEffect, val adaptiveCo
 internal object TvGlassOptics {
     fun effect(
         width: Float, height: Float, corner: Float, density: Float,
-        tier: TvOpticalTier, full: Boolean, strong: Boolean, clear: Boolean,
+        tier: TvOpticalTier, full: Boolean, strong: Boolean, clear: Boolean, readable: Boolean,
     ): TvGlassEffect? {
         // Clear lenses keep detail intact; frosted defaults keep the established hierarchy.
-        val blurPx = (if (clear) { if (strong) 1.8f else .95f } else { if (strong) 4.0f else 2.4f }) * density
+        val blurPx = (if (clear) { if (strong) 1.8f else .70f } else { if (strong) 4.0f else 2.4f }) * density
         val blur = try { AndroidEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) }
         catch (_: RuntimeException) { return null }
         val glass = if (Build.VERSION.SDK_INT >= 33 && tier == TvOpticalTier.LENS) {
             // A driver that rejects AGSL must not prevent the TV UI from rendering.
             try {
-                TvLiquidApi33.lens(width, height, corner, density, full, clear, strong)
+                TvLiquidApi33.lens(width, height, corner, density, full, clear, strong, readable)
             } catch (_: RuntimeException) { null }
         } else null
         // A blur-only result must use the stronger protective veil; do not assume
@@ -48,6 +48,7 @@ private object TvLiquidApi33 {
         uniform float spread;
         uniform float shadePower;
         uniform float glintPower;
+        uniform float reflectionPower;
         // -1 for light text on a dark material, +1 for dark text on a light material.
         uniform float polarity;
         half4 main(float2 p) {
@@ -76,6 +77,13 @@ private object TvLiquidApi33 {
             half3 pigment = max(rgb - half3(luma), half3(0.0));
             half3 adjusted = mix(rgb, half3(0.055) + pigment * half(0.18), shade * half(shadePower));
             adjusted = mix(adjusted, half3(0.95) + pigment * half(0.05), lift * half(0.43));
+            // A soft environmental reflection over dark artwork gives the lens
+            // perceptible depth even where there is little light to refract.
+            half darkness = half(1.0) - smoothstep(half(0.04), half(0.42), luma);
+            float slope = clamp(1.0 - 0.43 * p.x / max(bounds.x, 1.0) - p.y / max(bounds.y, 1.0), 0.0, 1.0);
+            half reflection = half(reflectionPower * (0.25 + 0.75 * slope)) * darkness;
+            half3 reflectedColor = min(half3(0.78, 0.79, 0.81) + pigment * half(0.15), half3(1.0));
+            adjusted = mix(adjusted, reflectedColor, reflection);
             c.rgb = clamp(adjusted, 0.0, 1.0) * c.a;
             float light = max(dot(n, float2(-0.64, -0.77)), 0.0);
             half glint = half(glintPower * t * t * light);
@@ -84,17 +92,18 @@ private object TvLiquidApi33 {
         }
     """
 
-    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, clear: Boolean, strong: Boolean): AndroidEffect {
-        val extent = minOf((if (clear) 13f else 9f) * density, minOf(width, height) * .30f)
+    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, clear: Boolean, strong: Boolean, readable: Boolean): AndroidEffect {
+        val extent = minOf((if (clear) 15f else 9f) * density, minOf(width, height) * .30f)
         val shader = android.graphics.RuntimeShader(AGSL).apply {
             setFloatUniform("polarity", -1f)
             setFloatUniform("bounds", width, height)
             setFloatUniform("radius", corner)
             setFloatUniform("edge", extent.coerceAtLeast(1f))
-            setFloatUniform("bend", extent * (if (clear) .76f else .66f))
+            setFloatUniform("bend", extent * (if (clear) .79f else .66f))
             setFloatUniform("spread", if (high) (if (clear) .40f else .48f) * density else 0f)
-            setFloatUniform("shadePower", if (clear) { if (strong) .76f else .68f } else .48f)
-            setFloatUniform("glintPower", if (clear) .17f else .115f)
+            setFloatUniform("shadePower", if (clear) { if (strong) .76f else if (readable) .70f else .52f } else .48f)
+            setFloatUniform("glintPower", if (clear) .19f else .115f)
+            setFloatUniform("reflectionPower", if (clear && !strong) .12f else 0f)
         }
         return AndroidEffect.createRuntimeShaderEffect(shader, "scene")
     }

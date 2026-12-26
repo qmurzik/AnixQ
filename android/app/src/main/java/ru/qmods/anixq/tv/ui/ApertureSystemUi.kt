@@ -5,9 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,11 +34,48 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
+import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
 
 internal val ApertureInk = Color(0xFF080B14)
 internal val ApertureSilver = Color(0xFFB8CFFF)
 internal val ApertureMuted = Color(0xFFBBC5D8)
-internal val ApertureCanvas = Brush.radialGradient(listOf(Color(0xFF203450), ApertureInk), radius = 1500f)
+internal val ApertureCanvas = Brush.linearGradient(listOf(Color(0xFF293F60), Color(0xFF18283F), Color(0xFF171D31)))
+
+/** Cinematic color field: fixed, inexpensive and deliberately non-uniform behind optical surfaces. */
+internal fun Modifier.apertureSystemAtmosphere(): Modifier = drawBehind {
+    drawRect(Brush.linearGradient(listOf(Color(0xFF253E62), Color(0xFF152239), Color(0xFF101827)),
+        start = Offset(0f, 0f), end = Offset(size.width, size.height)))
+    drawRect(Brush.radialGradient(listOf(Color(0xFF536C98).copy(alpha = .46f), Color.Transparent),
+        center = Offset(size.width * .15f, size.height * .15f), radius = size.width * .62f))
+    drawRect(Brush.radialGradient(listOf(Color(0xFFB88C68).copy(alpha = .23f), Color.Transparent),
+        center = Offset(size.width * .91f, size.height * .78f), radius = size.width * .52f))
+}
+
+/** A directional, translucent silver reflection. Large groups do not become uniform opaque cards. */
+@Composable
+internal fun ApertureSystemBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    TvGlassBackdrop(modifier = modifier, active = true,
+        content = { Box(Modifier.fillMaxSize().apertureSystemAtmosphere()) },
+        overlay = content)
+}
+
+private val ApertureLensWash = Brush.linearGradient(listOf(
+    Color(0xFFC5DDFF).copy(alpha = .25f),
+    Color(0xFF91B6EB).copy(alpha = .13f),
+    Color(0xFFE7C8B2).copy(alpha = .09f),
+))
+private val AperturePanelWash = Brush.linearGradient(listOf(
+    Color(0xFF8DAFD8).copy(alpha = .22f),
+    Color(0xFF5C7FAF).copy(alpha = .10f),
+    Color(0xFFC0A08C).copy(alpha = .12f),
+))
+
+@Composable
+internal fun ApertureTextPanel(modifier: Modifier = Modifier, radius: Dp = 26.dp, content: @Composable ColumnScope.() -> Unit) {
+    TvGlassMaterial(modifier, radius = radius, optical = true, strong = true, clear = true) {
+        Column(Modifier.fillMaxWidth().background(AperturePanelWash, RoundedCornerShape(radius)), content = content)
+    }
+}
 
 @Composable
 internal fun apertureSystemActive(): Boolean {
@@ -69,14 +111,14 @@ internal fun ApertureDialogColumn(
         alpha = reveal
         translationY = (1f - reveal) * 90.dp.toPx()
     }, radius = 28.dp, optical = false, strong = true, clear = true) {
-        Column(Modifier.padding(padding), horizontalAlignment = horizontalAlignment, content = content)
+        Column(Modifier.background(AperturePanelWash, RoundedCornerShape(28.dp)).padding(padding),
+            horizontalAlignment = horizontalAlignment, content = content)
     }
 }
 
 /**
  * One focus node per control; the material itself is never focusable.
- * Only the selected/focused control receives a clear glass lens, while idle items
- * stay open so long settings pages don't become walls of translucent boxes.
+ * Focused/selected controls receive real optical sampling; idle controls retain a faint translucent material.
  */
 @Composable
 internal fun ApertureSystemControl(
@@ -90,12 +132,12 @@ internal fun ApertureSystemControl(
     val duration = apertureMotionMillis()
     val shape = RoundedCornerShape(radius)
     val lensAlpha by animateFloatAsState(
-        targetValue = if (focused || selected) 1f else 0f,
+        targetValue = if (focused) 1f else if (selected) .68f else .19f,
         animationSpec = tween(duration), label = "systemFocusLens",
     )
     Surface(onClick = onClick, modifier = modifier.tick().onFocusChanged { focused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(containerColor = Color(0xFF142039).copy(alpha = .26f),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent,
             focusedContainerColor = Color.Transparent, pressedContainerColor = Color(0xFFB8CFFF).copy(alpha = .18f),
             contentColor = Color.White, focusedContentColor = Color.White, pressedContentColor = Color.White),
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (duration == 0) 1f else 1.025f),
@@ -104,8 +146,10 @@ internal fun ApertureSystemControl(
             focusedBorder = Border(BorderStroke(2.dp, ApertureSilver), shape = shape),
         )) {
         Box {
-            if (lensAlpha > 0f) TvGlassMaterial(Modifier.matchParentSize().graphicsLayer { alpha = lensAlpha },
-                radius = radius, optical = false, clear = true)
+            TvGlassMaterial(Modifier.matchParentSize().graphicsLayer { alpha = lensAlpha },
+                radius = radius, optical = focused || selected, clear = true) {
+                Box(Modifier.fillMaxSize().background(ApertureLensWash, shape))
+            }
             content()
         }
     }

@@ -46,6 +46,8 @@ fun PanoramaCatalog(nav: Nav) {
     var job by remember { mutableStateOf<Job?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
+    val aperture = LocalCrystal.current
+    var featured by remember { mutableStateOf<Title?>(null) }
     fun load(reset: Boolean = false) {
         if (reset) { generation++; job?.cancel(); CatalogState.items.clear(); CatalogState.page = 0; CatalogState.more = true; error = null }
         if ((!reset && loading) || !CatalogState.more || error != null) return
@@ -66,7 +68,7 @@ fun PanoramaCatalog(nav: Nav) {
             finally { if (revision == generation) loading = false }
         }
     }
-    fun apply(value: CatalogQuery) { query = value; CatalogState.query = value; load(true); scope.launch { grid.scrollToItem(0) } }
+    fun apply(value: CatalogQuery) { query = value; CatalogState.query = value; featured = null; load(true); scope.launch { grid.scrollToItem(0) } }
     LaunchedEffect(Unit) { if (CatalogState.items.isEmpty()) load() }
     LaunchedEffect(query.source) { genres = try { Api.genres(query.source) } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() } }
     LaunchedEffect(grid) {
@@ -76,33 +78,41 @@ fun PanoramaCatalog(nav: Nav) {
     }
     val statuses = listOf(null to "Любой статус", 1 to "Онгоинги", 2 to "Вышедшие", 3 to "Анонсы")
     val types = listOf(null to "Любой формат", 16 to "TV", 17 to "Фильмы", 20 to "OVA", 21 to "ONA", 19 to "Спешлы", 18 to "Короткие")
-    LazyVerticalGrid(columns = GridCells.Adaptive(142.dp), state = grid, modifier = Modifier.fillMaxSize().testTag("panorama-catalog"),
-        contentPadding = PaddingValues(start = 38.dp, end = 38.dp, bottom = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+    val filterRow: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = if (aperture) 0.dp else 14.dp)) {
+                PButton(playbackSourceLabel(query.source), Icons.Rounded.SwapHoriz,
+                    modifier = Modifier.memo("panorama:catalog", "source", initial = true).testTag("panorama-catalog-source")) {
+                    apply(CatalogQuery(source = nextTvCatalog(query.source)))
+                }
+                PButton(query.sort.title, Icons.Rounded.Sort) { dialog = "sort" }
+                PButton(statuses.firstOrNull { it.first == query.status }?.second ?: "Статус", selected = query.status != null) { dialog = "status" }
+                PButton(genres.firstOrNull { it.first == query.genre }?.second ?: "Жанр", selected = query.genre != null) { dialog = "genre" }
+                PButton(types.firstOrNull { it.first == query.type }?.second ?: "Формат", selected = query.type != null) { dialog = "type" }
+                if (query != CatalogQuery(source = query.source)) PButton("Сбросить", Icons.Rounded.Close) { apply(CatalogQuery(source = query.source)) }
+
+        }
+    }
+    LazyVerticalGrid(columns = GridCells.Adaptive(if (aperture) 166.dp else 142.dp), state = grid, modifier = Modifier.fillMaxSize().testTag("panorama-catalog"),
+        contentPadding = PaddingValues(start = if (aperture) 48.dp else 38.dp, end = if (aperture) 48.dp else 38.dp, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (aperture) 22.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "heading") {
-            Column {
-                // The grid owns horizontal insets; the heading is intentionally full bleed inside it.
+            if (aperture) {
+                val catalogArt = featured?.poster ?: CatalogState.items.firstOrNull()?.poster
+                ApertureMasthead("Каталог", "${playbackSourceLabel(query.source)} · ${CatalogState.items.size}${if (CatalogState.more) "+" else ""} тайтлов загружено", catalogArt) {
+                    filterRow()
+                }
+            } else Column {
                 Text("КАТАЛОГ / ANIXQ", color = P.accent, letterSpacing = 2.sp, fontSize = 10.sp, modifier = Modifier.padding(top = 34.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Найдите свою историю", color = P.ink, fontSize = 34.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     PClock()
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 14.dp)) {
-                    PButton(playbackSourceLabel(query.source), Icons.Rounded.SwapHoriz,
-                        modifier = Modifier.memo("panorama:catalog", "source", initial = true).testTag("panorama-catalog-source")) {
-                        apply(CatalogQuery(source = nextTvCatalog(query.source)))
-                    }
-                    PButton(query.sort.title, Icons.Rounded.Sort) { dialog = "sort" }
-                    PButton(statuses.firstOrNull { it.first == query.status }?.second ?: "Статус", selected = query.status != null) { dialog = "status" }
-                    PButton(genres.firstOrNull { it.first == query.genre }?.second ?: "Жанр", selected = query.genre != null) { dialog = "genre" }
-                    PButton(types.firstOrNull { it.first == query.type }?.second ?: "Формат", selected = query.type != null) { dialog = "type" }
-                    if (query != CatalogQuery(source = query.source)) PButton("Сбросить", Icons.Rounded.Close) { apply(CatalogQuery(source = query.source)) }
-                }
+                filterRow()
                 Text("${playbackSourceLabel(query.source)}  /  ${CatalogState.items.size}${if (CatalogState.more) "+" else ""} тайтлов загружено", color = P.muted, fontSize = 11.sp)
             }
         }
         items(CatalogState.items, key = { it.id }) { title -> PPoster(title, { nav.open(title) },
-            Modifier.memo("panorama:catalog", "title/${title.id}"), width = null) }
+            Modifier.memo("panorama:catalog", "title/${title.id}"), width = null, onFocus = { if (aperture) featured = title }) }
         item(span = { GridItemSpan(maxLineSpan) }, key = "state") {
             when {
                 error != null -> PMessage("Каталог недоступен", error!!, "Повторить") { error = null; load() }
@@ -160,6 +170,13 @@ fun PanoramaSearch(nav: Nav) {
         if (it.resultCode == Activity.RESULT_OK) it.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query -> text = query }
     }
     val hasVoice = remember { intent.resolveActivity(context.packageManager) != null }
+    if (LocalCrystal.current) {
+        ApertureSearchPanels(query = text, latin = latin, source = source, busy = busy, corrected = corrected, error = error,
+            results = results, popular = popular, recent = recent, hasVoice = hasVoice,
+            onQuery = { text = it }, onLatin = { latin = !latin }, onSource = { source = it },
+            onVoice = { runCatching { voice.launch(intent) } }, onOpen = nav::open)
+        return
+    }
     Row(Modifier.fillMaxSize().testTag("panorama-search")) {
         Column(Modifier.width(352.dp).fillMaxHeight().padding(start = 38.dp, end = 18.dp, top = 34.dp)) {
             Eyebrow("НАЙДЁТСЯ ТА САМАЯ ИСТОРИЯ")

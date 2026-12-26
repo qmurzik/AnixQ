@@ -93,8 +93,8 @@ fun ProfilePicker(onDone: () -> Unit) {
 /** Portraits float above a dark theatre canvas, with just one crisp remote focus ring. */
 @Composable
 private fun ApertureProfilePicker(list: List<Profile>, current: Profile?, onPick: (Profile) -> Unit, onAdd: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(ApertureCanvas), contentAlignment = Alignment.Center) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 54.dp), contentAlignment = Alignment.Center) {
+    ApertureSystemBackdrop(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 54.dp), contentAlignment = Alignment.Center) {
             val total = list.size + if (list.size < 6) 1 else 0
             val tile = if (total >= 5 || maxWidth < 850.dp) 112.dp else 144.dp
             val avatarSize = tile - 17.dp

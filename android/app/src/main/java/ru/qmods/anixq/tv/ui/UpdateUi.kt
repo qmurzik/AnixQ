@@ -41,8 +41,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val r = Updater.available ?: return
     if (apertureSystemActive()) {
-        TvGlassMaterial(modifier.padding(start = 48.dp, bottom = 22.dp).widthIn(max = 920.dp), radius = 30.dp,
-            optical = false, strong = true, clear = true) {
+        ApertureTextPanel(modifier.padding(start = 48.dp, bottom = 22.dp).widthIn(max = 920.dp), radius = 30.dp) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 when (val s = state) {

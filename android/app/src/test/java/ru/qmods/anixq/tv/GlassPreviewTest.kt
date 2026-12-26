@@ -128,8 +128,8 @@ class GlassPreviewTest {
         ProxySelector.setDefault(oldProxy)
     }
 
-    private fun capture(name: String) = rule.runOnIdle {
-        val view = rule.activity.window.decorView
+    private fun capture(name: String, dialog: Boolean = false) = rule.runOnIdle {
+        val view = if (dialog) (org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView ?: rule.activity.window.decorView) else rule.activity.window.decorView
         check(view.width > 0 && view.height > 0)
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
@@ -273,6 +273,32 @@ class GlassPreviewTest {
         rule.onNodeWithTag("glass-player-focus-caption").assertExists()
         rule.onNodeWithTag("glass-player-progress-sheen").assertExists()
         capture("04-player-controls")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun playerConstructor() {
+        val profile = Profiles.current.value?.id ?: "main"
+        PlayerToolbarPreferences.reset(context, profile)
+        try {
+            rule.setContent { AnixTheme { Box(Modifier.fillMaxSize()) {
+                FakeVideo()
+                PlayerConstructorDialog(onClose = {})
+            } } }
+            rule.onNodeWithTag("glass-player-constructor").assertExists()
+            rule.mainClock.advanceTimeBy(300)
+            val dub = rule.onNodeWithTag("glass-player-constructor-dub")
+            dub.performSemanticsAction(SemanticsActions.RequestFocus)
+            dub.assertIsFocused()
+            dub.performKeyInput { pressKey(Key.DirectionCenter) }
+            rule.mainClock.advanceTimeBy(200)
+            assertTrue(PlayerToolbarPreferences.read(context, profile).slots.first { it.action == GlassPlayerUtility.DUB }.visible.not())
+            dub.performKeyInput { pressKey(Key.DirectionRight) }
+            rule.mainClock.advanceTimeBy(200)
+            assertTrue(PlayerToolbarPreferences.read(context, profile).slots.indexOfFirst { it.action == GlassPlayerUtility.DUB } > 1)
+            capture("20-player-constructor", dialog = true)
+        } finally {
+            PlayerToolbarPreferences.reset(context, profile)
+        }
     }
 
     @Test fun playerPause() {

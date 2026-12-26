@@ -57,6 +57,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.HighQuality
@@ -78,6 +87,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -1008,6 +1018,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
                 onMore = { openGlassOption("more", GlassPlayerUtility.MORE) },
                 onSource = { openGlassOption("source", GlassPlayerUtility.SOURCE) },
                 onBalancer = { openGlassOption("balancer", GlassPlayerUtility.BALANCER) },
+                onQuickOption = { action, key -> openGlassOption(key, action) },
                 optionDrawer = optionMenu, onCloseOptions = { closeOptions() }, optionFocus = glassUtilityFocus)
         } else {
             // Existing controls and bottom episode shelf for Classic, Panorama and Neon.
@@ -1038,6 +1049,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
 
 
     if (dialog == "room") RoomDialog(onClose = { closeOptions() })
+    else if (glass && dialog == "constructor") PlayerConstructorDialog(onClose = { closeOptions() })
     else if (!glass) optionMenu?.let { menu ->
         ChoiceDialog(menu.title, menu.choices, { closeOptions() }, menu.onPick)
     }
@@ -1085,6 +1097,14 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
             val opts = buildList<Pair<String, Choice>> {
                 if (m.sourceOptions.size > 1) add("source" to Choice("Источник", hint = m.player?.sourceLabel))
                 if (m.balancerOptions.size > 1) add("balancer" to Choice("Балансер", hint = m.player?.balancer))
+                // All hidden quick actions remain reachable from the mandatory More menu.
+                if (glass) {
+                    if (m.players.map { it.team.id }.distinct().size > 1)
+                        add("dub" to Choice("Озвучка", hint = m.player?.team?.name?.let(PlaybackLabels::dub)))
+                    add("quality" to Choice("Качество", hint = m.quality ?: "Kodik"))
+                    if (m.opening == null) add("skip85" to Choice("Пропустить 85 секунд"))
+                    if (m.pos > 60) add("restart" to Choice("Начать серию сначала"))
+                }
                 if (m.native) add("speed" to Choice("Скорость", hint = speedLabel(m.speed)))
                 if (m.native && m.player?.subtitles?.isNotEmpty() == true)
                     add("subs" to Choice("Субтитры", hint = if (m.subtitlesOn) "включены" else "выключены"))
@@ -1100,9 +1120,12 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
                     else -> "выключен"
                 }))
                 if (m.native) add("frame" to Choice("Кадр в заставку", hint = "этот момент появится в заставке ТВ"))
+                if (glass) add("constructor" to Choice("Конструктор плеера", hint = "Порядок и видимость быстрых действий"))
             }
             menu("Ещё", opts.map { it.second }) { i ->
                 when (val k = opts[i].first) {
+                    "skip85" -> { setDialog(null); m.seekBy(85.0) }
+                    "restart" -> { setDialog(null); m.seekBy(-m.pos) }
                     "subs" -> { setDialog(null); m.toggleSubtitles() }
                     "frame" -> { setDialog(null); m.exo?.captureFrame { b -> if (b != null && SaverFrames.save(b, m.title.title)) m.say("Кадр добавлен в заставку") else m.say("Не удалось взять кадр") } }
                     "marathon" -> { setDialog(null); Store.marathon = !Store.marathon; m.say(if (Store.marathon) "Марафон: без опенингов и эндингов, серии подряд" else "Марафон выключен") }
@@ -1232,7 +1255,10 @@ private val PlayerGlassRailSheen = Brush.verticalGradient(
     .55f to Color.Transparent, 1f to Color(0xFF6254B0).copy(alpha = .18f)
 )
 
-internal enum class GlassPlayerUtility { EPISODES, DUB, QUALITY, MORE, SOURCE, BALANCER, SKIP_85, RESTART }
+internal enum class GlassPlayerUtility {
+    EPISODES, DUB, QUALITY, MORE, SOURCE, BALANCER, SKIP_85, RESTART,
+    SPEED, SLEEP, SUBTITLES, SOUND, COLOR, UPSCALE, MARATHON, ROOM, FRAME
+}
 
 /** Keep essential actions first and the optional controls reachable in the same scrolling row. */
 internal fun glassPlayerUtilities(multipleDubs: Boolean, multipleSources: Boolean, multipleBalancers: Boolean,
@@ -1294,6 +1320,7 @@ internal fun GlassPlayerChrome(
     onSource: () -> Unit = {}, onBalancer: () -> Unit = {},
     optionDrawer: GlassPlayerOptionDrawer? = null, onCloseOptions: () -> Unit = {},
     optionFocus: Map<GlassPlayerUtility, FocusRequester> = emptyMap(),
+    onQuickOption: (GlassPlayerUtility, String) -> Unit = { _, _ -> },
 ) {
     val duration = glassPlayerMotionMs()
     val activeKey = if (episodesOpen) "episodes" else optionDrawer?.key
@@ -1325,7 +1352,8 @@ internal fun GlassPlayerChrome(
         ) {
             GlassPlayerControls(m, playBtn, skipBtn, onAny, onEpisodes, onDub, onQuality, onHide, onMore, onSource, onBalancer,
                 episodesBtn = episodesBtn, interactionAllowed = activeKey == null, fixedSideInset = frame.sideInset.dp,
-                drawScrim = false, optionFocus = optionFocus, panelCaption = if (episodesOpen) "Серии" else optionDrawer?.title)
+                drawScrim = false, optionFocus = optionFocus, panelCaption = if (episodesOpen) "Серии" else optionDrawer?.title,
+                onQuickOption = onQuickOption)
         }
         // Keep the drawer measured at a constant width. Changing source/dub/quality etc uses the
         // same motion and crosses the panel content rather than dismissing the whole chrome.
@@ -1358,7 +1386,9 @@ private fun GlassPlayerControls(
     episodesBtn: FocusRequester? = null, interactionAllowed: Boolean = true, fixedSideInset: Dp? = null,
     drawScrim: Boolean = true, optionFocus: Map<GlassPlayerUtility, FocusRequester> = emptyMap(),
     panelCaption: String? = null,
+    onQuickOption: (GlassPlayerUtility, String) -> Unit = { _, _ -> },
 ) {
+    val toolbar = rememberPlayerToolbar()
     var focusCaption by remember { mutableStateOf("") }
     val focusedLabel = if (focusCaption == "Приостановить воспроизведение" ||
         focusCaption == "Продолжить воспроизведение" || focusCaption.isEmpty())
@@ -1411,13 +1441,19 @@ private fun GlassPlayerControls(
                         onFocused = focused) { m.seekBy(10.0) }
                     if (m.hasNext) GlassPlayerAction("Следующая серия", Icons.Rounded.SkipNext,
                         interactionAllowed = interactionAllowed, onFocused = focused) { m.next() }
-                    val utility = glassPlayerUtilities(m.players.map { it.team.id }.distinct().size > 1,
-                        m.sourceOptions.size > 1, m.balancerOptions.size > 1, m.opening == null, m.pos > 60)
-                    utility.forEach { action ->
-                        val focus = optionFocus[action]?.let { Modifier.focusRequester(it) } ?: Modifier
+                    val available = glassPlayerUtilities(m.players.map { it.team.id }.distinct().size > 1,
+                        m.sourceOptions.size > 1, m.balancerOptions.size > 1, m.opening == null, m.pos > 60) +
+                        listOf(GlassPlayerUtility.SLEEP, GlassPlayerUtility.MARATHON, GlassPlayerUtility.ROOM) +
+                        if (m.native) listOf(GlassPlayerUtility.SPEED, GlassPlayerUtility.SOUND, GlassPlayerUtility.COLOR,
+                            GlassPlayerUtility.UPSCALE, GlassPlayerUtility.FRAME) +
+                            listOfNotNull(GlassPlayerUtility.SUBTITLES.takeIf { m.player?.subtitles?.isNotEmpty() == true })
+                        else emptyList()
+                    toolbar.visibleActions(available.toSet()).forEach { action -> key(action) {
+                        val focus = Modifier.testTag("glass-player-quick-${action.name.lowercase()}")
+                            .then(optionFocus[action]?.let { Modifier.focusRequester(it) } ?: Modifier)
                         when (action) {
                             GlassPlayerUtility.EPISODES -> GlassPlayerAction("Открыть список серий", Icons.Rounded.VideoLibrary,
-                                modifier = episodesBtn?.let { Modifier.focusRequester(it) } ?: focus,
+                                modifier = episodesBtn?.let { Modifier.testTag("glass-player-quick-episodes").focusRequester(it) } ?: focus,
                                 interactionAllowed = interactionAllowed, onFocused = focused, onClick = onEpisodes)
                             GlassPlayerUtility.DUB -> GlassPlayerAction("Выбрать озвучку", Icons.Rounded.RecordVoiceOver,
                                 modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onDub)
@@ -1431,11 +1467,35 @@ private fun GlassPlayerControls(
                             GlassPlayerUtility.BALANCER -> GlassPlayerAction(m.player?.balancer?.let { "Выбрать балансер · ${PlaybackLabels.balancer(it)}" } ?: "Выбрать балансер",
                                 Icons.Rounded.SwapHoriz, modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onBalancer)
                             GlassPlayerUtility.SKIP_85 -> GlassPlayerAction("Пропустить 85 секунд", shortLabel = "+85с",
-                                interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(85.0) }
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(85.0) }
                             GlassPlayerUtility.RESTART -> GlassPlayerAction("Начать серию сначала", Icons.Rounded.Replay,
-                                interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(-m.pos) }
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(-m.pos) }
+                            GlassPlayerUtility.SPEED -> GlassPlayerAction("Скорость · ${speedLabel(m.speed)}", Icons.Rounded.Speed,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "speed") }
+                            GlassPlayerUtility.SLEEP -> GlassPlayerAction("Таймер сна", Icons.Rounded.Bedtime,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "sleep") }
+                            GlassPlayerUtility.SUBTITLES -> GlassPlayerAction(if (m.subtitlesOn) "Выключить субтитры" else "Включить субтитры", Icons.Rounded.ClosedCaption,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { m.toggleSubtitles() }
+                            GlassPlayerUtility.SOUND -> GlassPlayerAction("Режим звука", Icons.Rounded.VolumeUp,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "sound") }
+                            GlassPlayerUtility.COLOR -> GlassPlayerAction("Цвет картинки", Icons.Rounded.Tune,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "color") }
+                            GlassPlayerUtility.UPSCALE -> GlassPlayerAction("Улучшение изображения", Icons.Rounded.AutoAwesome,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "upscale") }
+                            GlassPlayerUtility.MARATHON -> GlassPlayerAction(if (Store.marathon) "Выключить марафон" else "Включить марафон", Icons.Rounded.PlaylistPlay,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) {
+                                Store.marathon = !Store.marathon
+                                m.say(if (Store.marathon) "Марафон включён" else "Марафон выключен")
+                            }
+                            GlassPlayerUtility.ROOM -> GlassPlayerAction("Смотреть вместе", Icons.Rounded.Groups,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) { onQuickOption(action, "room") }
+                            GlassPlayerUtility.FRAME -> GlassPlayerAction("Кадр в заставку", Icons.Rounded.CameraAlt,
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused) {
+                                m.exo?.captureFrame { b -> if (b != null && SaverFrames.save(b, m.title.title))
+                                    m.say("Кадр добавлен в заставку") else m.say("Не удалось взять кадр") }
+                            }
                         }
-                    }
+                    } }
             }
             // One stable, readable explanation line instead of a cramped secondary label.
             // Full control width stays available even as the side drawer animates open.

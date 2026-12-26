@@ -4,6 +4,7 @@ import ru.qmods.anixq.tv.ui.tvContinueEntries
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,6 +22,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +69,7 @@ internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? 
     }
     val homeScope = if (onApertureScene == null) "panorama:home" else "aperture:home"
     val target = featured ?: candidates.getOrNull(slot % candidates.size.coerceAtLeast(1))
-    // The scene follows the cursor even after the hero scrolls out of the lazy column.
+    // The pinned editorial scene follows the cursor while shelves scroll independently.
     // Publish one debounced pair of title/metadata, independently of hero composition.
     val apertureScene = if (onApertureScene != null) {
         val frame by rememberApertureScene(target)
@@ -73,11 +78,10 @@ internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? 
         frame
     } else null
     val list = rememberLazyListState()
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag(if (onApertureScene == null) "panorama-home" else "aperture-home"), contentPadding = PaddingValues(bottom = 50.dp)) {
-        item("hero") {
-            if (apertureScene != null) ApertureHero(apertureScene, nav,
-                hasMore = candidates.size > 1, onNext = { featured = null; slot++ })
-            else PanoramaHero(target, nav, scope = "panorama:home",
+    val shelves: @Composable (Modifier) -> Unit = { layout ->
+      LazyColumn(state = list, modifier = layout.testTag(if (onApertureScene == null) "panorama-home" else "aperture-home"), contentPadding = PaddingValues(bottom = 50.dp)) {
+        if (apertureScene == null) item("hero") {
+            PanoramaHero(target, nav, scope = "panorama:home",
                 hasMore = candidates.size > 1, onNext = { featured = null; slot++ })
         }
         if (Updater.available != null) item("update") { Box(Modifier.padding(horizontal = 38.dp, vertical = 8.dp)) { UpdateBanner() } }
@@ -136,6 +140,25 @@ internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? 
                 Text("Ваши закладки и доступные источники воспроизведения", color = P.muted, fontSize = 12.sp)
             }
         }
+      }
+    }
+    if (apertureScene != null) ApertureHomeLayout(
+        hero = { primary -> ApertureHero(apertureScene, nav, primary,
+            hasMore = candidates.size > 1, onNext = { featured = null; slot++ }) },
+        shelves = shelves
+    ) else shelves(Modifier.fillMaxSize())
+}
+
+/** Keep the editorial copy and its actions on screen while the remote browses lower shelves. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun ApertureHomeLayout(hero: @Composable (FocusRequester) -> Unit, shelves: @Composable (Modifier) -> Unit) {
+    val primary = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize()) {
+        hero(primary)
+        shelves(Modifier.weight(1f).fillMaxWidth()
+            .focusProperties { exit = { direction -> if (direction == FocusDirection.Up) primary else FocusRequester.Default } }
+            .focusGroup())
     }
 }
 
@@ -241,21 +264,21 @@ private fun rememberApertureScene(target: Title?): State<ApertureScene> =
 
 /** A short hero leaves an actual horizontal shelf visible in the television's first viewport. */
 @Composable
-private fun ApertureHero(
-    scene: ApertureScene, nav: Nav, hasMore: Boolean, onNext: () -> Unit
+internal fun ApertureHero(
+    scene: ApertureScene, nav: Nav, primaryRequester: FocusRequester, hasMore: Boolean, onNext: () -> Unit
 ) {
     val title = scene.title
     val duration = motionMillis(360)
-    Box(Modifier.fillMaxWidth().height(261.dp).clipToBounds().testTag("aperture-hero")) {
-        // Video is outside the sampler; focus transitions merely fade the static art scene.
-        if (title != null && Store.hoverPreview && !Store.weakDevice) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 261.dp).clipToBounds().testTag("aperture-hero")) {
+        // Video must not determine the size of the editorial panel.
+        if (title != null && Store.hoverPreview && !Store.weakDevice) Box(Modifier.matchParentSize()) {
             HoverVideo(title, Modifier.align(Alignment.TopEnd).fillMaxWidth(.65f).fillMaxHeight(), waitMs = 2200)
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                 0f to Color.Transparent, .32f to P.bg.copy(alpha = .80f), .68f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 .5f to Color.Transparent, 1f to P.bg.copy(alpha = .82f))))
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 38.dp, end = 30.dp, bottom = 23.dp)
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 38.dp, end = 30.dp, top = 10.dp, bottom = 23.dp)
             .fillMaxWidth(.58f)) {
             Crossfade(scene, animationSpec = tween(duration), label = "aperture-editorial") { frame ->
                 Column {
@@ -282,7 +305,7 @@ private fun ApertureHero(
                 // One stable primary focus target; artwork changes cannot steal DPAD focus.
                 PButton(if (title == null) "Выбрать аниме" else if (resume) "Продолжить" else "Смотреть",
                     Icons.Rounded.PlayArrow, primary = true,
-                    modifier = Modifier.memo("aperture:home","hero-primary",initial = true).testTag("aperture-hero-primary")) {
+                    modifier = Modifier.focusRequester(primaryRequester).memo("aperture:home","hero-primary",initial = true).testTag("aperture-hero-primary")) {
                     if (title == null) nav.tab = Tab.CATALOG
                     else if (resume && last != null) nav.play(title,last.episodeId,last.teamId,resume = true)
                     else nav.open(title)

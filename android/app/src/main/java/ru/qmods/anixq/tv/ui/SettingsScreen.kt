@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.rounded.Sync
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -42,6 +46,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.Dp
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,7 +88,7 @@ fun SettingsScreen(nav: Nav) {
     remember(version) { 0 }
 
     val page: @Composable () -> Unit = {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 56.dp, end = 56.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(if (glass) 24.dp else 14.dp)) {
+    LazyColumn(Modifier.fillMaxSize().testTag("tv-settings-list"), contentPadding = PaddingValues(start = 56.dp, end = 56.dp, bottom = 72.dp), verticalArrangement = Arrangement.spacedBy(if (glass) 24.dp else 14.dp)) {
         item {
             ScreenTitle("Настройки")
             if (glass) Text("Всё для вашего домашнего кинотеатра", color = ApertureMuted, fontSize = 17.sp,
@@ -94,9 +102,9 @@ fun SettingsScreen(nav: Nav) {
 
         item { Section("YummyAnime") {
             Text("Войдите в аккаунт — AnixQ автоматически настроит доступ к каталогу и видео.", color = C.muted)
-            if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) PillButton("Выйти из YummyAnime") { auth { ru.qmods.anixq.tv.data.sources.YummyAccount.logout() } }
-            else PillButton("Войти в YummyAnime", primary = true) { if (!authBusy) dialog = "yummyEmail" }
-            PillButton("Дополнительно") { if (!authBusy) dialog = "yummyAdvanced" }
+            if (ru.qmods.anixq.tv.data.sources.YummyAccount.signedIn) PillButton("Выйти из YummyAnime", modifier = Modifier.testTag("tv-settings-yummy-auth")) { auth { ru.qmods.anixq.tv.data.sources.YummyAccount.logout() } }
+            else PillButton("Войти в YummyAnime", primary = true, modifier = Modifier.testTag("tv-settings-yummy-auth")) { if (!authBusy) dialog = "yummyEmail" }
+            PillButton("Дополнительно", modifier = Modifier.testTag("tv-settings-yummy-advanced")) { if (!authBusy) dialog = "yummyAdvanced" }
             authMessage?.let { Text(it, color = C.muted) }
             if (authBusy) { Text("Подключаем аккаунт…", color = C.muted); PillButton("Отмена") { authJob?.cancel() } }
         } }
@@ -219,8 +227,9 @@ fun SettingsScreen(nav: Nav) {
                     "↓" to "список серий",
                     "Назад" to "скрыть панель, потом выйти",
                     "Долгое OK на «Продолжить»" to "страница тайтла",
-                ).forEach { (k, v) ->
-                    Row(Modifier.padding(vertical = 3.dp)) {
+                ).forEachIndexed { index, (k, v) ->
+                    Row(Modifier.fillMaxWidth().testTag("tv-settings-help-$index")
+                        .settingsInfoFocus().padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Text(k, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(300.dp))
                         Text(v, fontSize = 18.sp, color = C.muted)
                     }
@@ -228,10 +237,16 @@ fun SettingsScreen(nav: Nav) {
             }
         }
 
-        item { Hint("AnixQ TV ${BuildConfig.VERSION_NAME}") }
+        item {
+            Box(Modifier.fillMaxWidth().testTag("tv-settings-bottom").settingsInfoFocus().padding(10.dp)) {
+                Hint("AnixQ TV ${BuildConfig.VERSION_NAME}")
+            }
+        }
     }
     }
-    if (glass) ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() } else page()
+    if (glass) CompositionLocalProvider(LocalSettingsGlass provides true) {
+        ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() }
+    } else page()
 
     if (glass && dialog == "playerConstructor") PlayerConstructorDialog(onClose = { dialog = null })
     if (pairing) PairDialog { pairing = false }
@@ -353,15 +368,44 @@ private fun Step(n: String, text: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsActions(content: @Composable () -> Unit) {
-    if (apertureSystemActive()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    if (apertureSystemActive()) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
     else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+}
+
+/** Use one quiet, translucent panel material for the whole settings list. Large groups
+ * previously crossed the live-sampling size cutoff while their smaller neighbours
+ * did not, causing stark jumps in brightness. Interactive lenses still use live optics. */
+@Composable
+internal fun SettingsGlassPanel(
+    modifier: Modifier = Modifier,
+    radius: Dp = 26.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    TvGlassMaterial(modifier, radius = radius, optical = false, strong = true, clear = true, chrome = false) {
+        Column(Modifier.fillMaxWidth().background(
+            Brush.linearGradient(listOf(Color(0x38536C98), Color(0x225C7FAF), Color(0x25C0A08C))),
+            RoundedCornerShape(radius)), content = content)
+    }
+}
+
+/** Focusable, non-clickable informational rows let a D-pad reach the final settings. */
+@Composable
+private fun Modifier.settingsInfoFocus(): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val duration = if (apertureSystemActive()) apertureMotionMillis() else 0
+    val rim by animateColorAsState(
+        if (focused) ApertureSilver else Color.Transparent,
+        tween(duration), label = "settingsInfoFocus",
+    )
+    return this.onFocusChanged { focused = it.isFocused }
+        .border(1.dp, rim, RoundedCornerShape(12.dp)).focusable()
 }
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     if (!apertureSystemActive()) {
-        Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp)).padding(22.dp)) {
+        Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp)).padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             content()
@@ -377,15 +421,15 @@ private fun Section(title: String, content: @Composable () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                     Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                         modifier = Modifier.width(226.dp).padding(top = 5.dp))
-                    ApertureTextPanel(Modifier.weight(1f)) {
-                        Column(Modifier.padding(20.dp)) { content() }
+                    SettingsGlassPanel(Modifier.weight(1f)) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
                     }
                 }
             } else {
                 Column {
                     Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     Spacer(Modifier.height(12.dp))
-                    ApertureTextPanel { Column(Modifier.padding(18.dp)) { content() } }
+                    SettingsGlassPanel { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } }
                 }
             }
         }

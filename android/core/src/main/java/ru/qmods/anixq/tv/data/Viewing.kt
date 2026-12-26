@@ -112,34 +112,71 @@ object Schedule {
         fun asTitle() = Title(id = -shikiId, slug = "", rusName = title, cover = image, coverThumb = image, shikiId = shikiId, rating = score)
     }
 
+    data class LoadResult(val items: List<Item>, val error: String? = null)
     private var cache: Pair<Long, List<Item>>? = null
+    private val calendarHttp by lazy { Api.http.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build() }
+    private const val CALENDAR_URL = "https://shikimori.io/api/calendar"
 
-    suspend fun load(force: Boolean = false): List<Item> {
-        cache?.let { if (!force && System.currentTimeMillis() - it.first < 30 * 60_000) return it.second }
-        val list = withContext(Dispatchers.IO) {
-            runCatching {
-                val req = Request.Builder().url("https://shikimori.io/api/calendar").header("User-Agent", "AnixQ").build()
-                Api.http.newCall(req).execute().use { r ->
-                    val a = org.json.JSONArray(r.body!!.string())
-                    (0 until a.length()).mapNotNull { i ->
-                        val x = a.getJSONObject(i); val an = x.optJSONObject("anime") ?: return@mapNotNull null
-                        val id = an.int("id") ?: return@mapNotNull null
-                        val at = parseTime(x.str("next_episode_at") ?: return@mapNotNull null) ?: return@mapNotNull null
-                        Item(id, an.str("name") ?: "", an.str("russian"), x.int("next_episode") ?: 0, at,
-                            "https://shikimori.io/system/animes/preview/$id.jpg", an.str("kind"), an.dbl("score"), an.int("episodes"), an.int("episodes_aired"))
-                    }.sortedBy { it.at }
-                }
-            }.getOrDefault(emptyList())
+    suspend fun load(force: Boolean = false): List<Item> = loadResult(force).items
+
+    /** Never confuse an HTTP error with a successful empty calendar. */
+    suspend fun loadResult(force: Boolean = false): LoadResult {
+        cache?.let { if (!force && System.currentTimeMillis() - it.first < 30 * 60_000) return LoadResult(it.second) }
+        return try {
+            val list = fetchCalendar(calendarHttp, CALENDAR_URL)
+            cache = System.currentTimeMillis() to list
+            LoadResult(list)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("AnixQ", "Calendar load failed", e)
+            LoadResult(cache?.second.orEmpty(), e.message?.takeIf { e is CalendarHttpException } ?: "Проверьте подключение к Shikimori")
         }
-        if (list.isNotEmpty()) cache = System.currentTimeMillis() to list
-        return list
     }
 
-    /** "2026-11-10T14:30:00.000+03:00" (no java.time on Android 6). */
-    private fun parseTime(s: String): Long? = runCatching {
-        val fixed = s.replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
-        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", java.util.Locale.US).parse(fixed)?.time
-    }.getOrNull()
+    private class CalendarHttpException(code: Int) : java.io.IOException("Shikimori: HTTP $code")
+
+    internal suspend fun fetchCalendar(client: okhttp3.OkHttpClient, url: String): List<Item> {
+        val req = Request.Builder().url(url).header("User-Agent", "AnixQ").header("Accept", "application/json").build()
+        return client.newCall(req).awaitResult { r ->
+            if (!r.isSuccessful) throw CalendarHttpException(r.code)
+            decodeCalendar(r.body?.string() ?: throw java.io.IOException("Empty calendar body"))
+        }
+    }
+
+    internal fun decodeCalendar(body: String): List<Item> {
+        val a = org.json.JSONArray(body)
+        val items = (0 until a.length()).mapNotNull { i ->
+            val x = a.optJSONObject(i) ?: return@mapNotNull null
+            val an = x.optJSONObject("anime") ?: return@mapNotNull null
+            val id = an.int("id")?.takeIf { it > 0 } ?: return@mapNotNull null
+            val at = parseTime(x.str("next_episode_at") ?: return@mapNotNull null) ?: return@mapNotNull null
+            val image = an.obj("image")?.str("preview") ?: an.obj("image")?.str("original")
+            val poster = when {
+                image == null -> "https://shikimori.io/system/animes/preview/$id.jpg"
+                image.startsWith("/") && !image.startsWith("//") -> "https://shikimori.io$image"
+                image.startsWith("https://") -> image
+                else -> "https://shikimori.io/system/animes/preview/$id.jpg"
+            }
+            Item(id, an.str("name").orEmpty(), an.str("russian"), x.int("next_episode") ?: 0, at,
+                poster, an.str("kind"), an.dbl("score"), an.int("episodes"), an.int("episodes_aired"))
+        }.distinctBy { it.shikiId to it.episode }.sortedBy { it.at }
+        if (a.length() > 0 && items.isEmpty()) throw java.io.IOException("Invalid calendar schema")
+        return items
+    }
+
+    /** ISO-8601 with and without fractional seconds, on Android API 23 too. */
+    private fun parseTime(s: String): Long? {
+        val fixed = s.replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2").replace(Regex("Z$"), "+0000")
+            .replace(Regex("\\.(\\d+)([+-]\\d{4})$")) { m -> "." + m.groupValues[1].padEnd(3, '0').take(3) + m.groupValues[2] }
+        for (pattern in listOf("yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd'T'HH:mm:ssZ")) {
+            val format = java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply { isLenient = false }
+            val position = java.text.ParsePosition(0)
+            val date = format.parse(fixed, position)
+            if (date != null && position.index == fixed.length) return date.time
+        }
+        return null
+    }
 
     /** Titles you follow (watching / planned / history) are marked in the schedule. */
     fun isMine(shikiId: Int): Boolean =

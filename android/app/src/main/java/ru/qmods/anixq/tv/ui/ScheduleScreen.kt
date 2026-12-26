@@ -35,23 +35,33 @@ import java.util.Locale
 fun ScheduleScreen(nav: Nav) {
     var items by remember { mutableStateOf<List<Schedule.Item>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reload) { items = null; items = Schedule.load() }
+    LaunchedEffect(reload) {
+        loading = true
+        loadError = null
+        val result = Schedule.loadResult(force = reload > 0)
+        items = result.items
+        loadError = result.error
+        loading = false
+    }
     val days = items?.groupBy { day(it.at) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = TopBarHeight, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { ScreenTitle("Расписание") }
                 // A fixed focus target also works when the catalogue is loading or empty.
-                PillButton(if (items == null) "Загружаем…" else "Обновить",
-                    modifier = Modifier.memo("schedule", "refresh", initial = true)) { if (items != null) reload++ }
+                PillButton(if (loading) "Загружаем…" else "Обновить",
+                    modifier = Modifier.memo("schedule", "refresh", initial = true)) { if (!loading) { loading = true; reload++ } }
             }
         }
         note?.let { n -> item { Text(n, fontSize = 16.sp, color = C.pink, modifier = Modifier.padding(start = 56.dp)) } }
+        loadError?.let { error -> item { Text(if (items.isNullOrEmpty()) error else "$error · Показано сохранённое расписание", color = C.muted, fontSize = 16.sp, modifier = Modifier.padding(start = 56.dp)) } }
         when {
             items == null -> item { Text("Загружаем…", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(start = 56.dp)) }
-            items!!.isEmpty() -> item { Text("Расписание не загрузилось", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(start = 56.dp)) }
+            items!!.isEmpty() -> item { Text(if (loading) "Загружаем…" else if (loadError == null) "Ближайших серий нет" else "Расписание не загрузилось. Нажмите «Обновить»", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(start = 56.dp)) }
             else -> days!!.forEach { (d, list) ->
                 val sorted = list.sortedWith(compareBy({ !Schedule.isMine(it.shikiId) }, { it.at }))
                 item(key = d) {
@@ -75,10 +85,16 @@ fun ScheduleScreen(nav: Nav) {
 }
 
 private fun day(at: Long): String {
-    val c = Calendar.getInstance().apply { timeInMillis = at; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }
-    val t = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }
-    return when (((c.timeInMillis - t.timeInMillis) / 86_400_000L).toInt()) {
-        0 -> "Сегодня"; 1 -> "Завтра"
+    val c = Calendar.getInstance().apply { timeInMillis = at }
+    val today = Calendar.getInstance()
+    val tomorrow = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+    fun sameDay(a: Calendar, b: Calendar) =
+        a.get(Calendar.ERA) == b.get(Calendar.ERA) &&
+            a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameDay(c, today) -> "Сегодня"
+        sameDay(c, tomorrow) -> "Завтра"
         else -> SimpleDateFormat("EEEE, d MMMM", Locale("ru")).format(Date(at)).replaceFirstChar { it.uppercase() }
     }
 }

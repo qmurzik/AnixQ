@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -35,6 +36,8 @@ import androidx.tv.material3.Surface
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
+
+internal val LocalSettingsGlass = staticCompositionLocalOf { false }
 
 internal val ApertureInk = Color(0xFF080B14)
 internal val ApertureSilver = Color(0xFFB8CFFF)
@@ -146,9 +149,26 @@ internal fun ApertureSystemControl(
             focusedBorder = Border(BorderStroke(2.dp, ApertureSilver), shape = shape),
         )) {
         Box {
+            if (LocalSettingsGlass.current) {
+                // Keep the visual material stable, blending the live lens in or out without
+                // holding a costly sampler for unfocused controls after the fade finishes.
+                val opticalAlpha by animateFloatAsState(
+                    if (focused || selected) 1f else 0f, tween(duration),
+                    label = "settingsOpticalBlend",
+                )
+                if (opticalAlpha < 1f) TvGlassMaterial(
+                    Modifier.matchParentSize().graphicsLayer { alpha = lensAlpha * (1f - opticalAlpha) },
+                    radius = radius, optical = false, clear = true, chrome = true, focused = focused,
+                ) { Box(Modifier.fillMaxSize().background(ApertureLensWash, shape)) }
+                if (opticalAlpha > 0f) TvGlassMaterial(
+                    Modifier.matchParentSize().graphicsLayer { alpha = lensAlpha * opticalAlpha },
+                    radius = radius, optical = true, clear = true, chrome = true, focused = focused,
+                ) { Box(Modifier.fillMaxSize().background(ApertureLensWash, shape)) }
+            } else {
             TvGlassMaterial(Modifier.matchParentSize().graphicsLayer { alpha = lensAlpha },
                 radius = radius, optical = focused || selected, clear = true) {
                 Box(Modifier.fillMaxSize().background(ApertureLensWash, shape))
+            }
             }
             content()
         }

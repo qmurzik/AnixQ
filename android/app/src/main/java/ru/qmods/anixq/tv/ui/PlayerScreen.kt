@@ -94,6 +94,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -877,7 +878,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     fun exit() { m.release(); nav.pop() }
     m.onExit = { exit() }
 
-    BackHandler {
+    fun handlePlayerBack() {
         when {
             dialog != null -> closeOptions()
             panel != Panel.NONE -> closeEpisodes()
@@ -885,6 +886,23 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
             showNext && !m.nextDismissed -> m.nextDismissed = true
             else -> exit()
         }
+    }
+    BackHandler { handlePlayerBack() }
+    // TV buttons and embedded views may consume the first Back before Compose's dispatcher.
+    // Intercept only player chrome; real modal windows and hidden playback keep their usual Back behavior.
+    val remoteBack by rememberUpdatedState<() -> Boolean>({
+        if (m.breakPrompt || m.ratePrompt || (dialog != null && (!glass || dialog == "room" || dialog == "constructor")) ||
+            (dialog == null && panel == Panel.NONE && !controls && !(showNext && !m.nextDismissed))) false
+        else { handlePlayerBack(); true }
+    })
+    val activity = remember(context) {
+        generateSequence<Context>(context) { current -> (current as? android.content.ContextWrapper)?.baseContext?.takeIf { it !== current } }
+            .filterIsInstance<ru.qmods.anixq.tv.MainActivity>().firstOrNull()
+    }
+    DisposableEffect(activity) {
+        val handler: () -> Boolean = { remoteBack() }
+        activity?.playerBackHandler = handler
+        onDispose { if (activity?.playerBackHandler === handler) activity?.playerBackHandler = null }
     }
 
     Box(

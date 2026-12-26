@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -239,4 +240,40 @@ class PanoramaTest {
         rule.onNodeWithText(one).assertDoesNotExist()
     }
 
+
+    @Test fun apertureHomeKeepsEditorialAndActionsVisibleWhileBrowsingShelves() {
+        TvAppearance.select(TvAppearance.Mode.GLASS)
+        TvAppearance.chooseGlassQuality(TvAppearance.GlassQuality.ECONOMY)
+        TvAppearance.chooseMotion(TvAppearance.Motion.OFF)
+        val title = titles[0].copy(rusName = "Очень длинное название истории, которое занимает две строки даже на большом экране")
+        val scene = ApertureScene(title, Detail(title, "Описание истории. ".repeat(20), null, emptyList()))
+        rule.setContent { AnixTheme { CompositionLocalProvider(LocalCrystal provides true) { CinemaTheme {
+            Box(Modifier.fillMaxSize().padding(top = 76.dp)) {
+                ApertureHomeLayout(
+                    hero = { primary -> ApertureHero(scene, Nav(), primary, hasMore = true, onNext = {}) },
+                    shelves = { layout -> LazyColumn(layout.testTag("aperture-test-shelves")) {
+                        items(8) { i -> PButton("Полка $i", modifier = Modifier.height(110.dp).testTag("aperture-test-row-$i")) {} }
+                    } }
+                )
+            }
+        } } } }
+        settleInitialFocus()
+        val primary = rule.onNodeWithTag("aperture-hero-primary")
+        primary.assertIsFocused()
+        primary.assertHeightIsAtLeast(40.dp)
+        rule.onNodeWithText("Смотреть").assertIsDisplayed()
+        primary.performKeyInput { pressKey(Key.DirectionDown) }
+        rule.onNodeWithTag("aperture-test-row-0").assertIsFocused()
+        rule.onNodeWithTag("aperture-test-shelves").performScrollToIndex(4)
+        rule.onNodeWithTag("aperture-test-row-4").assertIsDisplayed()
+        primary.assertIsDisplayed()
+        primary.assertHeightIsAtLeast(40.dp)
+        rule.onNodeWithText(title.title).assertIsDisplayed()
+        rule.onNodeWithText("Смотреть").assertIsDisplayed()
+        rule.onNodeWithTag("aperture-test-shelves").performScrollToIndex(0)
+        rule.onNodeWithTag("aperture-test-row-0").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.onNodeWithTag("aperture-test-row-0").assertIsFocused()
+        rule.onNodeWithTag("aperture-test-row-0").performKeyInput { pressKey(Key.DirectionUp) }
+        primary.assertIsFocused()
+    }
 }

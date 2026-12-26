@@ -48,21 +48,39 @@ internal object CatalogState {
     var more = true
     var genres: List<Pair<Int, String>> = emptyList()
 
-    fun useDefault(source: String) {
-        query = CatalogQuery(source = source)
+    fun resetPages() {
         items.clear()
         page = 0
         more = true
+    }
+
+    fun useDefault(source: String) {
+        query = CatalogQuery(source = source)
+        resetPages()
         genres = emptyList()
         Focus.reset("catalog")
     }
 
     /** Open the catalog already filtered (e.g. a genre tile on the home screen). */
     fun openWith(nav: Nav, q: CatalogQuery) {
-        query = q; items.clear(); page = 0; more = true
+        query = q; resetPages()
         Focus.reset("catalog")
         nav.tab = Tab.CATALOG
     }
+}
+
+internal fun tvCatalogErrorMessage(error: Exception): String = when (error) {
+    is ru.qmods.anixq.tv.data.sources.SourceHttp.HttpError -> when (error.status) {
+        401 -> "Сервис требует входа или обновления токена"
+        403 -> "Источник ограничил доступ (403)"
+        429 -> "Источник временно ограничил запросы (429)"
+        in 500..599 -> "Сервис временно недоступен (HTTP ${error.status})"
+        else -> error.message ?: "Ошибка загрузки"
+    }
+    is java.net.UnknownHostException, is java.net.ConnectException -> "Нет соединения с источником"
+    is java.net.SocketTimeoutException -> "Источник не ответил вовремя"
+    is org.json.JSONException -> "Источник вернул неожиданный формат ответа"
+    else -> error.message ?: "Ошибка загрузки"
 }
 
 @Composable
@@ -77,8 +95,8 @@ fun CatalogScreen(nav: Nav) {
 
     var generation by remember { mutableStateOf(0) }
     fun loadMore(reset: Boolean = false) {
-        if (reset) { generation++; job?.cancel(); CatalogState.items.clear(); CatalogState.page = 0; CatalogState.more = true; Focus.reset("catalog") }
-        if (!CatalogState.more || (loading && !reset)) return
+        if (reset) { generation++; job?.cancel(); CatalogState.resetPages(); error = null; Focus.reset("catalog") }
+        if (!CatalogState.more || (loading && !reset) || error != null) return
         val requestGeneration = generation
         val requestedQuery = query
         val requestedPage = CatalogState.page + 1
@@ -93,7 +111,7 @@ fun CatalogScreen(nav: Nav) {
                 CatalogState.more = more && list.isNotEmpty()
                 error = null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { if (requestGeneration == generation) error = e.message ?: "Ошибка" }
+            catch (e: Exception) { if (requestGeneration == generation) error = tvCatalogErrorMessage(e) }
             finally { if (requestGeneration == generation) loading = false }
         }
     }
@@ -139,9 +157,9 @@ fun CatalogScreen(nav: Nav) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "foot") {
             Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
                 when {
-                    error != null -> PillButton("$error · Повторить") { error = null; loadMore() }
+                    error != null -> PillButton("$error · Повторить") { error = null; loadMore(reset = CatalogState.items.isEmpty()) }
                     loading -> Text("Загрузка…", color = C.muted, fontSize = 16.sp)
-                    CatalogState.items.isEmpty() -> Text("Ничего не найдено", color = C.muted, fontSize = 16.sp)
+                    CatalogState.items.isEmpty() -> PillButton("Нет тайтлов · Повторить") { loadMore(reset = true) }
                 }
             }
         }

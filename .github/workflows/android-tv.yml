@@ -122,7 +122,7 @@ jobs:
         working-directory: android
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
-        run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.TvGlassPolicyTest' --tests 'ru.qmods.anixq.tv.focus.GlassPlayerLayoutTest'
+        run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.TvGlassPolicyTest' --tests 'ru.qmods.anixq.tv.focus.GlassPlayerLayoutTest' --tests 'ru.qmods.anixq.tv.focus.SettingsNavigationTest'
       - name: Playback recovery regression tests
         working-directory: android
         run: gradle --no-daemon :core:testDebugUnitTest

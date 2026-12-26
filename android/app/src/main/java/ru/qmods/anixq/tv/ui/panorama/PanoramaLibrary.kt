@@ -104,12 +104,21 @@ fun PanoramaLibrary(nav: Nav) {
 @Composable
 fun PanoramaSchedule(nav: Nav) {
     var schedule by remember { mutableStateOf<List<Schedule.Item>?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf<String?>(null) }
     var selectedDay by rememberSaveable { mutableIntStateOf(-1) }
     var retry by remember { mutableIntStateOf(0) }
     var opening by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(retry) { schedule = try { Schedule.load(force = retry > 0) } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() } }
+    LaunchedEffect(retry) {
+        loading = true
+        loadError = null
+        val result = Schedule.loadResult(force = retry > 0)
+        schedule = result.items
+        loadError = result.error
+        loading = false
+    }
     val groups = remember(schedule) { schedule.orEmpty().groupBy { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(it.at)) }.toSortedMap().values.toList() }
     LaunchedEffect(groups) {
         if (groups.isNotEmpty() && selectedDay !in groups.indices) {
@@ -120,9 +129,9 @@ fun PanoramaSchedule(nav: Nav) {
     val day = groups.getOrNull(selectedDay) ?: groups.firstOrNull().orEmpty()
     val aperture = LocalCrystal.current
     val refreshControl: @Composable () -> Unit = {
-        PButton(if (schedule == null) "Загружаем…" else "Обновить", Icons.Rounded.Refresh,
+        PButton(if (loading) "Загружаем…" else "Обновить", Icons.Rounded.Refresh,
             modifier = Modifier.memo("panorama:schedule", "refresh", initial = true)) {
-            if (schedule != null) { schedule = null; retry++ }
+            if (!loading) { loading = true; retry++ }
         }
     }
     var featured by remember(selectedDay) { mutableStateOf<Title?>(null) }
@@ -145,8 +154,9 @@ fun PanoramaSchedule(nav: Nav) {
             }
         }
         note?.let { Text(it, color = P.accent, fontSize = 13.sp, modifier = Modifier.padding(start = if (aperture) 48.dp else 38.dp, bottom = 12.dp)) }
-        if (schedule == null) PMessage("Загружаем расписание", "Проверяем ближайшие выпуски…")
-        else if (groups.isEmpty()) PMessage("Пока нет расписания", "Сервис не вернул ближайшие выпуски.", "Обновить") { schedule = null; retry++ }
+        if (loadError != null && groups.isNotEmpty()) Text("${loadError} · Показано сохранённое расписание", color = P.muted, fontSize = 14.sp, modifier = Modifier.padding(start = if (aperture) 48.dp else 38.dp, bottom = 10.dp))
+        if (loading && groups.isEmpty()) PMessage("Загружаем расписание", "Проверяем ближайшие выпуски…")
+        else if (groups.isEmpty()) PMessage(if (loadError == null) "Пока нет расписания" else "Расписание не загрузилось", loadError ?: "Сервис не вернул ближайшие выпуски.", "Обновить") { if (!loading) { loading = true; retry++ } }
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = if (aperture) 48.dp else 38.dp, end = if (aperture) 48.dp else 38.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(if (aperture) 14.dp else 10.dp)) {
             items(day.sortedWith(compareBy({ !Schedule.isMine(it.shikiId) }, { it.at })), key = { "${it.shikiId}/${it.episode}" }) { item ->
                 PSurface(onClick = {

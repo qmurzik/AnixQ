@@ -21,6 +21,16 @@ import ru.qmods.anixq.tv.ui.Tab
 import ru.qmods.anixq.tv.data.Title
 
 class MainActivity : ComponentActivity() {
+    internal var playerBackHandler: (() -> Boolean)? = null
+    private val playerBackPress = PlayerBackPress()
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+            (event.action == android.view.KeyEvent.ACTION_DOWN || event.action == android.view.KeyEvent.ACTION_UP) &&
+            playerBackPress.dispatch(event.downTime, event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount) { playerBackHandler?.invoke() == true }) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Updater.versionCode = BuildConfig.VERSION_CODE
@@ -109,5 +119,18 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Sync.flush()
+    }
+}
+
+/** Keep one physical remote Back press together even when its target changes focus. */
+internal class PlayerBackPress {
+    private var consumedDownTime: Long? = null
+    fun dispatch(downTime: Long, down: Boolean, repeats: Int, handle: () -> Boolean): Boolean {
+        if (!down) return (consumedDownTime == downTime).also { consumedDownTime = null }
+        if (consumedDownTime == downTime) return true
+        consumedDownTime = null
+        if (repeats != 0 || !handle()) return false
+        consumedDownTime = downTime
+        return true
     }
 }

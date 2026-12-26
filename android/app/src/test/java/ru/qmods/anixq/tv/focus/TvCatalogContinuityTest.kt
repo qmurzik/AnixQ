@@ -34,6 +34,38 @@ import ru.qmods.anixq.tv.ui.*
 class TvCatalogContinuityTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun emptyCatalogCanRestartPaginationWithoutChangingSource() {
+        val oldQuery = CatalogState.query
+        val oldItems = CatalogState.items.toList()
+        val oldPage = CatalogState.page
+        val oldMore = CatalogState.more
+        try {
+            CatalogState.query = ru.qmods.anixq.tv.data.CatalogQuery(source = "shiki")
+            CatalogState.items.clear()
+            CatalogState.page = 1
+            CatalogState.more = false
+            CatalogState.resetPages()
+            assertEquals("shiki", CatalogState.query.source)
+            assertEquals(0, CatalogState.page)
+            assertTrue(CatalogState.more)
+            assertTrue(CatalogState.items.isEmpty())
+        } finally {
+            CatalogState.query = oldQuery
+            CatalogState.items.clear()
+            CatalogState.items.addAll(oldItems)
+            CatalogState.page = oldPage
+            CatalogState.more = oldMore
+        }
+    }
+
+    @Test fun catalogErrorsDistinguishCredentialsFromNetworkAndServiceFailures() {
+        assertTrue(tvCatalogErrorMessage(ru.qmods.anixq.tv.data.sources.SourceHttp.HttpError(401)).contains("входа"))
+        assertTrue(tvCatalogErrorMessage(ru.qmods.anixq.tv.data.sources.SourceHttp.HttpError(403)).contains("403"))
+        assertTrue(tvCatalogErrorMessage(java.net.UnknownHostException()).contains("соединения"))
+        assertFalse(tvCatalogErrorMessage(java.net.SocketTimeoutException()).contains("вход"))
+        assertTrue(tvCatalogErrorMessage(org.json.JSONException("bad payload")).contains("формат"))
+    }
+
     private val animeLib = Title(95, "95--ice", rusName = "Ледяная стена 2", shikiId = 64534, year = 2026)
     private val shiki = Title(SourceIds.shikiTitle(64534), "shiki:64534", shikiId = 64534, malId = 64534, year = 2026)
 

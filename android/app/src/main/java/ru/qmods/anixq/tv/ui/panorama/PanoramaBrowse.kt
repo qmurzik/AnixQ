@@ -49,7 +49,7 @@ fun PanoramaCatalog(nav: Nav) {
     val aperture = LocalCrystal.current
     var featured by remember { mutableStateOf<Title?>(null) }
     fun load(reset: Boolean = false) {
-        if (reset) { generation++; job?.cancel(); CatalogState.items.clear(); CatalogState.page = 0; CatalogState.more = true; error = null }
+        if (reset) { generation++; job?.cancel(); CatalogState.resetPages(); error = null }
         if ((!reset && loading) || !CatalogState.more || error != null) return
         val requested = query
         val number = CatalogState.page + 1
@@ -64,12 +64,12 @@ fun PanoramaCatalog(nav: Nav) {
                     CatalogState.page = number; CatalogState.more = more && items.isNotEmpty()
                 }
             } catch(e: CancellationException) { throw e }
-            catch(e: Exception) { if (revision == generation) error = e.message ?: "Ошибка загрузки" }
+            catch(e: Exception) { if (revision == generation) error = tvCatalogErrorMessage(e) }
             finally { if (revision == generation) loading = false }
         }
     }
     fun apply(value: CatalogQuery) { query = value; CatalogState.query = value; featured = null; load(true); scope.launch { grid.scrollToItem(0) } }
-    LaunchedEffect(Unit) { if (CatalogState.items.isEmpty()) load() }
+    LaunchedEffect(Unit) { if (CatalogState.items.isEmpty()) load(true) }
     LaunchedEffect(query.source) { genres = try { Api.genres(query.source) } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() } }
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect {
@@ -119,9 +119,9 @@ fun PanoramaCatalog(nav: Nav) {
         }
         item(span = { GridItemSpan(maxLineSpan) }, key = "state") {
             when {
-                error != null -> PMessage("Каталог недоступен", error!!, "Повторить") { error = null; load() }
+                error != null -> PMessage("Каталог недоступен", error!!, "Повторить") { error = null; load(CatalogState.items.isEmpty()) }
                 loading -> Text("Загружаем…", color = P.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 22.dp))
-                CatalogState.items.isEmpty() -> PMessage("Ничего не нашлось", "Попробуйте другой жанр или сбросьте фильтры.", "Сбросить фильтры") { apply(CatalogQuery(source = query.source)) }
+                CatalogState.items.isEmpty() -> PMessage("Ничего не нашлось", if (query == CatalogQuery(source = query.source)) "Источник не вернул тайтлы. Можно повторить запрос." else "Попробуйте другой жанр или сбросьте фильтры.", if (query == CatalogQuery(source = query.source)) "Повторить" else "Сбросить фильтры") { apply(CatalogQuery(source = query.source)) }
             }
         }
     }

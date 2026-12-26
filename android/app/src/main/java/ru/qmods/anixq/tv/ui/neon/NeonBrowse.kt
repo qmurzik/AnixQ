@@ -75,7 +75,7 @@ fun NeonCatalog(nav: Nav) {
     var generation by remember { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
     fun load(reset: Boolean = false) {
-        if (reset) { generation++; job?.cancel(); CatalogState.items.clear(); CatalogState.page = 0; CatalogState.more = true; error = null }
+        if (reset) { generation++; job?.cancel(); CatalogState.resetPages(); error = null }
         if ((!reset && loading) || !CatalogState.more || error != null) return
         val requested = query; val number = CatalogState.page + 1; val revision = generation
         loading = true
@@ -86,12 +86,12 @@ fun NeonCatalog(nav: Nav) {
                     val seen = CatalogState.items.map { it.id }.toHashSet()
                     CatalogState.items.addAll(items.filter { seen.add(it.id) }); CatalogState.page = number; CatalogState.more = more && items.isNotEmpty()
                 }
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { if (revision == generation) error = e.message ?: "Ошибка загрузки" }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { if (revision == generation) error = tvCatalogErrorMessage(e) }
             finally { if (revision == generation) loading = false }
         }
     }
     fun apply(v: CatalogQuery) { query = v; CatalogState.query = v; load(true); scope.launch { grid.scrollToItem(0) } }
-    LaunchedEffect(Unit) { if (CatalogState.items.isEmpty()) load() }
+    LaunchedEffect(Unit) { if (CatalogState.items.isEmpty()) load(true) }
     LaunchedEffect(query.source) { genres = try { Api.genres(query.source) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } }
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { if (it >= grid.layoutInfo.totalItemsCount - 12 && CatalogState.items.isNotEmpty()) load() }
@@ -117,9 +117,9 @@ fun NeonCatalog(nav: Nav) {
         items(CatalogState.items, key = { it.id }) { t -> NPoster(t, { nav.open(t) }, Modifier.memo("neon:catalog", "title/${t.id}"), width = null, color = N.cyan, onFocus = { NeonSky.tint = N.cyan }) }
         item(span = { GridItemSpan(maxLineSpan) }, key = "state") {
             when {
-                error != null -> NMessage("Рынок закрыт", error!!, "Повторить") { error = null; load() }
+                error != null -> NMessage("Рынок закрыт", error!!, "Повторить") { error = null; load(CatalogState.items.isEmpty()) }
                 loading -> Glow("Загружаем…", N.cyan, 14.sp, Modifier.padding(vertical = 20.dp), glow = .5f)
-                CatalogState.items.isEmpty() -> NMessage("Ничего не нашлось", "Попробуйте другой жанр или сбросьте фильтры.", "Сбросить") { apply(CatalogQuery(source = query.source)) }
+                CatalogState.items.isEmpty() -> NMessage("Ничего не нашлось", if (query == CatalogQuery(source = query.source)) "Источник не вернул тайтлы. Можно повторить запрос." else "Попробуйте другой жанр или сбросьте фильтры.", if (query == CatalogQuery(source = query.source)) "Повторить" else "Сбросить") { apply(CatalogQuery(source = query.source)) }
             }
         }
     }
@@ -274,12 +274,21 @@ fun NeonLibrary(nav: Nav) {
 @Composable
 fun NeonSchedule(nav: Nav) {
     var schedule by remember { mutableStateOf<List<Schedule.Item>?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf<String?>(null) }
     var day by rememberSaveable { mutableIntStateOf(-1) }
     var retry by remember { mutableIntStateOf(0) }
     var opening by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(retry) { schedule = try { Schedule.load(force = retry > 0) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } }
+    LaunchedEffect(retry) {
+        loading = true
+        loadError = null
+        val result = Schedule.loadResult(force = retry > 0)
+        schedule = result.items
+        loadError = result.error
+        loading = false
+    }
     val groups = remember(schedule) { schedule.orEmpty().groupBy { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(it.at)) }.toSortedMap().values.toList() }
     LaunchedEffect(groups) {
         if (groups.isNotEmpty() && day !in groups.indices) {
@@ -292,8 +301,8 @@ fun NeonSchedule(nav: Nav) {
     val mono = FontFamily.Monospace
     Column(Modifier.fillMaxSize().padding(start = 44.dp, end = 30.dp).testTag("neon-schedule")) {
         Heading("駅", "Отправления", "Новые серии · время вашего ТВ", board) {
-            NButton(if (schedule == null) "Загружаем…" else "Обновить", Icons.Rounded.Refresh, board, modifier = Modifier.memo("neon:schedule", "refresh", initial = true)) {
-                if (schedule != null) { schedule = null; retry++ }
+            NButton(if (loading) "Загружаем…" else "Обновить", Icons.Rounded.Refresh, board, modifier = Modifier.memo("neon:schedule", "refresh", initial = true)) {
+                if (!loading) { loading = true; retry++ }
             }
         }
         if (groups.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -303,6 +312,7 @@ fun NeonSchedule(nav: Nav) {
             }
         }
         note?.let { Glow(it, N.pink, 13.sp, Modifier.padding(bottom = 10.dp), glow = .5f) }
+        if (loadError != null && groups.isNotEmpty()) Text("${loadError} · Показано сохранённое расписание", color = N.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
         // Header of the board.
         Row(Modifier.fillMaxWidth().background(Color(0xFF0B0805), RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)).padding(horizontal = 18.dp, vertical = 10.dp)) {
             listOf("ВРЕМЯ" to 100.dp, "НАЗНАЧЕНИЕ" to null, "СЕРИЯ" to 90.dp, "СТАТУС" to 150.dp).forEach { (h, w) ->
@@ -310,8 +320,8 @@ fun NeonSchedule(nav: Nav) {
             }
         }
         when {
-            schedule == null -> NMessage("Табло обновляется", "Получаем ближайшие отправления…")
-            groups.isEmpty() -> NMessage("Табло пустое", "Сервис не вернул ближайшие выпуски.", "Обновить") { schedule = null; retry++ }
+            loading && groups.isEmpty() -> NMessage("Табло обновляется", "Получаем ближайшие отправления…")
+            groups.isEmpty() -> NMessage(if (loadError == null) "Табло пустое" else "Расписание не загрузилось", loadError ?: "Сервис не вернул ближайшие выпуски.", "Обновить") { if (!loading) { loading = true; retry++ } }
             else -> LazyColumn(Modifier.fillMaxSize().background(Color(0xFF0B0805)), contentPadding = PaddingValues(bottom = 30.dp)) {
                 itemsIndexed(rows, key = { _, it -> "${it.shikiId}/${it.episode}" }) { i, item ->
                     // Each row flips in after the previous one.

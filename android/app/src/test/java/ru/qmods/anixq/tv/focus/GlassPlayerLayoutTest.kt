@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.qmods.anixq.tv.PlayerBackPress
 import ru.qmods.anixq.tv.ui.Choice
 import ru.qmods.anixq.tv.ui.GlassPlayerUtility
 import ru.qmods.anixq.tv.ui.glassPlayerPanelWidth
@@ -16,6 +17,22 @@ import ru.qmods.anixq.tv.ui.TvAppearance
 import ru.qmods.anixq.tv.ui.PlayerToolbarLayout
 
 class GlassPlayerLayoutTest {
+    @Test fun remoteBackConsumesOneWholePressBeforeFocusCanChange() {
+        val press = PlayerBackPress()
+        var stage = 2
+        val close = { if (stage == 0) false else { stage--; true } }
+        assertTrue(press.dispatch(100L, true, 0, close))
+        assertEquals(1, stage)
+        assertTrue(press.dispatch(100L, true, 1, close))
+        assertTrue(press.dispatch(100L, false, 0, close))
+        assertEquals(1, stage)
+        assertTrue(press.dispatch(200L, true, 0, close))
+        assertTrue(press.dispatch(200L, false, 0, close))
+        assertEquals(0, stage)
+        assertFalse(press.dispatch(300L, true, 0, close))
+        assertFalse(press.dispatch(300L, false, 0, close))
+    }
+
     @Test fun essentialsRemainReachableWhenOptionalControlsAreAbsent() {
         assertEquals(listOf(GlassPlayerUtility.EPISODES, GlassPlayerUtility.QUALITY, GlassPlayerUtility.MORE),
             glassPlayerUtilities(false, false, false, false, false))

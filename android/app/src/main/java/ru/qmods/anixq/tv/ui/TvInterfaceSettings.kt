@@ -83,12 +83,12 @@ fun TvInterfaceSettings() {
 /** Four visual choices and an always reachable quality/motion control row. */
 @Composable
 private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAppearance.GlassQuality, textSize: TvAppearance.TextSize) {
-    Column(Modifier.fillMaxWidth().testTag("tv-interface-settings"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("tv-interface-settings"), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Интерфейс телевизора", fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
         Text("Выбирайте оформление. Библиотека и плеер остаются прежними.", fontSize = 17.sp, color = ApertureMuted)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 730.dp) 4 else 2
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 TvAppearance.Mode.entries.chunked(columns).forEach { group ->
                     Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
                         group.forEach { item ->
@@ -115,8 +115,8 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                 }
             }
         }
-        ApertureTextPanel {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingsGlassPanel {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("Размер текста", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text("Для чтения с дивана. Применяется сразу во всём Aperture, включая плеер.",
                     fontSize = 16.sp, color = ApertureMuted)
@@ -140,7 +140,7 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                 Text("Пример · Продолжить просмотр", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White)
             }
         }
-        ApertureTextPanel {
+        SettingsGlassPanel {
         Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Анимации", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -153,8 +153,8 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
             }
         }
         }
-        ApertureTextPanel {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        SettingsGlassPanel {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Качество стекла", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvAppearance.GlassQuality.entries.forEach { candidate ->

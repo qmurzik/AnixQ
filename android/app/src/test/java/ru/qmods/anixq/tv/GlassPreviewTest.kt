@@ -171,6 +171,59 @@ class GlassPreviewTest {
         capture("15-ambient-next")
     }
 
+    @Test fun ambientPresets() {
+        TvAppearance.chooseAmbientStyle(TvAppearance.AmbientStyle.CINEMA)
+        TvAppearance.chooseAmbientInterval(TvAppearance.AmbientInterval.NORMAL)
+        TvAppearance.init(context)
+        assertEquals(TvAppearance.AmbientInterval.NORMAL, TvAppearance.ambientInterval.value)
+        rule.setContent { AnixTheme { CompositionLocalProvider(LocalCrystal provides true) {
+            CinemaTheme { FavouritesSaver() }
+        } } }
+        rule.onNodeWithTag("tv-ambient-style-CINEMA").assertExists()
+        capture("16-ambient-cinema")
+        rule.runOnIdle { TvAppearance.chooseAmbientStyle(TvAppearance.AmbientStyle.GALLERY) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("tv-ambient-style-GALLERY").assertExists()
+        rule.onNodeWithTag("tv-ambient-floating-art").assertExists()
+        capture("17-ambient-gallery")
+        rule.runOnIdle { TvAppearance.chooseAmbientStyle(TvAppearance.AmbientStyle.CLOCK) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("tv-ambient-style-CLOCK").assertExists()
+        rule.onNodeWithTag("tv-ambient-clock").assertExists()
+        capture("18-ambient-clock")
+        TvAppearance.init(context)
+        assertEquals(TvAppearance.AmbientStyle.CLOCK, TvAppearance.ambientStyle.value)
+    }
+
+    @Test fun ambientGalleryMotion() {
+        TvAppearance.chooseGlassQuality(TvAppearance.GlassQuality.AUTO)
+        TvAppearance.chooseAmbientStyle(TvAppearance.AmbientStyle.GALLERY)
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.setContent { AnixTheme { CompositionLocalProvider(LocalCrystal provides true) {
+                CinemaTheme { FavouritesSaver() }
+            } } }
+            rule.mainClock.advanceTimeBy(300)
+            rule.onNodeWithTag("tv-ambient-floating-art").assertExists()
+            repeat(10) { frame ->
+                rule.mainClock.advanceTimeBy(160)
+                capture("motion-ambient-%02d".format(frame))
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun ambientSettings() {
+        rule.setContent { AnixTheme { CompositionLocalProvider(LocalCrystal provides true) {
+            CinemaTheme { AmbientPresetSettings() }
+        } } }
+        rule.onNodeWithTag("tv-ambient-settings").assertExists()
+        rule.onNodeWithTag("tv-ambient-preset-GALLERY").assertExists()
+        rule.onNodeWithTag("tv-ambient-interval-LONG").assertExists()
+        capture("19-ambient-settings")
+    }
+
     @Test fun title() {
         val nav = Nav().apply { picking = false; open(hero) }
         val data = TvTitleData(hero).apply { loading = false; similar = titles }

@@ -6,6 +6,12 @@ import android.graphics.BitmapFactory
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,9 +84,11 @@ internal fun FavouritesSaver() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mode by TvAppearance.mode.collectAsState()
     val glass = mode == TvAppearance.Mode.GLASS
+    val style by TvAppearance.ambientStyle.collectAsState()
+    val interval by TvAppearance.ambientInterval.collectAsState()
     val gentleMotion = !glass || glassAmbientMotion()
-    LaunchedEffect(glass, slides.size) {
-        if (slides.size > 1) while (true) { delay(12_000L); i += 1 }
+    LaunchedEffect(glass, slides.size, interval) {
+        if (slides.size > 1) while (true) { delay(if (glass) interval.seconds * 1000L else 12_000L); i += 1 }
     }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000L - now % 60_000L) } }
     val slide = slides.getOrNull(if (slides.isEmpty()) 0 else i % slides.size)
@@ -89,11 +97,11 @@ internal fun FavouritesSaver() {
             when (cur) {
                 is Slide.Frame -> {
                     val bmp by produceState<Bitmap?>(null, cur.file) { value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(cur.file.path) }.getOrNull() } }
-                    bmp?.let { KenBurns(allowed = gentleMotion, ambient = glass) { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                    bmp?.let { KenBurns(allowed = gentleMotion && (!glass || style == TvAppearance.AmbientStyle.CINEMA), ambient = glass, durationMs = if (glass) interval.seconds * 1000 + 2000 else 14_000) { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
                 }
                 is Slide.Art -> {
                     val art by produceState<String?>(cur.title.poster, cur.title.slug) { value = (TitleCache.detail[cur.title.slug] ?: Spotlight.cached(cur.title.slug) ?: runCatching { Spotlight.get(cur.title.slug) }.getOrNull())?.background ?: cur.title.poster }
-                    KenBurns(allowed = gentleMotion, ambient = glass) { Cover(art, Modifier.fillMaxSize()) }
+                    KenBurns(allowed = gentleMotion && (!glass || style == TvAppearance.AmbientStyle.CINEMA), ambient = glass, durationMs = if (glass) interval.seconds * 1000 + 2000 else 14_000) { Cover(art, Modifier.fillMaxSize()) }
                 }
                 null -> Box(Modifier.fillMaxSize())
             }
@@ -103,9 +111,16 @@ internal fun FavouritesSaver() {
         // Static artwork only: the optical plane never contains a TextureView or decoded video.
         TvGlassBackdrop(Modifier.fillMaxSize().testTag("tv-ambient-gallery").background(Color(0xFF080B14)), active = true,
             content = {
-                Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
+                Box(Modifier.fillMaxSize().testTag("tv-ambient-style-${style.name}").background(Brush.linearGradient(listOf(
                     Color(0xFF101A31), Color(0xFF233653), Color(0xFF080B14)))))
-                artwork()
+                when (style) {
+                    TvAppearance.AmbientStyle.CINEMA -> artwork()
+                    TvAppearance.AmbientStyle.GALLERY -> FloatingAmbientGallery(gentleMotion, artwork)
+                    TvAppearance.AmbientStyle.CLOCK -> {
+                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = .44f }) { artwork() }
+                        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xD9080B14), Color.Transparent))))
+                    }
+                }
             },
             overlay = {
                 val caption = when (slide) {
@@ -113,7 +128,7 @@ internal fun FavouritesSaver() {
                     is Slide.Art -> AmbientCaption("Галерея AnixQ", slide.title.title, slide.title.meta)
                     null -> AmbientCaption("AnixQ", "Время отдыха", "Добавьте любимые тайтлы или сохраните кадр в заставку")
                 }
-                GlassAmbientOverlay(now, caption, optical = true)
+                GlassAmbientOverlay(now, caption, optical = true, style = style)
             })
     } else {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -148,7 +163,8 @@ internal fun glassAmbientMotion(): Boolean {
 /** Quiet, readable glanceable information, leaving the center of the artwork untouched.
  * The surrounding App consumes wake keys as before: no focusable children are introduced. */
 @Composable
-internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: Boolean = false) {
+internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: Boolean = false,
+    style: TvAppearance.AmbientStyle = TvAppearance.AmbientStyle.CINEMA) {
     val animate = glassAmbientMotion()
     val pearl = Color(0xFFF9F5F0)
     val silver = Color(0xFFB8CFFF)
@@ -159,15 +175,25 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .14f), .22f to Color.Transparent,
             .52f to Color.Transparent, .82f to Color.Black.copy(alpha = .36f), 1f to Color.Black.copy(alpha = .64f))))
+        if (style == TvAppearance.AmbientStyle.CLOCK) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(clock, fontSize = 122.sp, lineHeight = 130.sp, fontWeight = FontWeight.Light, color = pearl,
+                    style = TextStyle(shadow = shadow), modifier = Modifier.testTag("tv-ambient-clock"))
+                Text(date.replaceFirstChar { it.uppercase() }, fontSize = 24.sp, color = pearl.copy(alpha = .92f), style = TextStyle(shadow = shadow))
+            }
+        }
         // Only the lower corners are shaded, not the entire picture.
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 54.dp, vertical = 42.dp),
             horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(clock, fontSize = 100.sp, lineHeight = 106.sp, fontWeight = FontWeight.Light,
-                    color = pearl, style = TextStyle(shadow = shadow), modifier = Modifier.testTag("tv-ambient-clock"))
-                Text(date.replaceFirstChar { it.uppercase() }, fontSize = 23.sp, color = pearl.copy(alpha = .96f),
-                    style = TextStyle(shadow = shadow))
-                Spacer(Modifier.height(17.dp))
+                if (style != TvAppearance.AmbientStyle.CLOCK) {
+                    Text(clock, fontSize = if (style == TvAppearance.AmbientStyle.GALLERY) 64.sp else 100.sp,
+                        lineHeight = if (style == TvAppearance.AmbientStyle.GALLERY) 70.sp else 106.sp, fontWeight = FontWeight.Light,
+                        color = pearl, style = TextStyle(shadow = shadow), modifier = Modifier.testTag("tv-ambient-clock"))
+                    Text(date.replaceFirstChar { it.uppercase() }, fontSize = if (style == TvAppearance.AmbientStyle.GALLERY) 19.sp else 23.sp, color = pearl.copy(alpha = .96f),
+                        style = TextStyle(shadow = shadow))
+                    Spacer(Modifier.height(17.dp))
+                }
                 Text("Любая кнопка — вернуться", fontSize = 13.sp, color = pearl.copy(alpha = .78f),
                     style = TextStyle(shadow = shadow))
             }
@@ -191,12 +217,48 @@ internal fun GlassAmbientOverlay(now: Long, caption: AmbientCaption?, optical: B
     }
 }
 
+/** Lightweight original gallery light animation: a few slowly moving highlights, not video. */
+@Composable
+private fun FloatingAmbientGallery(animate: Boolean, artwork: @Composable () -> Unit) {
+    val progress: State<Float> = if (animate) {
+        rememberInfiniteTransition(label = "ambientGalleryLight").animateFloat(
+            initialValue = 0f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "galleryDrift")
+    } else rememberUpdatedState(.5f)
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("tv-ambient-floating-art")) {
+        val frameWidth = maxWidth * .72f
+        val frameHeight = maxHeight * .67f
+        Canvas(Modifier.fillMaxSize()) {
+            val p = progress.value
+            val center = Offset(size.width * (.45f + p * .10f), size.height * .45f)
+            drawCircle(Brush.radialGradient(listOf(Color(0x554C70B1), Color.Transparent), center = center,
+                radius = size.width * .42f), radius = size.width * .42f, center = center)
+            if (animate) repeat(14) { i ->
+                val x = ((i * 43 % 100) / 100f * .96f + .02f) * size.width
+                val y = ((i * 17 % 100) / 100f * .68f + .10f + p * .035f) * size.height
+                drawCircle(Color(0xFFB8CFFF).copy(alpha = .10f + (i % 3) * .04f),
+                    radius = (1 + i % 2).dp.toPx(), center = Offset(x, y))
+            }
+        }
+        Box(Modifier.align(Alignment.TopCenter).padding(top = maxHeight * .055f)
+            .width(frameWidth).height(frameHeight)
+            .graphicsLayer { if (animate) translationY = (progress.value - .5f) * 7.dp.toPx() }
+            .clip(RoundedCornerShape(24.dp)).background(Color(0xFF142039))
+            .border(1.dp, Color(0xFFB8CFFF).copy(alpha = .38f), RoundedCornerShape(24.dp))) { artwork() }
+        // Reflected glow below the artwork, without duplicating/decoding the picture.
+        Box(Modifier.align(Alignment.TopCenter).padding(top = maxHeight * .75f)
+            .width(frameWidth * .83f).height(maxHeight * .065f)
+            .background(Brush.radialGradient(listOf(Color(0x55476A9F), Color.Transparent)), RoundedCornerShape(50)))
+    }
+}
+
 /** Slow zoom and drift across the picture, a new direction each time. */
 @Composable
-private fun KenBurns(allowed: Boolean = true, ambient: Boolean = false, content: @Composable () -> Unit) {
+private fun KenBurns(allowed: Boolean = true, ambient: Boolean = false, durationMs: Int = 14_000, content: @Composable () -> Unit) {
     val p = remember { Animatable(0f) }
     val dir = remember { listOf(-1f, 1f).random() to listOf(-1f, 1f).random() }
-    LaunchedEffect(allowed, ambient) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(14_000, easing = LinearEasing)) else p.snapTo(0f) }
+    LaunchedEffect(allowed, ambient, durationMs) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(durationMs, easing = LinearEasing)) else p.snapTo(0f) }
     Box(Modifier.fillMaxSize().graphicsLayer {
         val s = if (ambient) (if (allowed) 1.035f + .045f * p.value else 1f) else 1.06f + .08f * p.value
         scaleX = s; scaleY = s

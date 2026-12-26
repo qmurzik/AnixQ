@@ -13,6 +13,7 @@ import ru.qmods.anixq.tv.ui.glassPlayerUtilities
 import ru.qmods.anixq.tv.ui.glassPlayerRailWidth
 import ru.qmods.anixq.tv.ui.glassPlayerMotionDuration
 import ru.qmods.anixq.tv.ui.TvAppearance
+import ru.qmods.anixq.tv.ui.PlayerToolbarLayout
 
 class GlassPlayerLayoutTest {
     @Test fun essentialsRemainReachableWhenOptionalControlsAreAbsent() {
@@ -22,7 +23,7 @@ class GlassPlayerLayoutTest {
 
     @Test fun noneOfExistingActionsAreLostWhenAllAreAvailable() {
         val controls = glassPlayerUtilities(true, true, true, true, true)
-        assertEquals(GlassPlayerUtility.entries.toSet(), controls.toSet())
+        assertEquals(PlayerToolbarLayout.defaults().visibleActions(GlassPlayerUtility.entries.toSet()), controls)
         assertEquals(controls.size, controls.distinct().size)
         assertEquals(GlassPlayerUtility.EPISODES, controls.first())
         assertTrue(controls.indexOf(GlassPlayerUtility.MORE) < controls.indexOf(GlassPlayerUtility.SOURCE))

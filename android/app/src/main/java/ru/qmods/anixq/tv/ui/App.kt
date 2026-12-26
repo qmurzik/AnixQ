@@ -40,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.tv.material3.LocalTextStyle
 import androidx.compose.ui.Modifier
 import ru.qmods.anixq.tv.data.Store
 import androidx.compose.ui.draw.clip
@@ -200,7 +202,12 @@ fun App(nav: Nav) {
             delay(5_000)
         }
     }
-    CompositionLocalProvider(LocalCrystal provides (appearance == TvAppearance.Mode.GLASS)) {
+    val aperture = appearance == TvAppearance.Mode.GLASS
+    CompositionLocalProvider(
+        LocalCrystal provides aperture,
+        LocalDensity provides apertureDensity(aperture),
+        LocalTextStyle provides apertureTextStyle(aperture),
+    ) {
     Box(Modifier.fillMaxSize().background(if (LocalCrystal.current) Color(0xFF080B14) else C.bg).onPreviewKeyEvent { e ->
         lastKey = System.currentTimeMillis()
         // Any key just wakes up from the screensaver.

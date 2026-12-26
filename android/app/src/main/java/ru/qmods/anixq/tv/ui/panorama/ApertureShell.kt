@@ -13,11 +13,14 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,16 +89,42 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
         },
         overlay = {
             if (isHome) {
-                // All contrast gradients are applied AFTER backdrop capture. The top lens
-                // sees the bright, undimmed artwork even though the editorial region is shaded.
-                Box(Modifier.fillMaxWidth().height(78.dp).background(Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = .42f), 1f to Color.Transparent)))
-                Box(Modifier.fillMaxSize().padding(top = 76.dp).background(Brush.horizontalGradient(
-                    0f to P.bg.copy(alpha = .95f), .26f to P.bg.copy(alpha = .83f),
-                    .59f to P.bg.copy(alpha = .29f), 1f to P.bg.copy(alpha = .03f))))
-                Box(Modifier.fillMaxSize().padding(top = 76.dp).background(Brush.verticalGradient(
-                    0f to Color.Transparent, .41f to Color.Transparent,
-                    .72f to P.bg.copy(alpha = .81f), 1f to P.bg)))
+                // One full-root contrast field, AFTER backdrop capture. A gradient that begins
+                // at the content inset creates a visible horizontal step over bright artwork;
+                // this field has no clipped top or bottom edge at the navigation/hero boundary.
+                val shade = P.bg
+                Box(Modifier.matchParentSize().testTag("aperture-contrast").drawWithCache {
+                    val w = size.width.coerceAtLeast(1f)
+                    val h = size.height.coerceAtLeast(1f)
+                    // An elliptical editorial vignette in normalized coordinates: its top
+                    // shoulder is light under the nav and deepens gradually around the title.
+                    // Canvas transform only; no offscreen compositing layer or bitmap mask.
+                    val sx = w * .82f
+                    val sy = h * .54f
+                    val topShadow = Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = .29f),
+                        .16f to Color.Transparent, 1f to Color.Transparent,
+                        startY = 0f, endY = h)
+                    val editorial = Brush.radialGradient(
+                        0f to shade.copy(alpha = .97f),
+                        .30f to shade.copy(alpha = .90f),
+                        .54f to shade.copy(alpha = .59f),
+                        .78f to shade.copy(alpha = .18f),
+                        1f to Color.Transparent,
+                        center = Offset(.03f, .76f), radius = 1f)
+                    val floor = Brush.verticalGradient(
+                        0f to Color.Transparent, .43f to Color.Transparent,
+                        .73f to shade.copy(alpha = .81f), 1f to shade,
+                        startY = 0f, endY = h)
+                    val normalizedSize = Size(w / sx, h / sy)
+                    onDrawBehind {
+                        drawRect(topShadow)
+                        withTransform({ scale(sx, sy, pivot = Offset.Zero) }) {
+                            drawRect(editorial, size = normalizedSize)
+                        }
+                        drawRect(floor)
+                    }
+                })
             }
             Box(Modifier.fillMaxSize().padding(top = 76.dp)
                 .cinemaEntrance(nav.tab).focusRequester(content)

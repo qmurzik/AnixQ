@@ -1,0 +1,77 @@
+name: TV Aperture verification and preview
+on:
+  push:
+    branches: [tv-aperture-preview-20261226]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.14.3"}
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/anixq-robolectric-sdk
+          key: anixq-robolectric-4.14.1-api28-34-35-v1
+      - name: Prepare verified Robolectric runtimes
+        run: bash android/mobile/ci/prepare-robolectric.sh "$RUNNER_TEMP/anixq-robolectric-sdk"
+      - name: TV focus, UI, source and playback regression tests
+        working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
+        run: gradle --no-daemon :core:testDebugUnitTest :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.focus.*' --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.*' --tests 'ru.qmods.anixq.tv.GlassPreviewTest'
+      - uses: actions/cache/restore@v4
+        with: {path: ~/anixq-tv-signing.p12, key: anixq-tv-signing-v1}
+      - name: Restore existing release signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          else
+            test -s "$HOME/anixq-tv-signing.p12"
+            echo "ANDROID_KEYSTORE=$HOME/anixq-tv-signing.p12" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=anixq-tv" >> "$GITHUB_ENV"
+          fi
+      - name: Signed preview build (same version as deployed TV)
+        working-directory: android
+        env: {BUILD_NUMBER: "141"}
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify signature against rolling TV release
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/release/app-release.apk AnixQ-TV-Aperture-preview.apk
+          gh release download tv --repo "$GITHUB_REPOSITORY" --pattern AnixQ-TV.apk --output "$RUNNER_TEMP/previous.apk"
+          SIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          BEFORE=$("$SIGNER" verify --print-certs "$RUNNER_TEMP/previous.apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
+          AFTER=$("$SIGNER" verify --print-certs AnixQ-TV-Aperture-preview.apk | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
+          test -n "$BEFORE" && test "$BEFORE" = "$AFTER"
+      - uses: actions/upload-artifact@v4
+        with: {name: aperture-tv-apk, path: AnixQ-TV-Aperture-preview.apk}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aperture-tv-captures
+          path: android/app/build/reports/glass-preview/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: aperture-tv-test-log
+          path: android/app/build/test-results/testDebugUnitTest/

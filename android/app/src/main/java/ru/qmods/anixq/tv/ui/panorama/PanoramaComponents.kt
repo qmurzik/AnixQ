@@ -126,6 +126,10 @@ internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, select
     val hasMaterial = crystal && !primary && !artCard
     val glassRadius = if (crystal && !artCard) maxOf(radius, 18.dp) else radius
     var focus by remember { mutableStateOf(false) }
+    val glassFocus by animateFloatAsState(
+        targetValue = if (crystal && focus) .10f else 0f,
+        animationSpec = tween(motionMillis(180)), label = "aperture-surface-focus"
+    )
     Surface(onClick = onClick, onLongClick = onLongClick,
         modifier = modifier.tick().onFocusChanged { focus = it.isFocused; onFocus(it.isFocused) },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(glassRadius)),
@@ -139,8 +143,9 @@ internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, select
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (motionMillis(1) > 0) 1.025f else 1f),
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(BorderStroke(if (crystal) 3.dp else 2.dp, P.ink), shape = RoundedCornerShape(glassRadius)))) {
-        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = selected || focus) {
-            // Foreground remains sharp; only sample the bounded pane behind it.
+        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = selected, clear = true) {
+            // Foreground remains sharp; animate a small contrast-safe focus glint.
+            if (glassFocus > 0f) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = glassFocus)))
             content()
         } else content()
     }

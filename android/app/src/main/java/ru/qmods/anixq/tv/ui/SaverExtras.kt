@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -32,6 +33,8 @@ import ru.qmods.anixq.tv.data.Schedule
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Title
 import java.io.File
+import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 /** Frames saved from the player for the screensaver ("Кадр в заставку"), newest 60 kept. */
 object SaverFrames {
@@ -70,43 +73,93 @@ internal fun FavouritesSaver() {
     var i by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(12_000); i += 1; now = System.currentTimeMillis() } }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val slide = slides.getOrNull(if (slides.isEmpty()) 0 else i % slides.size)
-        Crossfade(slide, animationSpec = tween(1800), label = "saver") { cur ->
+    val mode by TvAppearance.mode.collectAsState()
+    val motion by TvAppearance.motion.collectAsState()
+    val glass = mode == TvAppearance.Mode.GLASS
+    val gentleMotion = !glass || (motion == TvAppearance.Motion.FULL ||
+        (motion == TvAppearance.Motion.AUTO && !Store.weakDevice))
+    val slide = slides.getOrNull(if (slides.isEmpty()) 0 else i % slides.size)
+    val artwork: @Composable () -> Unit = {
+        Crossfade(slide, animationSpec = tween(if (gentleMotion) 1800 else 0), label = "saver") { cur ->
             when (cur) {
                 is Slide.Frame -> {
                     val bmp by produceState<Bitmap?>(null, cur.file) { value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(cur.file.path) }.getOrNull() } }
-                    bmp?.let { KenBurns { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                    bmp?.let { KenBurns(allowed = gentleMotion) { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
                 }
                 is Slide.Art -> {
                     val art by produceState<String?>(cur.title.poster, cur.title.slug) { value = (TitleCache.detail[cur.title.slug] ?: Spotlight.cached(cur.title.slug) ?: runCatching { Spotlight.get(cur.title.slug) }.getOrNull())?.background ?: cur.title.poster }
-                    KenBurns { Cover(art, Modifier.fillMaxSize()) }
+                    KenBurns(allowed = gentleMotion) { Cover(art, Modifier.fillMaxSize()) }
                 }
                 null -> Box(Modifier.fillMaxSize())
             }
         }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = .7f), .55f to Color.Transparent)))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.5f to Color.Transparent, 1f to Color.Black.copy(alpha = .75f))))
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 72.dp, bottom = 70.dp).width(640.dp)) {
-            Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)), fontSize = 84.sp, fontWeight = FontWeight.Light, color = Color.White)
-            Text(java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale("ru")).format(java.util.Date(now)), fontSize = 20.sp, color = Color.White.copy(alpha = .75f))
-            Spacer(Modifier.height(24.dp))
-            when (slide) {
-                is Slide.Frame -> { Text("Ваш кадр", fontSize = 14.sp, color = Color.White.copy(alpha = .6f)); SaverFrames.caption(slide.file)?.let { Text(it, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2) } }
-                is Slide.Art -> { Text(slide.title.title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2); Text(slide.title.meta, fontSize = 16.sp, color = Color.White.copy(alpha = .7f)) }
-                null -> {}
+    }
+    if (glass) {
+        // Only the still artwork is recorded for the lens; this path contains no decoder/AndroidView.
+        TvGlassBackdrop(Modifier.fillMaxSize().background(Color.Black), active = true,
+            content = { artwork() },
+            overlay = {
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = .46f), .60f to Color.Transparent)))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    .63f to Color.Transparent, 1f to Color.Black.copy(alpha = .55f))))
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 56.dp, bottom = 54.dp)
+                    .widthIn(max = 640.dp)) {
+                    Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
+                        fontSize = 92.sp, fontWeight = FontWeight.Light, color = Color(0xFFF9F5F0))
+                    Text(java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale("ru")).format(java.util.Date(now)),
+                        fontSize = 21.sp, color = Color(0xFFF9F5F0).copy(alpha = .88f))
+                    if (slide != null) {
+                        Spacer(Modifier.height(20.dp))
+                        TvGlassMaterial(radius = 25.dp, clear = true) {
+                            Column(Modifier.padding(horizontal = 24.dp, vertical = 17.dp).widthIn(max = 580.dp)) {
+                                when (slide) {
+                                    is Slide.Frame -> {
+                                        Text("ВАШ КАДР", fontSize = 12.sp, letterSpacing = 1.5.sp, color = Color(0xFFB8CFFF))
+                                        SaverFrames.caption(slide.file)?.let { Text(it, fontSize = 22.sp,
+                                            fontWeight = FontWeight.SemiBold, color = Color(0xFFF9F5F0), maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis) }
+                                    }
+                                    is Slide.Art -> {
+                                        Text(slide.title.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFF9F5F0), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(slide.title.meta, fontSize = 15.sp, color = Color(0xFFB8CFFF), maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                    null -> {}
+                                }
+                            }
+                        }
+                    }
+                }
+                NextEpisodeCountdown(Modifier.align(Alignment.TopEnd).padding(start = 48.dp, top = 36.dp, end = 48.dp))
+            })
+    } else {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            artwork()
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = .7f), .55f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.5f to Color.Transparent, 1f to Color.Black.copy(alpha = .75f))))
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 72.dp, bottom = 70.dp).width(640.dp)) {
+                Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)), fontSize = 84.sp, fontWeight = FontWeight.Light, color = Color.White)
+                Text(java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale("ru")).format(java.util.Date(now)), fontSize = 20.sp, color = Color.White.copy(alpha = .75f))
+                Spacer(Modifier.height(24.dp))
+                when (slide) {
+                    is Slide.Frame -> { Text("Ваш кадр", fontSize = 14.sp, color = Color.White.copy(alpha = .6f)); SaverFrames.caption(slide.file)?.let { Text(it, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2) } }
+                    is Slide.Art -> { Text(slide.title.title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2); Text(slide.title.meta, fontSize = 16.sp, color = Color.White.copy(alpha = .7f)) }
+                    null -> {}
+                }
             }
+            NextEpisodeCountdown(Modifier.align(Alignment.TopEnd).padding(48.dp))
         }
-        NextEpisodeCountdown(Modifier.align(Alignment.TopEnd).padding(48.dp))
     }
 }
 
 /** Slow zoom and drift across the picture, a new direction each time. */
 @Composable
-private fun KenBurns(content: @Composable () -> Unit) {
+private fun KenBurns(allowed: Boolean = true, content: @Composable () -> Unit) {
     val p = remember { Animatable(0f) }
     val dir = remember { listOf(-1f, 1f).random() to listOf(-1f, 1f).random() }
-    LaunchedEffect(Unit) { if (!Store.weakDevice) p.animateTo(1f, tween(14_000, easing = LinearEasing)) }
+    LaunchedEffect(allowed) { if (allowed && !Store.weakDevice) p.animateTo(1f, tween(14_000, easing = LinearEasing)) else p.snapTo(0f) }
     Box(Modifier.fillMaxSize().graphicsLayer {
         val s = 1.06f + .08f * p.value
         scaleX = s; scaleY = s
@@ -129,6 +182,24 @@ internal fun NextEpisodeCountdown(modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(item) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
     val left = ((item.at - now) / 1000).coerceAtLeast(0)
+    val mode by TvAppearance.mode.collectAsState()
+    if (mode == TvAppearance.Mode.GLASS) {
+        TvGlassMaterial(modifier = modifier, radius = 27.dp, clear = true) {
+            Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(item.asTitle().poster, Modifier.width(62.dp).height(86.dp).clip(RoundedCornerShape(12.dp)))
+                Column(Modifier.padding(start = 16.dp).widthIn(max = 350.dp)) {
+                    Text("СКОРО НОВАЯ СЕРИЯ", fontSize = 12.sp, letterSpacing = 1.3.sp,
+                        color = Color(0xFFB8CFFF), fontWeight = FontWeight.SemiBold)
+                    Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF9F5F0), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("Серия ${item.episode}", fontSize = 14.sp, color = Color(0xFFF9F5F0).copy(alpha = .85f))
+                    Text(if (left == 0L) "уже вышла" else "%d:%02d:%02d".format(left / 3600, left / 60 % 60, left % 60),
+                        fontSize = 30.sp, fontWeight = FontWeight.Light, color = Color(0xFFF9F5F0))
+                }
+            }
+        }
+        return
+    }
     Row(modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = .55f)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(item.asTitle().poster, Modifier.width(58.dp).height(82.dp).clip(RoundedCornerShape(8.dp)))
         Column(Modifier.padding(start = 14.dp)) {

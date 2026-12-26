@@ -220,7 +220,9 @@ fun App(nav: Nav) {
                 BackHandler(enabled = nav.tab != Tab.HOME) { nav.tab = Tab.HOME }
                 if (appearance == TvAppearance.Mode.NEON) {
                     ru.qmods.anixq.tv.ui.neon.NeonTheme { ru.qmods.anixq.tv.ui.neon.NeonShell(nav, holder) }
-                } else if (appearance == TvAppearance.Mode.PANORAMA || appearance == TvAppearance.Mode.GLASS) {
+                } else if (appearance == TvAppearance.Mode.GLASS) {
+                    ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.ApertureShell(nav, holder) }
+                } else if (appearance == TvAppearance.Mode.PANORAMA) {
                     ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaShell(nav, holder) }
                 } else {
                 // Each tab draws its own backdrop and leaves room for the bar on top.
@@ -438,8 +440,10 @@ fun ChoiceDialog(title: String, choices: List<Choice>, onDismiss: () -> Unit, on
             }
         }
         if (LocalCrystal.current) {
-            ru.qmods.anixq.tv.ui.glass.TvGlassMaterial(Modifier.widthIn(min = 360.dp, max = 520.dp),
-                radius = 24.dp, optical = false, strong = true) { Box(Modifier.padding(20.dp)) { content() } }
+            // In-player dialogs have their own focus group, but the same glass treatment as browse dialogs.
+            ru.qmods.anixq.tv.ui.panorama.CinemaTheme {
+                ApertureDialogColumn(Modifier.widthIn(min = 360.dp, max = 520.dp), radius = 24.dp, padding = 20.dp) { content() }
+            }
         } else {
             Box(Modifier.widthIn(min = 360.dp, max = 520.dp).background(C.card, RoundedCornerShape(20.dp)).padding(20.dp)) { content() }
         }

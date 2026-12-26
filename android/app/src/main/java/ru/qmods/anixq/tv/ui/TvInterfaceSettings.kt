@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,10 @@ fun TvInterfaceSettings() {
     val mode by TvAppearance.mode.collectAsState()
     val motion by TvAppearance.motion.collectAsState()
     val quality by TvAppearance.glassQuality.collectAsState()
+    if (mode == TvAppearance.Mode.GLASS) {
+        ApertureInterfaceSettings(motion, quality)
+        return
+    }
     Column(Modifier.fillMaxWidth().testTag("tv-interface-settings")) {
         Text("Интерфейс телевизора", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
         Text("Одна библиотека и один плеер. Оформление можно поменять в любой момент.", fontSize = 13.sp, color = C.muted,
@@ -37,11 +42,11 @@ fun TvInterfaceSettings() {
                     Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         InterfaceThumbnail(item, Modifier.width(112.dp).height(63.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(when (item) { TvAppearance.Mode.CLASSIC -> "Классический"; TvAppearance.Mode.PANORAMA -> "Панорама"; TvAppearance.Mode.NEON -> "Неон-Токио"; TvAppearance.Mode.GLASS -> "Liquid Glass" },
+                            Text(when (item) { TvAppearance.Mode.CLASSIC -> "Классический"; TvAppearance.Mode.PANORAMA -> "Панорама"; TvAppearance.Mode.NEON -> "Неон-Токио"; TvAppearance.Mode.GLASS -> "Aperture" },
                                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(when (item) { TvAppearance.Mode.CLASSIC -> "Знакомый интерфейс AnixQ"; TvAppearance.Mode.PANORAMA -> "Крупные арты и боковая навигация"
                                 TvAppearance.Mode.NEON -> "Ночной город: дождь, вывески, метро"
-                                TvAppearance.Mode.GLASS -> "Хрустальная оптика и кинотеатр" }, fontSize = 12.sp, maxLines = 2,
+                                TvAppearance.Mode.GLASS -> "Aperture · кинотеатр Liquid Glass" }, fontSize = 12.sp, maxLines = 2,
                                 modifier = Modifier.padding(top = 5.dp))
                             Text(if (selected) "✓ ВЫБРАН" else "ВЫБРАТЬ", fontSize = 10.sp, letterSpacing = 1.sp, modifier = Modifier.padding(top = 10.dp))
                         }
@@ -70,6 +75,74 @@ fun TvInterfaceSettings() {
                 }
             }
             Text("Полное — оптика на совместимых устройствах. Экономия — лёгкое стекло без реального преломления.", color = C.muted, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Four visual choices and an always reachable quality/motion control row. */
+@Composable
+private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAppearance.GlassQuality) {
+    Column(Modifier.fillMaxWidth().testTag("tv-interface-settings"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Интерфейс телевизора", fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+        Text("Выбирайте оформление. Библиотека и плеер остаются прежними.", fontSize = 17.sp, color = ApertureMuted)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 730.dp) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvAppearance.Mode.entries.chunked(columns).forEach { group ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+                        group.forEach { item ->
+                            val selected = item == TvAppearance.Mode.GLASS
+                            ApertureSystemControl(onClick = { TvAppearance.select(item) }, selected = selected,
+                                modifier = Modifier.weight(1f).testTag("tv-style-${item.name}")
+                                    .memo("settings", "interface-${item.name}", initial = selected), radius = 20.dp) {
+                                Column(Modifier.fillMaxWidth().padding(11.dp)) {
+                                    InterfaceThumbnail(item, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                    Spacer(Modifier.height(9.dp))
+                                    Text(when (item) {
+                                        TvAppearance.Mode.CLASSIC -> "Классический"
+                                        TvAppearance.Mode.PANORAMA -> "Панорама"
+                                        TvAppearance.Mode.NEON -> "Неон-Токио"
+                                        TvAppearance.Mode.GLASS -> "Aperture"
+                                    }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (selected) "Выбрано  ✓" else "Выбрать", fontSize = 14.sp,
+                                        color = if (selected) ApertureSilver else ApertureMuted,
+                                        modifier = Modifier.padding(top = 5.dp, bottom = 3.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Анимации", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Авто учитывает производительность устройства", fontSize = 15.sp, color = ApertureMuted)
+            }
+            ApertureSystemControl(onClick = { TvAppearance.cycleMotion() }, modifier = Modifier.testTag("tv-panorama-motion"),
+                selected = motion != TvAppearance.Motion.OFF, radius = 26.dp) {
+                Text(when (motion) { TvAppearance.Motion.AUTO -> "Авто"; TvAppearance.Motion.FULL -> "Полные"; TvAppearance.Motion.OFF -> "Выключены" },
+                    fontSize = 18.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 13.dp))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("Качество стекла", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvAppearance.GlassQuality.entries.forEach { candidate ->
+                    ApertureSystemControl(onClick = { TvAppearance.chooseGlassQuality(candidate) }, selected = candidate == quality,
+                        modifier = Modifier.weight(1f).testTag("tv-glass-quality-${candidate.name}")
+                            .memo("settings", "glass-quality-${candidate.name}"), radius = 25.dp) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                            Text(when (candidate) {
+                                TvAppearance.GlassQuality.AUTO -> "Авто"
+                                TvAppearance.GlassQuality.FULL -> "Полное"
+                                TvAppearance.GlassQuality.ECONOMY -> "Экономия"
+                            }, fontSize = 18.sp, fontWeight = if (candidate == quality) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+            Text("Полное — аппаратная оптика на совместимых устройствах. Экономия — лёгкое стекло без преломления.", color = ApertureMuted, fontSize = 15.sp)
         }
     }
 }
@@ -115,22 +188,24 @@ private fun NeonThumbnail(modifier: Modifier) {
     }
 }
 
-/** Preview of the functional glass layer: the poster stays clear behind a floating navigation rail. */
+/** Aperture preview: edge-to-edge artwork and floating top navigation. */
 @Composable
 private fun CrystalThumbnail(modifier: Modifier) {
-    Canvas(modifier.background(Color(0xFF080B14), RoundedCornerShape(8.dp))) {
+    Canvas(modifier.background(ApertureInk, RoundedCornerShape(8.dp))) {
         val x = size.width; val y = size.height
-        val lilac = Color(0xFFCFBFFF); val mint = Color(0xFF79E5DC)
         fun pane(left: Float, top: Float, width: Float, height: Float, color: Color, radius: Float = 3f) =
             drawRoundRect(color, Offset(left*x, top*y), Size(width*x, height*y), CornerRadius(radius))
-        pane(.51f,.05f,.45f,.58f,Color(0xFF303A65))
-        pane(.66f,.12f,.25f,.40f,Color(0xFF59619D))
-        pane(.06f,.06f,.14f,.88f,Color(0xDD263550),5f)
-        repeat(5) { pane(.10f,.13f+it*.15f,.055f,.07f,if(it==0) lilac else Color.White.copy(alpha=.45f)) }
-        pane(.245f,.24f,.30f,.065f,Color.White)
-        pane(.245f,.36f,.25f,.03f,Color(0xFFA8B6CF))
-        pane(.245f,.48f,.19f,.105f,lilac,5f)
-        pane(.45f,.48f,.12f,.105f,mint.copy(alpha=.35f),5f)
-        repeat(4) { pane(.245f+it*.18f,.72f,.145f,.20f,Color(0xFF313D60)) }
+        pane(.36f,.02f,.62f,.70f,Color(0xFF34496B))
+        pane(.56f,.08f,.37f,.60f,Color(0xFF6D658C))
+        pane(.63f,.08f,.28f,.45f,Color(0xFFB098A8))
+        pane(.04f,.05f,.12f,.06f,Color.White.copy(alpha=.87f))
+        pane(.23f,.04f,.54f,.11f,Color(0x99394D70),5f)
+        repeat(5) { pane(.26f+it*.098f,.08f,.052f,.025f,if(it==0) ApertureSilver else Color.White.copy(alpha=.42f)) }
+        pane(.05f,.27f,.40f,.07f,Color.White)
+        pane(.05f,.38f,.29f,.07f,Color.White.copy(alpha=.9f))
+        pane(.05f,.49f,.31f,.026f,Color(0xFFBBC5D8))
+        pane(.05f,.57f,.19f,.105f,ApertureSilver,5f)
+        pane(.26f,.57f,.10f,.105f,Color(0x9960718D),5f)
+        repeat(5) { pane(.05f+it*.19f,.77f,.168f,.19f,Color(0xFF455875).copy(alpha=.70f+it*.055f)) }
     }
 }

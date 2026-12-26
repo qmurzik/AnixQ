@@ -44,7 +44,7 @@ class PanoramaTest {
         Store.init(context,"panorama-test")
         Store.bookmarks.clear(); Store.history.clear(); Store.navSounds = false; Store.hoverPreview = false
         Focus.barActive = false
-        listOf("panorama:home","panorama:library","panorama:catalog","panorama:search","settings").forEach(Focus::reset)
+        listOf("aperture:home","panorama:home","panorama:library","panorama:catalog","panorama:search","settings").forEach(Focus::reset)
         val painters = titles.associate { t ->
             val bitmap = javaClass.getResourceAsStream("/panorama/poster-${-t.id}.jpg")!!.use(BitmapFactory::decodeStream)
             t.poster to BitmapPainter(bitmap.asImageBitmap())
@@ -87,7 +87,7 @@ class PanoramaTest {
         assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value)
     }
 
-    @Test fun crystalUsesTheSameRailAndTheFourModeSettingsControl() {
+    @Test fun apertureUsesTopNavigationAndTheFourModeSettingsControl() {
         val nav = Nav().apply { picking = false; tab = Tab.SETTINGS }
         rule.setContent { AnixTheme { App(nav) } }
         settleInitialFocus()
@@ -107,10 +107,17 @@ class PanoramaTest {
         economy.performKeyInput { pressKey(Key.DirectionCenter) }
         rule.runOnIdle { assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value) }
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.onNodeWithTag("panorama-nav-SETTINGS").assertIsFocused()
-        rule.onNodeWithTag("panorama-nav-SETTINGS").performKeyInput { pressKey(Key.DirectionRight) }
-        rule.onNodeWithTag("panorama-nav-SETTINGS").assertIsNotFocused()
+        rule.onNodeWithTag("aperture-shell").assertExists()
+        rule.onNodeWithTag("panorama-shell").assertDoesNotExist()
+        rule.onNodeWithTag("aperture-nav-SETTINGS").assertIsFocused()
+        rule.onNodeWithTag("aperture-nav-SETTINGS").performKeyInput { pressKey(Key.DirectionDown) }
+        rule.onNodeWithTag("aperture-nav-SETTINGS").assertIsNotFocused()
         capture("crystal-settings")
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithTag("aperture-nav-SETTINGS").assertIsFocused()
+        rule.onNodeWithTag("aperture-nav-SETTINGS").performKeyInput { pressKey(Key.DirectionLeft); pressKey(Key.DirectionCenter) }
+        rule.runOnIdle { assertEquals(Tab.SCHEDULE, nav.tab) }
+        rule.onNodeWithTag("aperture-nav-SCHEDULE").assertIsFocused()
     }
 
     @Test fun bothInterfacesCanBeSelectedUsingTheRealSettingsControl() {

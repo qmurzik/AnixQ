@@ -4,9 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.qmods.anixq.tv.ui.Choice
 import ru.qmods.anixq.tv.ui.GlassPlayerUtility
+import ru.qmods.anixq.tv.ui.glassPlayerPanelWidth
+import ru.qmods.anixq.tv.ui.glassPlayerInitialChoice
 import ru.qmods.anixq.tv.ui.glassPlayerLayout
 import ru.qmods.anixq.tv.ui.glassPlayerUtilities
+import ru.qmods.anixq.tv.ui.glassPlayerRailWidth
+import ru.qmods.anixq.tv.ui.glassPlayerMotionDuration
+import ru.qmods.anixq.tv.ui.TvAppearance
+import ru.qmods.anixq.tv.ui.PlayerToolbarLayout
 
 class GlassPlayerLayoutTest {
     @Test fun essentialsRemainReachableWhenOptionalControlsAreAbsent() {
@@ -16,7 +23,7 @@ class GlassPlayerLayoutTest {
 
     @Test fun noneOfExistingActionsAreLostWhenAllAreAvailable() {
         val controls = glassPlayerUtilities(true, true, true, true, true)
-        assertEquals(GlassPlayerUtility.entries.toSet(), controls.toSet())
+        assertEquals(PlayerToolbarLayout.defaults().visibleActions(GlassPlayerUtility.entries.toSet()), controls)
         assertEquals(controls.size, controls.distinct().size)
         assertEquals(GlassPlayerUtility.EPISODES, controls.first())
         assertTrue(controls.indexOf(GlassPlayerUtility.MORE) < controls.indexOf(GlassPlayerUtility.SOURCE))
@@ -29,5 +36,50 @@ class GlassPlayerLayoutTest {
         assertTrue(glassPlayerLayout(960f).showTransportStatus)
         assertFalse(glassPlayerLayout(600f).showTransportStatus)
         assertEquals(glassPlayerUtilities(true, true, true, true, true).size, 8)
+    }
+
+    @Test fun panelAndRailShareOneContinuouslyChangingWidth() {
+        for (width in listOf(600f, 960f, 1200f, 1920f)) {
+            val panel = glassPlayerLayout(width).drawerWidth
+            assertTrue(panel > 0f)
+            assertTrue(panel <= width * .48f)
+            val opening = (0..20).map { glassPlayerRailWidth(width, panel * it / 20) }
+            val closing = (20 downTo 0).map { glassPlayerRailWidth(width, panel * it / 20) }
+            assertEquals(width, opening.first(), .01f)
+            assertEquals(width - panel, opening.last(), .01f)
+            assertTrue(opening.zipWithNext().all { (before, after) -> after < before })
+            assertEquals(opening.reversed(), closing)
+            assertEquals(width, closing.last(), .01f)
+        }
+    }
+
+    @Test fun motionPolicyAndWeakDeviceCanDisableTheAnimation() {
+        assertTrue(glassPlayerMotionDuration(TvAppearance.Motion.AUTO, false) > 0)
+        assertTrue(glassPlayerMotionDuration(TvAppearance.Motion.FULL, false) > 0)
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.OFF, false))
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.AUTO, true))
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.FULL, true))
+    }
+
+    @Test fun everyPickerReservesTheSameWidthAndSwitchingDoesNotMoveTheRail() {
+        for (width in listOf(600f, 960f, 1200f, 1920f)) {
+            val closed = glassPlayerPanelWidth(width, null)
+            assertEquals(0f, closed, .01f)
+            val keys = listOf("episodes", "source", "balancer", "dub", "quality", "more", "speed", "sleep", "sound", "color", "upscale")
+            val widths = keys.map { glassPlayerPanelWidth(width, it) }
+            assertEquals(1, widths.distinct().size)
+            val openRail = width - widths.first()
+            assertTrue(openRail > 0f)
+            for (panel in widths) assertEquals(openRail, glassPlayerRailWidth(width, panel), .01f)
+            assertEquals(width, glassPlayerRailWidth(width, closed), .01f)
+        }
+    }
+
+    @Test fun pickerInitialFocusUsesCurrentChoiceWithoutChangingItsSelection() {
+        val choices = listOf(Choice("AnimeLib"), Choice("YummyAnime", selected = true), Choice("AniLibria"))
+        assertEquals(1, glassPlayerInitialChoice(choices))
+        assertEquals(listOf(false, true, false), choices.map { it.selected })
+        assertEquals(0, glassPlayerInitialChoice(listOf(Choice("Скорость"), Choice("Таймер"))))
+        assertEquals(-1, glassPlayerInitialChoice(emptyList()))
     }
 }

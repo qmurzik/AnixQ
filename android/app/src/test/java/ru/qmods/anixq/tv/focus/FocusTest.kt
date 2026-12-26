@@ -26,6 +26,8 @@ import ru.qmods.anixq.tv.ui.AnixTheme
 import ru.qmods.anixq.tv.ui.App
 import ru.qmods.anixq.tv.ui.Nav
 import ru.qmods.anixq.tv.ui.Tab
+import ru.qmods.anixq.tv.ui.Focus
+import ru.qmods.anixq.tv.ui.TvAppearance
 
 /** Remote-control navigation on the real Compose focus engine (JVM, no device). */
 @OptIn(ExperimentalTestApi::class)
@@ -46,9 +48,17 @@ class FocusTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun everyTabReachableAndDownEntersContent() {
-        Store.init(ApplicationProvider.getApplicationContext())
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        TvAppearance.init(context)
+        TvAppearance.select(TvAppearance.Mode.CLASSIC)
+        Focus.barActive = false
+        Tab.entries.forEach { Focus.reset(it.name.lowercase()) }
+        Store.init(context)
         val nav = Nav()
         rule.setContent { AnixTheme { App(nav) } }
+        rule.waitForIdle()
+        // Allow content initial-focus retries to settle before simulating user bar focus.
+        rule.mainClock.advanceTimeBy(400)
         rule.waitForIdle()
         rule.onAllNodesWithText("Главная")[0].performSemanticsAction(SemanticsActions.RequestFocus)
         rule.waitForIdle()

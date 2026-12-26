@@ -1,7 +1,18 @@
 package ru.qmods.anixq.tv.ui
 
 import ru.qmods.anixq.tv.data.playbackSourceLabel
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +58,7 @@ import java.util.Locale
 
 @Composable
 fun SettingsScreen(nav: Nav) {
+    val glass = apertureSystemActive()
     val authScope = rememberCoroutineScope()
     var authEmail by remember { mutableStateOf("") }
     var authMessage by remember { mutableStateOf<String?>(null) }
@@ -66,8 +79,13 @@ fun SettingsScreen(nav: Nav) {
     var dialog by remember { mutableStateOf<String?>(null) }
     remember(version) { 0 }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 56.dp, end = 56.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { ScreenTitle("Настройки") }
+    val page: @Composable () -> Unit = {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 56.dp, end = 56.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(if (glass) 24.dp else 14.dp)) {
+        item {
+            ScreenTitle("Настройки")
+            if (glass) Text("Всё для вашего домашнего кинотеатра", color = ApertureMuted, fontSize = 17.sp,
+                modifier = Modifier.padding(bottom = 2.dp))
+        }
         item { TvInterfaceSettings() }
         item { Section("Каталог") {
             PillButton("По умолчанию · ${playbackSourceLabel(nav.defaultCatalog)}",
@@ -103,7 +121,7 @@ fun SettingsScreen(nav: Nav) {
                     fontSize = 18.sp, color = C.muted,
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsActions {
                     PillButton("Связать с телефоном (AnixQ)", Icons.Rounded.PhoneIphone, primary = Store.githubToken == null && Store.libToken != null,
                         modifier = Modifier.memo("settings", "pair")) { pairing = true }
                     if (Store.githubToken == null) PillButton("Войти через GitHub на ТВ") { Sync.signInOnTv(); dialog = "device" }
@@ -118,6 +136,25 @@ fun SettingsScreen(nav: Nav) {
 
         item {
             Section("Плеер") {
+                if (glass) {
+                    ApertureSystemControl(onClick = { dialog = "playerConstructor" },
+                        modifier = Modifier.fillMaxWidth().memo("settings", "player-constructor")
+                            .testTag("tv-player-constructor"), radius = 22.dp) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Конструктор плеера", color = Color.White, fontSize = 21.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Выберите быстрые действия и их порядок", color = ApertureMuted,
+                                    fontSize = 16.sp, modifier = Modifier.padding(top = 5.dp))
+                            }
+                            Text("Настроить ›", color = ApertureSilver, fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 Toggle("Автоматически пропускать опенинг", Store.autoSkipOpening) { Store.autoSkipOpening = it }
                 Toggle("Сразу включать следующую серию", Store.autoNext) { Store.autoNext = it }
                 Toggle("Понижать качество при длительно нестабильной сети", Store.automaticQuality) { Store.automaticQuality = it }
@@ -127,7 +164,8 @@ fun SettingsScreen(nav: Nav) {
                 Toggle("Звуки навигации пультом", Store.navSounds) { Store.navSounds = it }
                 Toggle("Видео-превью, когда задерживаешься на тайтле", Store.hoverPreview) { Store.hoverPreview = it }
                 Toggle("Заставка через 3 минуты без нажатий", Store.screensaver) { Store.screensaver = it }
-                if (version >= 0 && Store.screensaver) Toggle("Заставка с видео (иначе — ваши кадры и любимые тайтлы)", Store.screensaverVideo) { Store.screensaverVideo = it }
+                if (version >= 0 && Store.screensaver) Toggle("Видео без звука (первая серия; если нет видео — обложка)", Store.screensaverVideo) { Store.screensaverVideo = it }
+                if (glass) AmbientPresetSettings()
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Качество", fontSize = 20.sp, modifier = Modifier.width(260.dp))
@@ -142,7 +180,7 @@ fun SettingsScreen(nav: Nav) {
                 val me by ru.qmods.anixq.tv.data.Profiles.current.collectAsState()
                 Text("У каждого своя история, закладки и синхронизация. Сейчас: ${me?.name ?: ""}", fontSize = 18.sp, color = C.muted)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsActions {
                     if (profiles.size > 1) PillButton("Сменить профиль") { nav.picking = true }
                     if (profiles.size < 6) PillButton("Добавить профиль") { dialog = "addProfile" }
                     me?.let { PillButton("Переименовать") { dialog = "renameProfile" } }
@@ -192,7 +230,10 @@ fun SettingsScreen(nav: Nav) {
 
         item { Hint("AnixQ TV ${BuildConfig.VERSION_NAME}") }
     }
+    }
+    if (glass) ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() } else page()
 
+    if (glass && dialog == "playerConstructor") PlayerConstructorDialog(onClose = { dialog = null })
     if (pairing) PairDialog { pairing = false }
     if (dialog == "defaultCatalog") ChoiceDialog("Каталог по умолчанию",
         tvCatalogSources.map { Choice(playbackSourceLabel(it), it == nav.defaultCatalog) },
@@ -219,7 +260,7 @@ fun SettingsScreen(nav: Nav) {
     }
     if (dialog == "device") {
         Dialog(onDismissRequest = { dialog = null }) {
-            Column(Modifier.background(C.card, RoundedCornerShape(22.dp)).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            ApertureDialogColumn(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Вход через GitHub", fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 val d = device
@@ -235,7 +276,7 @@ fun SettingsScreen(nav: Nav) {
                             Text("    (или отсканируйте QR)", fontSize = 17.sp, color = C.muted)
                             Spacer(Modifier.height(10.dp))
                             Text("2. Введите код:", fontSize = 19.sp)
-                            Text(d.first, fontSize = 40.sp, fontWeight = FontWeight.Black, color = C.pink, letterSpacing = 4.sp)
+                            Text(d.first, fontSize = 40.sp, fontWeight = FontWeight.Black, color = if (glass) ApertureSilver else C.pink, letterSpacing = 4.sp)
                             Spacer(Modifier.height(10.dp))
                             Text("Ждём подтверждения…", fontSize = 17.sp, color = C.muted)
                         }
@@ -262,7 +303,7 @@ private fun PairDialog(onClose: () -> Unit) {
     val pairing = remember { Pairing(onDone = { state = it }, onError = { error = it }, onRequest = { from, approve -> request = from to approve }) }
     DisposableEffect(pairing) { pairing.start(); onDispose { pairing.stop() } }
     Dialog(onDismissRequest = onClose) {
-        Column(Modifier.background(C.card, RoundedCornerShape(22.dp)).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ApertureDialogColumn(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Подключить телефон", fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(18.dp))
             val req = request
@@ -300,29 +341,79 @@ private fun PairDialog(onClose: () -> Unit) {
 
 @Composable
 private fun Step(n: String, text: String) {
+    val glass = apertureSystemActive()
     Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(n, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White,
-            modifier = Modifier.background(C.pink, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 2.dp))
+            modifier = Modifier.background(if (glass) Color(0xFF536B8F) else C.pink, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 2.dp))
         Spacer(Modifier.width(10.dp))
         Text(text, fontSize = 19.sp)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsActions(content: @Composable () -> Unit) {
+    if (apertureSystemActive()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+}
+
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp)).padding(22.dp)) {
-        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        content()
+    if (!apertureSystemActive()) {
+        Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp)).padding(22.dp)) {
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .14f)))
+        Spacer(Modifier.height(20.dp))
+        // An open two-column settings index instead of a stack of anonymous cards.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 900.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                        modifier = Modifier.width(226.dp).padding(top = 5.dp))
+                    ApertureTextPanel(Modifier.weight(1f)) {
+                        Column(Modifier.padding(20.dp)) { content() }
+                    }
+                }
+            } else {
+                Column {
+                    Text(title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Spacer(Modifier.height(12.dp))
+                    ApertureTextPanel { Column(Modifier.padding(18.dp)) { content() } }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
 @Composable
 private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    // Own state: settings live in SharedPreferences, which Compose doesn't observe — without this the
-    // switch was saved but never moved on screen (and a second press saved the same value again).
+    // Own state: settings live in SharedPreferences, which Compose doesn't observe.
     var on by remember(label) { mutableStateOf(value) }
     LaunchedEffect(value) { on = value }
+    if (apertureSystemActive()) {
+        val duration = apertureMotionMillis()
+        val travel by animateFloatAsState(if (on) 24f else 0f, tween(duration), label = "settingTogglePosition")
+        val track by animateColorAsState(if (on) ApertureSilver else Color(0xFF303A50), tween(duration), label = "settingToggleColor")
+        ApertureSystemControl(onClick = { on = !on; onChange(on) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+            .semantics { stateDescription = if (on) "Включено" else "Выключено" }, radius = 16.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(20.dp))
+                Box(Modifier.width(56.dp).height(32.dp).background(track, CircleShape).padding(4.dp)) {
+                    Box(Modifier.offset(x = travel.dp).size(24.dp).background(if (on) ApertureInk else Color.White, CircleShape))
+                }
+            }
+        }
+        return
+    }
     Focusable(onClick = { on = !on; onChange(on) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), radius = 12.dp, scale = 1.01f,
         container = Color.Transparent) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

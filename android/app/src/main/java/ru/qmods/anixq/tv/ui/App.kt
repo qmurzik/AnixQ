@@ -71,6 +71,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import androidx.compose.ui.platform.LocalDensity
+import androidx.tv.material3.LocalTextStyle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -200,7 +202,12 @@ fun App(nav: Nav) {
             delay(5_000)
         }
     }
-    CompositionLocalProvider(LocalCrystal provides (appearance == TvAppearance.Mode.GLASS)) {
+    val aperture = appearance == TvAppearance.Mode.GLASS
+    CompositionLocalProvider(
+        LocalCrystal provides aperture,
+        LocalDensity provides apertureDensity(aperture),
+        LocalTextStyle provides apertureTextStyle(aperture),
+    ) {
     Box(Modifier.fillMaxSize().background(if (LocalCrystal.current) Color(0xFF080B14) else C.bg).onPreviewKeyEvent { e ->
         lastKey = System.currentTimeMillis()
         // Any key just wakes up from the screensaver.
@@ -220,7 +227,9 @@ fun App(nav: Nav) {
                 BackHandler(enabled = nav.tab != Tab.HOME) { nav.tab = Tab.HOME }
                 if (appearance == TvAppearance.Mode.NEON) {
                     ru.qmods.anixq.tv.ui.neon.NeonTheme { ru.qmods.anixq.tv.ui.neon.NeonShell(nav, holder) }
-                } else if (appearance == TvAppearance.Mode.PANORAMA || appearance == TvAppearance.Mode.GLASS) {
+                } else if (appearance == TvAppearance.Mode.GLASS) {
+                    ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.ApertureShell(nav, holder) }
+                } else if (appearance == TvAppearance.Mode.PANORAMA) {
                     ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaShell(nav, holder) }
                 } else {
                 // Each tab draws its own backdrop and leaves room for the bar on top.
@@ -252,8 +261,9 @@ fun App(nav: Nav) {
             RadioRoute -> OpeningsRadio(nav)
         }
         LaunchedEffect(saver) { PreviewClips.saverActive = saver }
-        androidx.compose.animation.AnimatedVisibility(saver, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(1200)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(300))) { Screensaver() }
+        val saverMotion = appearance != TvAppearance.Mode.GLASS || glassAmbientMotion()
+        androidx.compose.animation.AnimatedVisibility(saver, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (saverMotion) 1200 else 0)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (saverMotion) 300 else 0))) { Screensaver() }
     }
     }
 }
@@ -262,66 +272,118 @@ fun App(nav: Nav) {
 @Composable
 internal fun Screensaver() {
     if (!Store.screensaverVideo) { FavouritesSaver(); return }
+    val appearance by TvAppearance.mode.collectAsState()
+    val glass = appearance == TvAppearance.Mode.GLASS
+    val ambientMotion = !glass || glassAmbientMotion()
+    val interval by TvAppearance.ambientInterval.collectAsState()
+    val dwellMs = if (glass) interval.seconds * 1000L else 30_000L
     val context = androidx.compose.ui.platform.LocalContext.current
     val titles = remember {
         val mine = Store.continueList.map { it.title } + Store.titles(ru.qmods.anixq.tv.data.Bookmark.WATCHING)
         (mine.shuffled().take(8) + HomeData.rows.value.flatMap { it.second }.shuffled()).distinctBy { it.id }.take(30)
     }
+    if (titles.isEmpty()) { FavouritesSaver(); return }
     val exo = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(context)
             .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                 androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(ru.qmods.anixq.tv.data.Api.http)
                     .setDefaultRequestProperties(mapOf("Referer" to "${ru.qmods.anixq.tv.data.Api.SITE}/", "Origin" to ru.qmods.anixq.tv.data.Api.SITE))))
             .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(6_000, 20_000, 1_000, 2_000).build())
-            .build().apply { volume = 0f }
+            .build().apply {
+                volume = 0f
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF
+                trackSelectionParameters = muteAmbientTrackSelection(trackSelectionParameters)
+            }
     }
     var shown by remember { mutableStateOf<ru.qmods.anixq.tv.data.Title?>(null) }
     var video by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    androidx.compose.runtime.DisposableEffect(exo) {
-        val l = object : androidx.media3.common.Player.Listener {
-            override fun onRenderedFirstFrame() { video = true }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { android.util.Log.w("AnixQ", "saver: ${error.errorCodeName}") }
-        }
-        exo.addListener(l)
-        onDispose { exo.removeListener(l); exo.release() }
-    }
+    androidx.compose.runtime.DisposableEffect(exo) { onDispose { exo.release() } }
     LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
-    LaunchedEffect(titles) {
-        var i = 0
-        var misses = 0
+    // Covers start immediately; the native decoder is only revealed after its first real frame.
+    // A clip has its own media id and listener so old callbacks cannot reveal the next clip.
+    LaunchedEffect(titles, dwellMs, ambientMotion) {
+        var index = 0
+        fun uptime() = android.os.SystemClock.elapsedRealtime()
         while (titles.isNotEmpty()) {
-            val t = titles[i % titles.size]; i++
-            val clip = PreviewClips.clip(t)
-            if (clip == null) {
-                // No AnimeLib video for this one: show its cover for a while instead.
-                video = false; exo.stop(); shown = t; misses++
-                delay(if (misses > 3) 9_000 else 1_500); continue
-            }
-            misses = 0
+            val t = titles[index % titles.size]
+            val id = "ambient/${t.id}/${index++}"
+            val session = AmbientVideoSession(id, uptime(), dwellMs)
             video = false
+            failed = false
             shown = t
-            // Somewhere into the episode, not always the same scene.
-            val start = clip.second + (0..240).random()
-            exo.setMediaItem(androidx.media3.common.MediaItem.fromUri(clip.first), (start * 1000).toLong())
-            exo.prepare(); exo.playWhenReady = true
-            // Didn't start within 8 s (slow mirror, decoder busy): move on instead of a frozen cover.
-            var waited = 0
-            while (!video && waited < 8_000) { delay(250); waited += 250 }
-            if (!video) { exo.stop(); continue }
-            delay(30_000)
+            val clip = kotlinx.coroutines.withTimeoutOrNull(5_000L) { PreviewClips.saverClip(t) }
+            if (clip == null) {
+                delay(session.remainingCoverMs(uptime()))
+                continue
+            }
+            val listener = object : androidx.media3.common.Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    session.firstFrame(exo.currentMediaItem?.mediaId, uptime())
+                    if (session.showVideo()) video = true
+                }
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == androidx.media3.common.Player.STATE_ENDED) {
+                        session.finish(exo.currentMediaItem?.mediaId)
+                        if (session.terminal) { failed = true; video = false }
+                    }
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    session.finish(exo.currentMediaItem?.mediaId)
+                    if (session.terminal) { failed = true; video = false }
+                    android.util.Log.w("AnixQ", "saver: ${error.errorCodeName}")
+                }
+            }
+            exo.addListener(listener)
+            try {
+                exo.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(clip.first).setMediaId(id).build(),
+                    (clip.second * 1000).toLong())
+                exo.prepare()
+                exo.playWhenReady = true
+                val deadline = uptime() + 8_000L
+                while (session.firstFrameAtMs == null && !session.terminal && uptime() < deadline) delay(100)
+                // Bound stalls and normal play; show the still cover whenever playback ends or fails.
+                while (session.showVideo() && session.remainingVideoMs(uptime()) > 0L) {
+                    if (session.observeBuffering(uptime(), exo.playbackState == androidx.media3.common.Player.STATE_BUFFERING)) {
+                        failed = true; video = false; break
+                    }
+                    delay(100)
+                }
+                video = false
+                if (!session.terminal && session.firstFrameAtMs != null && ambientMotion) delay(650)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { failed = true; video = false }
+            finally {
+                runCatching { exo.removeListener(listener); exo.stop(); exo.clearMediaItems() }
+            }
+            delay(session.fallbackDwellMs(uptime()))
         }
     }
-    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f, androidx.compose.animation.core.tween(1200), label = "saverVideo")
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        androidx.compose.animation.Crossfade(shown, animationSpec = androidx.compose.animation.core.tween(1200), label = "saverArt") { cur ->
+    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f,
+        androidx.compose.animation.core.tween(if (!ambientMotion || failed) 0 else if (video) 1000 else 600), label = "saverVideo")
+    Box(Modifier.fillMaxSize().background(if (glass) Color(0xFF080B14) else Color.Black)) {
+        if (glass) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF142039), Color(0xFF080B14)))))
+        androidx.compose.animation.Crossfade(shown, animationSpec = androidx.compose.animation.core.tween(if (ambientMotion) 1200 else 0), label = "saverArt") { cur ->
             if (cur != null) Box(Modifier.fillMaxSize()) {
-                Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)
-                Cover(cur.poster, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp).height(440.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)))
+                if (glass) {
+                    // Still fallback only; do not capture the video layer for glass.
+                    val art = (TitleCache.detail[cur.slug] ?: Spotlight.cached(cur.slug))?.background ?: cur.poster
+                    KenBurns(allowed = ambientMotion && !video, ambient = true, durationMs = dwellMs.toInt() + 2000) {
+                        Cover(art, Modifier.fillMaxSize())
+                    }
+                } else {
+                    Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)
+                    Cover(cur.poster, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp).height(440.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)))
+                }
             }
         }
         androidx.compose.ui.viewinterop.AndroidView(factory = { ctx -> android.view.TextureView(ctx).also { exo.setVideoTextureView(it) } },
             modifier = Modifier.fillMaxSize().alpha(a))
+        if (glass) {
+            GlassAmbientOverlay(now, shown?.let { AmbientCaption(if (video) "Видеозаставка" else "Галерея AnixQ", it.title, it.meta) }
+                ?: AmbientCaption("AnixQ", "Время отдыха", if (titles.isEmpty()) "Добавьте любимые тайтлы" else "Загрузка заставки"), optical = false)
+        } else {
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.55f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
         NextEpisodeCountdown(Modifier.align(Alignment.TopEnd).padding(48.dp))
@@ -335,6 +397,7 @@ internal fun Screensaver() {
                 Text(cur.title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2)
                 Text(cur.meta, fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
             }
+        }
         }
     }
 }
@@ -438,8 +501,10 @@ fun ChoiceDialog(title: String, choices: List<Choice>, onDismiss: () -> Unit, on
             }
         }
         if (LocalCrystal.current) {
-            ru.qmods.anixq.tv.ui.glass.TvGlassMaterial(Modifier.widthIn(min = 360.dp, max = 520.dp),
-                radius = 24.dp, optical = false, strong = true) { Box(Modifier.padding(20.dp)) { content() } }
+            // In-player dialogs have their own focus group, but the same glass treatment as browse dialogs.
+            ru.qmods.anixq.tv.ui.panorama.CinemaTheme {
+                ApertureDialogColumn(Modifier.widthIn(min = 360.dp, max = 520.dp), radius = 24.dp, padding = 20.dp) { content() }
+            }
         } else {
             Box(Modifier.widthIn(min = 360.dp, max = 520.dp).background(C.card, RoundedCornerShape(20.dp)).padding(20.dp)) { content() }
         }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -33,7 +35,7 @@ import ru.qmods.anixq.tv.ui.*
 import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 @Composable
-fun PanoramaHome(nav: Nav) {
+internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? = null) {
     val version by Store.version.collectAsState()
     val rows by HomeData.rows.collectAsState()
     val error by HomeData.error.collectAsState()
@@ -60,11 +62,23 @@ fun PanoramaHome(nav: Nav) {
             PreviewClips.prefetch((history.map { it.title } + rows.firstOrNull()?.second.orEmpty().take(6)).distinctBy { it.id })
         }
     }
+    val homeScope = if (onApertureScene == null) "panorama:home" else "aperture:home"
+    val target = featured ?: candidates.getOrNull(slot % candidates.size.coerceAtLeast(1))
+    // The scene follows the cursor even after the hero scrolls out of the lazy column.
+    // Publish one debounced pair of title/metadata, independently of hero composition.
+    val apertureScene = if (onApertureScene != null) {
+        val frame by rememberApertureScene(target)
+        val publish by rememberUpdatedState(onApertureScene)
+        LaunchedEffect(frame) { publish?.invoke(frame) }
+        frame
+    } else null
     val list = rememberLazyListState()
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("panorama-home"), contentPadding = PaddingValues(bottom = 50.dp)) {
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag(if (onApertureScene == null) "panorama-home" else "aperture-home"), contentPadding = PaddingValues(bottom = 50.dp)) {
         item("hero") {
-            PanoramaHero(featured ?: candidates.getOrNull(slot % candidates.size.coerceAtLeast(1)), nav,
-                scope = "panorama:home", hasMore = candidates.size > 1, onNext = { featured = null; slot++ })
+            if (apertureScene != null) ApertureHero(apertureScene, nav,
+                hasMore = candidates.size > 1, onNext = { featured = null; slot++ })
+            else PanoramaHero(target, nav, scope = "panorama:home",
+                hasMore = candidates.size > 1, onNext = { featured = null; slot++ })
         }
         if (Updater.available != null) item("update") { Box(Modifier.padding(horizontal = 38.dp, vertical = 8.dp)) { UpdateBanner() } }
         if (history.isNotEmpty()) item("continue") {
@@ -78,14 +92,19 @@ fun PanoramaHome(nav: Nav) {
                         PContinue(e, counts[e.title.id], onClick = {
                             if (e.progress > .92 && counts[e.title.id] == 0) nav.open(e.title)
                             else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > .92, resume = true)
-                        }, onLongClick = { nav.open(e.title) }, modifier = Modifier.memo("panorama:home", "continue/${e.title.id}"))
+                        }, onLongClick = { nav.open(e.title) }, modifier = Modifier.memo(homeScope, "continue/${e.title.id}").then(
+                            if (onApertureScene != null) Modifier.onFocusChanged { if (it.isFocused) featured = e.title }
+                            else Modifier))
                     }
                 } }
             }
         }
-        if (watching.isNotEmpty()) item("watching") { PTitleRow("Сейчас в вашем списке", watching, "panorama:home", nav, onFocus = { featured = it }) }
+        if (watching.isNotEmpty()) item("watching") {
+            if (onApertureScene != null) ApertureShelf("Сейчас в вашем списке", watching, homeScope, nav, onFocus = { featured = it })
+            else PTitleRow("Сейчас в вашем списке", watching, homeScope, nav, onFocus = { featured = it })
+        }
         rows.forEachIndexed { i, (name, titles) ->
-            item("catalog/$name") { if (i < 2) CinemaRow(name, titles, "panorama:home", nav, onFocus = { featured = it }) else PTitleRow(name, titles, "panorama:home", nav, ranked = i == 2, onFocus = { featured = it }) }
+            item("catalog/$name") { if (onApertureScene != null) ApertureShelf(name, titles, homeScope, nav, ranked = i == 2, onFocus = { featured = it }) else if (i < 2) CinemaRow(name, titles, homeScope, nav, onFocus = { featured = it }) else PTitleRow(name, titles, homeScope, nav, ranked = i == 2, onFocus = { featured = it }) }
             if (i == 1 && genres.isNotEmpty()) item("genres") {
                 Column(Modifier.padding(bottom = 26.dp)) {
                     Text("Какое сегодня настроение?", color = P.ink, fontSize = 21.sp, modifier = Modifier.padding(start = 38.dp, bottom = 14.dp))
@@ -99,8 +118,14 @@ fun PanoramaHome(nav: Nav) {
                 }
             }
         }
-        recommendations.forEach { (name, titles) -> item("for-you/$name") { PTitleRow(name, titles, "panorama:home", nav, onFocus = { featured = it }) } }
-        if (planned.isNotEmpty()) item("planned") { PTitleRow("На другой вечер", planned, "panorama:home", nav, onFocus = { featured = it }) }
+        recommendations.forEach { (name, titles) -> item("for-you/$name") {
+            if (onApertureScene != null) ApertureShelf(name, titles, homeScope, nav, onFocus = { featured = it })
+            else PTitleRow(name, titles, homeScope, nav, onFocus = { featured = it })
+        } }
+        if (planned.isNotEmpty()) item("planned") {
+            if (onApertureScene != null) ApertureShelf("На другой вечер", planned, homeScope, nav, onFocus = { featured = it })
+            else PTitleRow("На другой вечер", planned, homeScope, nav, onFocus = { featured = it })
+        }
         if (rows.isEmpty()) item("empty") {
             if (error != null) PMessage("Не удалось обновить каталог", error!!, "Повторить") { scope.launch { HomeData.load(force = true, catalog = nav.defaultCatalog) } }
             else PMessage("Подбираем аниме", "Каталог появится здесь после загрузки.")
@@ -192,4 +217,132 @@ internal fun PanoramaHero(target: Title?, nav: Nav, scope: String, hasMore: Bool
         Text(if (crystal) "ANIXQ / LIQUID GLASS" else "ANIXQ / CINEMA",color=P.muted.copy(alpha=.5f),fontSize=9.sp,letterSpacing=2.sp,
             modifier=Modifier.align(Alignment.BottomEnd).padding(end=42.dp,bottom=36.dp))
     })
+}
+
+/** Resolve only after the remote settles. Cached art is displayed before a slow metadata request. */
+@Composable
+private fun rememberApertureScene(target: Title?): State<ApertureScene> =
+    produceState(ApertureScene(target), target?.slug) {
+        if (value.title != null && value.title?.slug != target?.slug) delay(150)
+        val t = target ?: run {
+            value = ApertureScene()
+            return@produceState
+        }
+        val slug = t.slug
+        val cached = TitleCache.detail[slug] ?: Spotlight.cached(slug)
+        value = ApertureScene(t, cached?.takeIf { it.title.id == t.id })
+        if (cached == null) {
+            // Cancellation on the next focus key keeps remote sweeps from flooding requests.
+            delay(if (Store.weakDevice) 650 else 380)
+            val detail = Spotlight.get(slug)
+            if (detail?.title?.id == t.id) value = ApertureScene(t, detail)
+        }
+    }
+
+/** A short hero leaves an actual horizontal shelf visible in the television's first viewport. */
+@Composable
+private fun ApertureHero(
+    scene: ApertureScene, nav: Nav, hasMore: Boolean, onNext: () -> Unit
+) {
+    val title = scene.title
+    val duration = motionMillis(360)
+    Box(Modifier.fillMaxWidth().height(261.dp).clipToBounds().testTag("aperture-hero")) {
+        // Video is outside the sampler; focus transitions merely fade the static art scene.
+        if (title != null && Store.hoverPreview && !Store.weakDevice) {
+            HoverVideo(title, Modifier.align(Alignment.TopEnd).fillMaxWidth(.65f).fillMaxHeight(), waitMs = 2200)
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                0f to Color.Transparent, .32f to P.bg.copy(alpha = .80f), .68f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                .5f to Color.Transparent, 1f to P.bg.copy(alpha = .82f))))
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 38.dp, end = 30.dp, bottom = 23.dp)
+            .fillMaxWidth(.58f)) {
+            Crossfade(scene, animationSpec = tween(duration), label = "aperture-editorial") { frame ->
+                Column {
+                    val t = frame.title
+                    if (t != null) {
+                        Eyebrow(if (t.isOngoing) "НОВЫЕ СЕРИИ" else "В ЦЕНТРЕ ВНИМАНИЯ")
+                        Text(t.title, color = P.ink, fontSize = 38.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                        Box(Modifier.padding(top = 10.dp)) { PMeta(t) }
+                        val summary = frame.detail?.summary?.replace("\n", " ")?.trim().orEmpty()
+                        if (summary.isNotBlank()) Text(summary, color = P.ink.copy(alpha = .82f), fontSize = 13.sp,
+                            lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 10.dp))
+                    } else {
+                        Eyebrow("ANIXQ")
+                        Text("Время для хорошей\nистории.", color = P.ink, fontSize = 42.sp,
+                            lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Row(Modifier.padding(top = 17.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val last = title?.let { Store.lastEntry(it) }
+                val resume = last != null && last.progress <= .92
+                // One stable primary focus target; artwork changes cannot steal DPAD focus.
+                PButton(if (title == null) "Выбрать аниме" else if (resume) "Продолжить" else "Смотреть",
+                    Icons.Rounded.PlayArrow, primary = true,
+                    modifier = Modifier.memo("aperture:home","hero-primary",initial = true).testTag("aperture-hero-primary")) {
+                    if (title == null) nav.tab = Tab.CATALOG
+                    else if (resume && last != null) nav.play(title,last.episodeId,last.teamId,resume = true)
+                    else nav.open(title)
+                }
+                if (title != null && resume) PButton("О тайтле", Icons.Rounded.Info) { nav.open(title) }
+                if (title != null && hasMore) PButton("Далее", Icons.Rounded.ArrowForward, onClick = onNext)
+            }
+        }
+        if (hasMore && title != null) Row(Modifier.align(Alignment.BottomEnd).padding(end = 42.dp, bottom = 26.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("ПОДБОРКА", color = P.muted, fontSize = 10.sp, letterSpacing = 1.sp)
+            Box(Modifier.width(20.dp).height(3.dp).background(P.accent, RoundedCornerShape(3.dp)))
+        }
+    }
+}
+
+/** Artwork-led low landscape cards: focused frame, small title, metadata, no synthetic blur. */
+@Composable
+private fun ApertureShelf(label: String, titles: List<Title>, scope: String, nav: Nav, ranked: Boolean = false, onFocus: (Title) -> Unit) {
+    if (titles.isEmpty()) return
+    Column(Modifier.padding(bottom = 24.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 38.dp, end = 38.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = P.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("%02d".format(titles.size), color = P.muted, fontSize = 11.sp)
+        }
+        Pivot {
+            LazyRow(contentPadding = PaddingValues(horizontal = 38.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                itemsIndexed(titles, key = { _, title -> title.id }) { index, title ->
+                    var focus by remember { mutableStateOf(false) }
+                    val lift by androidx.compose.animation.core.animateFloatAsState(
+                        if (focus) 1f else 0f, tween(motionMillis(220)), label = "aperture-card-focus")
+                    Column(Modifier.width(210.dp)) {
+                        PSurface({ nav.open(title) },
+                            Modifier.fillMaxWidth().height(122.dp).memo(scope, "$label/${title.id}").testTag("panorama-title-${title.id}"),
+                            radius = 11.dp, artCard = true,
+                            onFocus = { focus = it; if (it) onFocus(title) }) {
+                            Box(Modifier.fillMaxSize().clipToBounds().background(P.panel)) {
+                                Cover(TitleCache.detail[title.slug]?.background ?: title.thumb ?: title.poster,
+                                    Modifier.fillMaxSize().graphicsLayer { scaleX = 1f + .035f*lift; scaleY = scaleX })
+                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                     .58f to Color.Transparent, 1f to P.bg.copy(alpha = .76f))))
+                                if (ranked) Text("%02d".format(index + 1), color = P.ink, fontSize = 23.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+                                title.rating?.takeIf { it > 0 }?.let {
+                                    Text("★ %.1f".format(it), color = P.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                                }
+                            }
+                        }
+                        Text(title.title, color = P.ink, fontSize = 14.sp, lineHeight = 17.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 8.dp).height(35.dp))
+                        Text(listOfNotNull(title.year?.toString(), title.typeLabel).joinToString(" · "),
+                            fontSize = 11.sp, color = P.muted, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
 }

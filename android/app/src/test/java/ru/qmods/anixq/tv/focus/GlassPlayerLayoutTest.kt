@@ -7,6 +7,9 @@ import org.junit.Test
 import ru.qmods.anixq.tv.ui.GlassPlayerUtility
 import ru.qmods.anixq.tv.ui.glassPlayerLayout
 import ru.qmods.anixq.tv.ui.glassPlayerUtilities
+import ru.qmods.anixq.tv.ui.glassPlayerRailWidth
+import ru.qmods.anixq.tv.ui.glassPlayerMotionDuration
+import ru.qmods.anixq.tv.ui.TvAppearance
 
 class GlassPlayerLayoutTest {
     @Test fun essentialsRemainReachableWhenOptionalControlsAreAbsent() {
@@ -29,5 +32,28 @@ class GlassPlayerLayoutTest {
         assertTrue(glassPlayerLayout(960f).showTransportStatus)
         assertFalse(glassPlayerLayout(600f).showTransportStatus)
         assertEquals(glassPlayerUtilities(true, true, true, true, true).size, 8)
+    }
+
+    @Test fun panelAndRailShareOneContinuouslyChangingWidth() {
+        for (width in listOf(600f, 960f, 1200f, 1920f)) {
+            val panel = glassPlayerLayout(width).drawerWidth
+            assertTrue(panel > 0f)
+            assertTrue(panel <= width * .48f)
+            val opening = (0..20).map { glassPlayerRailWidth(width, panel * it / 20) }
+            val closing = (20 downTo 0).map { glassPlayerRailWidth(width, panel * it / 20) }
+            assertEquals(width, opening.first(), .01f)
+            assertEquals(width - panel, opening.last(), .01f)
+            assertTrue(opening.zipWithNext().all { (before, after) -> after < before })
+            assertEquals(opening.reversed(), closing)
+            assertEquals(width, closing.last(), .01f)
+        }
+    }
+
+    @Test fun motionPolicyAndWeakDeviceCanDisableTheAnimation() {
+        assertTrue(glassPlayerMotionDuration(TvAppearance.Motion.AUTO, false) > 0)
+        assertTrue(glassPlayerMotionDuration(TvAppearance.Motion.FULL, false) > 0)
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.OFF, false))
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.AUTO, true))
+        assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.FULL, true))
     }
 }

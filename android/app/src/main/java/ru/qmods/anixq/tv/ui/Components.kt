@@ -226,12 +226,30 @@ fun ProgressLine(value: Double, modifier: Modifier = Modifier, height: Dp = 4.dp
     }
 }
 
+/**
+ * The old Continue card is disposed when its long-click opens a title, so a held OK's
+ * following repeat/release must be consumed by the Activity instead of the newly focused Play.
+ */
+@Composable
+internal fun continueNavigationLongClick(action: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val activity = remember(context) {
+        generateSequence<android.content.Context>(context) { current ->
+            (current as? android.content.ContextWrapper)?.baseContext?.takeIf { it !== current }
+        }.filterIsInstance<ru.qmods.anixq.tv.MainActivity>().firstOrNull()
+    }
+    return {
+        activity?.markConfirmLongClick()
+        action()
+    }
+}
+
 /** "Continue watching": poster + where you stopped, one press resumes. */
 @Composable
 fun ContinueCard(e: WatchEntry, left: Int? = null, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocus: () -> Unit = {}) {
     val done = e.progress > 0.92
     val waiting = done && left == 0
-    Focusable(onClick = onClick, onLongClick = onLongClick, scale = 1.06f,
+    Focusable(onClick = onClick, onLongClick = continueNavigationLongClick(onLongClick), scale = 1.06f,
         modifier = modifier.width(330.dp).height(124.dp).onFocusChanged { if (it.isFocused) onFocus() }) {
         Row(Modifier.fillMaxSize()) {
             Cover(e.title.poster, Modifier.width(83.dp).fillMaxHeight())

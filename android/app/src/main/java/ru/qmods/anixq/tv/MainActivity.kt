@@ -23,8 +23,18 @@ import ru.qmods.anixq.tv.data.Title
 class MainActivity : ComponentActivity() {
     internal var playerBackHandler: (() -> Boolean)? = null
     private val playerBackPress = PlayerBackPress()
+    private val remoteConfirmPress = RemoteConfirmPress()
+
+    internal fun markConfirmLongClick() { remoteConfirmPress.markLongClick() }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if ((event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A) &&
+            (event.action == android.view.KeyEvent.ACTION_DOWN || event.action == android.view.KeyEvent.ACTION_UP) &&
+            remoteConfirmPress.dispatch(event.deviceId, event.keyCode, event.downTime,
+                event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount)) return true
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
             (event.action == android.view.KeyEvent.ACTION_DOWN || event.action == android.view.KeyEvent.ACTION_UP) &&
             playerBackPress.dispatch(event.downTime, event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount) { playerBackHandler?.invoke() == true }) return true
@@ -131,6 +141,29 @@ internal class PlayerBackPress {
         consumedDownTime = null
         if (repeats != 0 || !handle()) return false
         consumedDownTime = downTime
+        return true
+    }
+}
+
+/** Carry a navigation-triggering long OK press across Compose's screen/focus replacement.
+ * No debounce: only the captured physical event identity (device, key and downTime) is swallowed.
+ */
+internal class RemoteConfirmPress {
+    private data class Press(val device: Int, val key: Int, val time: Long)
+    private var held: Press? = null
+    private var consumed: Press? = null
+
+    fun markLongClick() { held?.let { consumed = it } }
+
+    fun dispatch(device: Int, key: Int, downTime: Long, down: Boolean, repeats: Int): Boolean {
+        val press = Press(device, key, downTime)
+        if (down) {
+            if (repeats == 0) held = press
+            return press == consumed
+        }
+        if (held == press) held = null
+        if (consumed != press) return false
+        consumed = null
         return true
     }
 }

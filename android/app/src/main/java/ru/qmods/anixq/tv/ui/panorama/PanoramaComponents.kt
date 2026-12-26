@@ -243,7 +243,7 @@ internal fun PTitleRow(label: String, titles: List<Title>, scope: String, nav: N
 @Composable
 internal fun PContinue(entry: WatchEntry, left: Int?, onClick: () -> Unit, onLongClick: () -> Unit,
     modifier: Modifier = Modifier) {
-    PSurface(onClick, modifier.width(320.dp).height(126.dp), onLongClick = onLongClick) {
+    PSurface(onClick, modifier.width(320.dp).height(126.dp), onLongClick = continueNavigationLongClick(onLongClick)) {
         Row(Modifier.fillMaxSize()) {
             Cover(entry.title.poster, Modifier.width(86.dp).fillMaxHeight())
             Column(Modifier.fillMaxSize().padding(14.dp)) {

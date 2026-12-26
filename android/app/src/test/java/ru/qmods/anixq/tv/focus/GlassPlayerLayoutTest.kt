@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.qmods.anixq.tv.RemoteConfirmPress
 import ru.qmods.anixq.tv.PlayerBackPress
 import ru.qmods.anixq.tv.ui.Choice
 import ru.qmods.anixq.tv.ui.GlassPlayerUtility
@@ -17,6 +18,31 @@ import ru.qmods.anixq.tv.ui.TvAppearance
 import ru.qmods.anixq.tv.ui.PlayerToolbarLayout
 
 class GlassPlayerLayoutTest {
+    @Test fun continueLongPressConsumesOnlyItsOwnRepeatsAndRelease() {
+        val press = RemoteConfirmPress()
+        // Original card gets the first down; the long-click opens a new title screen.
+        assertFalse(press.dispatch(1, 23, 100L, true, 0))
+        press.markLongClick()
+        assertTrue(press.dispatch(1, 23, 100L, true, 1))
+        assertTrue(press.dispatch(1, 23, 100L, true, 2))
+        assertTrue(press.dispatch(1, 23, 100L, false, 0))
+        // Next deliberate OK press on the title must reach its normal handler.
+        assertFalse(press.dispatch(1, 23, 101L, true, 0))
+        assertFalse(press.dispatch(1, 23, 101L, false, 0))
+    }
+
+    @Test fun continueLongPressDoesNotSuppressAnUnrelatedConfirmKey() {
+        val press = RemoteConfirmPress()
+        press.markLongClick() // touch/accessibility action without a held remote
+        assertFalse(press.dispatch(1, 23, 100L, true, 0))
+        press.markLongClick()
+        assertFalse(press.dispatch(2, 23, 100L, true, 0))
+        assertFalse(press.dispatch(2, 23, 100L, false, 0))
+        assertFalse(press.dispatch(1, 66, 100L, true, 0))
+        assertFalse(press.dispatch(1, 66, 100L, false, 0))
+        assertTrue(press.dispatch(1, 23, 100L, false, 0))
+    }
+
     @Test fun remoteBackConsumesOneWholePressBeforeFocusCanChange() {
         val press = PlayerBackPress()
         var stage = 2

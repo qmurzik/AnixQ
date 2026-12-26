@@ -14,7 +14,7 @@ internal data class TvGlassEffect(val renderEffect: RenderEffect, val adaptiveCo
 internal object TvGlassOptics {
     fun effect(
         width: Float, height: Float, corner: Float, density: Float,
-        tier: TvOpticalTier, full: Boolean, strong: Boolean, clear: Boolean, readable: Boolean,
+        tier: TvOpticalTier, full: Boolean, strong: Boolean, clear: Boolean, readable: Boolean, chrome: Boolean,
     ): TvGlassEffect? {
         // Clear lenses keep detail intact; frosted defaults keep the established hierarchy.
         val blurPx = (if (clear) { if (strong) 1.8f else .70f } else { if (strong) 4.0f else 2.4f }) * density
@@ -23,7 +23,7 @@ internal object TvGlassOptics {
         val glass = if (Build.VERSION.SDK_INT >= 33 && tier == TvOpticalTier.LENS) {
             // A driver that rejects AGSL must not prevent the TV UI from rendering.
             try {
-                TvLiquidApi33.lens(width, height, corner, density, full, clear, strong, readable)
+                TvLiquidApi33.lens(width, height, corner, density, full, clear, strong, readable, chrome)
             } catch (_: RuntimeException) { null }
         } else null
         // A blur-only result must use the stronger protective veil; do not assume
@@ -49,6 +49,7 @@ private object TvLiquidApi33 {
         uniform float shadePower;
         uniform float glintPower;
         uniform float reflectionPower;
+        uniform float chromeStyle;
         // -1 for light text on a dark material, +1 for dark text on a light material.
         uniform float polarity;
         half4 main(float2 p) {
@@ -71,7 +72,12 @@ private object TvLiquidApi33 {
             // white labels or lift a dark one under dark labels; never read pixels on CPU.
             half3 rgb = clamp(c.rgb / max(c.a, half(0.001)), 0.0, 1.0);
             half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
-            half shade = half(max(-polarity, 0.0)) * smoothstep(half(0.28), half(0.92), luma);
+            // On browsing chrome protect the label line locally, not the clear
+            // shoulders; preserve more colour and detail at the actual lens rim.
+            float y = p.y / max(bounds.y, 1.0);
+            float readingZone = smoothstep(0.12, 0.35, y) * (1.0 - smoothstep(0.65, 0.88, y));
+            half shade = half(max(-polarity, 0.0) * mix(1.0, 0.70 + 0.30 * readingZone, chromeStyle)) *
+                smoothstep(half(0.28), half(0.92), luma);
             half lift = half(max(polarity, 0.0)) * (half(1.0) - smoothstep(half(0.10), half(0.75), luma));
             // A touch of the scene's own hue stays in the material as it changes.
             half3 pigment = max(rgb - half3(luma), half3(0.0));
@@ -84,15 +90,21 @@ private object TvLiquidApi33 {
             half reflection = half(reflectionPower * (0.25 + 0.75 * slope)) * darkness;
             half3 reflectedColor = min(half3(0.78, 0.79, 0.81) + pigment * half(0.15), half3(1.0));
             adjusted = mix(adjusted, reflectedColor, reflection);
-            c.rgb = clamp(adjusted, 0.0, 1.0) * c.a;
             float light = max(dot(n, float2(-0.64, -0.77)), 0.0);
-            half glint = half(glintPower * t * t * light);
+            float backLight = max(dot(n, float2(0.63, 0.78)), 0.0);
+            // A very small shaded shoulder opposite the incoming reflection
+            // describes glass thickness; it never creates an opaque outline.
+            half shoulder = half(chromeStyle * .045 * (4.0 * t * (1.0 - t)) * (1.0 - light));
+            adjusted *= half(1.0) - shoulder;
+            c.rgb = clamp(adjusted, 0.0, 1.0) * c.a;
+            float diffuse = mix(light, .72 * pow(light, 1.8) + .28 * pow(light, 4.0), chromeStyle);
+            half glint = half(glintPower * t * t * diffuse + chromeStyle * .035 * t * t * t * backLight);
             c.rgb = mix(c.rgb, half3(c.a), glint);
             return c;
         }
     """
 
-    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, clear: Boolean, strong: Boolean, readable: Boolean): AndroidEffect {
+    fun lens(width: Float, height: Float, corner: Float, density: Float, high: Boolean, clear: Boolean, strong: Boolean, readable: Boolean, chrome: Boolean): AndroidEffect {
         val extent = minOf((if (clear) 15f else 9f) * density, minOf(width, height) * .30f)
         val shader = android.graphics.RuntimeShader(AGSL).apply {
             setFloatUniform("polarity", -1f)
@@ -101,9 +113,13 @@ private object TvLiquidApi33 {
             setFloatUniform("edge", extent.coerceAtLeast(1f))
             setFloatUniform("bend", extent * (if (clear) .79f else .66f))
             setFloatUniform("spread", if (high) (if (clear) .40f else .48f) * density else 0f)
-            setFloatUniform("shadePower", if (clear) { if (strong) .76f else if (readable) .70f else .52f } else .48f)
+            setFloatUniform("shadePower", if (clear) {
+                if (strong) .76f else if (chrome && readable) .62f else if (chrome) .46f
+                else if (readable) .70f else .52f
+            } else .48f)
             setFloatUniform("glintPower", if (clear) .19f else .115f)
-            setFloatUniform("reflectionPower", if (clear && !strong) .12f else 0f)
+            setFloatUniform("reflectionPower", if (clear && !strong) (if (chrome) .14f else .12f) else 0f)
+            setFloatUniform("chromeStyle", if (clear && !strong && chrome) 1f else 0f)
         }
         return AndroidEffect.createRuntimeShaderEffect(shader, "scene")
     }

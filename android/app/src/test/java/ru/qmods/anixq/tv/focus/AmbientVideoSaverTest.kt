@@ -8,6 +8,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.qmods.anixq.tv.data.Episode
+import ru.qmods.anixq.tv.data.Title
+import ru.qmods.anixq.tv.data.Detail
+import ru.qmods.anixq.tv.ui.ambientArtworkChoice
+import ru.qmods.anixq.tv.ui.ambientArtworkDecodeSize
 import ru.qmods.anixq.tv.ui.AmbientVideoSession
 import ru.qmods.anixq.tv.ui.firstAmbientEpisode
 import ru.qmods.anixq.tv.ui.muteAmbientTrackSelection
@@ -72,5 +76,30 @@ class AmbientVideoSaverTest {
         val muted = muteAmbientTrackSelection(TrackSelectionParameters.Builder().build())
         assertTrue(muted.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO))
         assertFalse(muted.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO))
+    }
+
+    @Test fun neverTreatThumbnailAsAFullScreenBackdrop() {
+        val title = Title(1, "sample", cover = "https://example.test/cover.jpg",
+            coverThumb = "https://example.test/thumb.jpg")
+        assertNull(ambientArtworkChoice(title, null).wide)
+        assertEquals(title.cover, ambientArtworkChoice(title, null).poster)
+        val same = Detail(title, null, title.coverThumb, emptyList())
+        assertNull(ambientArtworkChoice(title, same).wide)
+        val better = title.copy(cover = "https://example.test/full.jpg")
+        val detail = Detail(better, null, "https://example.test/backdrop.jpg", emptyList())
+        assertEquals(better.cover, ambientArtworkChoice(title, detail).poster)
+        assertEquals(detail.background, ambientArtworkChoice(title, detail).wide)
+        val unrelated = detail.copy(title = better.copy(id = 2))
+        assertEquals(title.cover, ambientArtworkChoice(title, unrelated).poster)
+        assertNull(ambientArtworkChoice(title, unrelated).wide)
+        assertEquals(title.coverThumb, ambientArtworkChoice(title.copy(cover = null), null).poster)
+    }
+
+    @Test fun artworkDecodeTargetsPhysicalPixelsAndNeverUnboundedOriginalSize() {
+        assertEquals(1920 to 1080, ambientArtworkDecodeSize(3840, 2160, weak = true, animated = true))
+        assertEquals(3840 to 2160, ambientArtworkDecodeSize(3840, 2160, weak = false, animated = true))
+        assertEquals(2208 to 1242, ambientArtworkDecodeSize(1920, 1080, weak = false, animated = true))
+        assertEquals(1920 to 1080, ambientArtworkDecodeSize(1920, 1080, weak = false, animated = false))
+        assertEquals(1 to 1, ambientArtworkDecodeSize(0, 0, weak = true, animated = false))
     }
 }

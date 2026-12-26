@@ -70,17 +70,14 @@ internal fun ApertureShell(nav: Nav, holder: SaveableStateHolder) {
             Crossfade(currentScene, animationSpec = tween(duration), label = "aperture-art") { frame ->
                 Box(Modifier.fillMaxSize().background(P.bg)) {
                     frame.title?.let { title ->
-                        if (!frame.detail?.background.isNullOrBlank()) {
-                            Cover(frame.detail!!.background, Modifier.fillMaxSize())
+                        val art = ambientArtworkChoice(title, frame.detail)
+                        if (art.wide != null) {
+                            Cover(art.wide, Modifier.fillMaxSize())
                         } else {
-                            // A wide thumb is the immediate scene; a portrait-only asset gets
-                            // a deliberate right-aligned composition instead of being stretched.
-                            if (!title.thumb.isNullOrBlank() && title.thumb != title.poster)
-                                Cover(title.thumb, Modifier.fillMaxSize())
-                            else {
-                                Ambient(title.poster, Modifier.fillMaxSize(), alpha = .66f)
-                                Cover(title.poster, Modifier.align(Alignment.TopEnd).padding(end = 65.dp).height(520.dp).aspectRatio(.70f))
-                            }
+                            // A distinct thumbnail URL is not evidence of landscape art.
+                            // Keep portrait art intact; only actual detail background fills the scene.
+                            Ambient(art.poster, Modifier.fillMaxSize(), alpha = .66f)
+                            Cover(art.poster, Modifier.align(Alignment.TopEnd).padding(end = 65.dp).height(520.dp).aspectRatio(.70f))
                         }
                     }
                     // No contrast veil here. Material samples only actual static art.

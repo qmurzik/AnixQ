@@ -100,8 +100,10 @@ internal fun FavouritesSaver() {
                     bmp?.let { KenBurns(allowed = gentleMotion && (!glass || style == TvAppearance.AmbientStyle.CINEMA), ambient = glass, durationMs = if (glass) interval.seconds * 1000 + 2000 else 14_000) { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
                 }
                 is Slide.Art -> {
-                    val art by produceState<String?>(cur.title.poster, cur.title.slug) { value = (TitleCache.detail[cur.title.slug] ?: Spotlight.cached(cur.title.slug) ?: runCatching { Spotlight.get(cur.title.slug) }.getOrNull())?.background ?: cur.title.poster }
-                    KenBurns(allowed = gentleMotion && (!glass || style == TvAppearance.AmbientStyle.CINEMA), ambient = glass, durationMs = if (glass) interval.seconds * 1000 + 2000 else 14_000) { Cover(art, Modifier.fillMaxSize()) }
+                    val animateArt = gentleMotion && (!glass || style == TvAppearance.AmbientStyle.CINEMA)
+                    KenBurns(allowed = animateArt, ambient = glass, durationMs = if (glass) interval.seconds * 1000 + 2000 else 14_000) {
+                        AmbientTitleArtwork(cur.title, animated = animateArt)
+                    }
                 }
                 null -> Box(Modifier.fillMaxSize())
             }

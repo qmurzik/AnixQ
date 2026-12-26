@@ -368,9 +368,8 @@ internal fun Screensaver() {
             if (cur != null) Box(Modifier.fillMaxSize()) {
                 if (glass) {
                     // Still fallback only; do not capture the video layer for glass.
-                    val art = (TitleCache.detail[cur.slug] ?: Spotlight.cached(cur.slug))?.background ?: cur.poster
                     KenBurns(allowed = ambientMotion && !video, ambient = true, durationMs = dwellMs.toInt() + 2000) {
-                        Cover(art, Modifier.fillMaxSize())
+                        AmbientTitleArtwork(cur, animated = ambientMotion && !video)
                     }
                 } else {
                     Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)

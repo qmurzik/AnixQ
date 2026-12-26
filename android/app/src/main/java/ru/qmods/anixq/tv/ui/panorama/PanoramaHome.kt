@@ -345,7 +345,8 @@ private fun ApertureShelf(label: String, titles: List<Title>, scope: String, nav
                             radius = 11.dp, artCard = true,
                             onFocus = { focus = it; if (it) onFocus(title) }) {
                             Box(Modifier.fillMaxSize().clipToBounds().background(P.panel)) {
-                                Cover(TitleCache.detail[title.slug]?.background ?: title.thumb ?: title.poster,
+                                val art = ambientArtworkChoice(title, TitleCache.detail[title.slug] ?: Spotlight.cached(title.slug))
+                                Cover(art.wide ?: art.poster,
                                     Modifier.fillMaxSize().graphicsLayer { scaleX = 1f + .035f*lift; scaleY = scaleX })
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                      .58f to Color.Transparent, 1f to P.bg.copy(alpha = .76f))))

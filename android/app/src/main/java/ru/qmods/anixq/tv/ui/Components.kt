@@ -161,10 +161,25 @@ fun Focusable(
 object CoverOverride { var load: ((String) -> androidx.compose.ui.graphics.painter.Painter?)? = null }
 
 @Composable
-fun Cover(url: String?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+fun Cover(url: String?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop,
+    decodeSize: Pair<Int, Int>? = null, onError: (() -> Unit)? = null, onSuccess: (() -> Unit)? = null) {
     val o = url?.let { CoverOverride.load?.invoke(it) }
     if (o != null) { androidx.compose.foundation.Image(o, null, modifier, contentScale = contentScale); return }
-    AsyncImage(model = url, contentDescription = null, contentScale = contentScale, modifier = modifier)
+    val context = LocalContext.current
+    // AsyncImage resolves the actual layout constraints for cards. EXACT prevents
+    // a tiny decoded thumbnail previously cached at the same URL being magnified.
+    val request = remember(context, url, decodeSize, contentScale) {
+        ImageRequest.Builder(context).data(url)
+            .precision(coil.size.Precision.EXACT)
+            .apply {
+                if (decodeSize != null) {
+                    size(decodeSize.first, decodeSize.second)
+                    scale(if (contentScale == ContentScale.Fit) coil.size.Scale.FIT else coil.size.Scale.FILL)
+                }
+            }.build()
+    }
+    AsyncImage(model = request, contentDescription = null, contentScale = contentScale, modifier = modifier,
+        onError = { onError?.invoke() }, onSuccess = { onSuccess?.invoke() })
 }
 
 /**
@@ -189,7 +204,7 @@ fun PosterCard(t: Title, onClick: () -> Unit, modifier: Modifier = Modifier, wid
         Focusable(onClick = onClick, modifier = modifier.fillMaxWidth().aspectRatio(2f / 3f)
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } }) {
             Box(Modifier.fillMaxSize()) {
-                Cover(t.thumb, Modifier.fillMaxSize())
+                Cover(t.poster, Modifier.fillMaxSize())
                 badge?.let {
                     Text(it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(C.pink, RoundedCornerShape(5.dp))
@@ -219,7 +234,7 @@ fun ContinueCard(e: WatchEntry, left: Int? = null, onClick: () -> Unit, onLongCl
     Focusable(onClick = onClick, onLongClick = onLongClick, scale = 1.06f,
         modifier = modifier.width(330.dp).height(124.dp).onFocusChanged { if (it.isFocused) onFocus() }) {
         Row(Modifier.fillMaxSize()) {
-            Cover(e.title.thumb, Modifier.width(83.dp).fillMaxHeight())
+            Cover(e.title.poster, Modifier.width(83.dp).fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Text(e.title.title, fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.weight(1f))

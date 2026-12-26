@@ -30,7 +30,7 @@ jobs:
         working-directory: android
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.offline=true -Drobolectric.dependency.dir=${{ runner.temp }}/anixq-robolectric-sdk
-        run: gradle --no-daemon :core:testDebugUnitTest :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.focus.*' --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.*' --tests 'ru.qmods.anixq.tv.GlassPreviewTest'
+        run: gradle --no-daemon :core:testDebugUnitTest :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.focus.*' --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.*' --tests 'ru.qmods.anixq.tv.GlassPreviewTest' --tests 'ru.qmods.anixq.tv.ui.ApertureTypographyTest'
       - uses: actions/cache/restore@v4
         with: {path: ~/anixq-tv-signing.p12, key: anixq-tv-signing-v1}
       - name: Restore existing release signing key

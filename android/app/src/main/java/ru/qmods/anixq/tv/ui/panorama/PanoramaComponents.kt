@@ -142,12 +142,12 @@ internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, select
             pressedContentColor = if (primary) P.bg else if (hasMaterial || (crystal && artCard)) P.ink else P.bg),
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (motionMillis(1) > 0) 1.025f else 1f),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(if (crystal) 3.dp else 2.dp, P.ink), shape = RoundedCornerShape(glassRadius)))) {
-        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = false, clear = true, readable = !primary) {
+            focusedBorder = Border(BorderStroke(if (crystal && hasMaterial) 1.5.dp else if (crystal) 3.dp else 2.dp, P.ink), shape = RoundedCornerShape(glassRadius)))) {
+        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = false, clear = true, readable = !primary, focused = focus, chrome = true) {
             // Primary controls keep their light-glass distinction, not a fully opaque accent slab.
             if (primary) Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
-                Color(0xFFDCE8FF).copy(alpha = .80f), Color(0xFFB8CFFF).copy(alpha = .73f),
-                Color(0xFFEDE7FA).copy(alpha = .76f)
+                Color(0xFFEAF3FF).copy(alpha = .76f), Color(0xFFC9DBF7).copy(alpha = .60f),
+                Color(0xFFF3EBFF).copy(alpha = .67f)
             ))))
             if (glassFocus > 0f) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = glassFocus)))
             content()

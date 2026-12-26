@@ -67,4 +67,28 @@ class TvGlassPolicyTest {
         assertTrue(tvGlassVeilOpacity(true, false, false, readable = true).center >= .60f)
         assertEquals(.74f, tvGlassVeilOpacity(true, true, false).center)
     }
+
+    @Test fun browseChromeUsesSameLightMaterialOnGpuAndEconomy() {
+        val ordinary = tvGlassFallbackOpacity(true, false, chrome = true)
+        val readable = tvGlassFallbackOpacity(true, false, readable = true, chrome = true)
+        assertTrue(ordinary.center <= .20f)
+        assertTrue(readable.center < tvGlassFallbackOpacity(true, false, readable = true).center)
+        assertTrue(readable.edge <= .08f)
+        assertEquals(ordinary, tvGlassVeilOpacity(true, false, adaptive = false, chrome = true))
+        assertEquals(readable, tvGlassVeilOpacity(true, false, adaptive = false, readable = true, chrome = true))
+        assertTrue(tvGlassVeilOpacity(true, false, adaptive = true, chrome = true).center < ordinary.center)
+    }
+
+    @Test fun chromeOptInNeverAltersStrongDrawerOrDefaultPlayerContrast() {
+        for (readable in listOf(false, true)) {
+            assertEquals(tvGlassFallbackOpacity(true, true, readable), tvGlassFallbackOpacity(true, true, readable, chrome = true))
+            for (adaptive in listOf(false, true)) {
+                assertEquals(tvGlassVeilOpacity(true, true, adaptive, readable),
+                    tvGlassVeilOpacity(true, true, adaptive, readable, chrome = true))
+            }
+        }
+        // External video controls retain the original contrast strategy.
+        assertEquals(.24f, tvGlassFallbackOpacity(true, false).center)
+        assertEquals(.64f, tvGlassFallbackOpacity(true, false, readable = true).center)
+    }
 }

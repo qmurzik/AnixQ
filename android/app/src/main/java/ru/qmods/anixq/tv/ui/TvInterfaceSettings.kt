@@ -24,8 +24,9 @@ fun TvInterfaceSettings() {
     val mode by TvAppearance.mode.collectAsState()
     val motion by TvAppearance.motion.collectAsState()
     val quality by TvAppearance.glassQuality.collectAsState()
+    val textSize by TvAppearance.textSize.collectAsState()
     if (mode == TvAppearance.Mode.GLASS) {
-        ApertureInterfaceSettings(motion, quality)
+        ApertureInterfaceSettings(motion, quality, textSize)
         return
     }
     Column(Modifier.fillMaxWidth().testTag("tv-interface-settings")) {
@@ -81,7 +82,7 @@ fun TvInterfaceSettings() {
 
 /** Four visual choices and an always reachable quality/motion control row. */
 @Composable
-private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAppearance.GlassQuality) {
+private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAppearance.GlassQuality, textSize: TvAppearance.TextSize) {
     Column(Modifier.fillMaxWidth().testTag("tv-interface-settings"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Интерфейс телевизора", fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
         Text("Выбирайте оформление. Библиотека и плеер остаются прежними.", fontSize = 17.sp, color = ApertureMuted)
@@ -112,6 +113,31 @@ private fun ApertureInterfaceSettings(motion: TvAppearance.Motion, quality: TvAp
                         }
                     }
                 }
+            }
+        }
+        ApertureTextPanel {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Размер текста", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Для чтения с дивана. Применяется сразу во всём Aperture, включая плеер.",
+                    fontSize = 16.sp, color = ApertureMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvAppearance.TextSize.entries.forEach { candidate ->
+                        ApertureSystemControl(onClick = { TvAppearance.chooseTextSize(candidate) },
+                            selected = candidate == textSize, radius = 23.dp,
+                            modifier = Modifier.weight(1f).testTag("tv-text-size-${candidate.name}")
+                                .memo("settings", "text-size-${candidate.name}")) {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                                Text(when (candidate) {
+                                    TvAppearance.TextSize.COMPACT -> "Компактный"
+                                    TvAppearance.TextSize.STANDARD -> "Обычный"
+                                    TvAppearance.TextSize.LARGE -> "Крупный"
+                                }, fontSize = 18.sp, fontWeight = if (candidate == textSize) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Text("Пример · Продолжить просмотр", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White)
             }
         }
         ApertureTextPanel {

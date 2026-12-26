@@ -141,11 +141,34 @@ class GlassPreviewTest {
         val nav = Nav().apply { picking = false }
         rule.setContent { AnixTheme { App(nav) } }
         rule.onNodeWithTag("aperture-hero-primary").assertExists()
+        rule.onNodeWithTag("aperture-contrast").assertExists()
         rule.mainClock.advanceTimeBy(200)
         capture("01-home")
         rule.onAllNodesWithTag("panorama-title-${titles[0].id}").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         rule.mainClock.advanceTimeBy(750)
         capture("01b-home-focused")
+    }
+
+    @Test fun homeLargeFont() {
+        TvAppearance.chooseTextSize(TvAppearance.TextSize.LARGE)
+        val nav = Nav().apply { picking = false }
+        rule.setContent { AnixTheme { App(nav) } }
+        rule.onNodeWithTag("aperture-hero-primary").assertExists()
+        rule.mainClock.advanceTimeBy(300)
+        capture("13-home-large-font")
+    }
+
+    @Test fun ambientGallery() {
+        rule.setContent { AnixTheme { CompositionLocalProvider(LocalCrystal provides true) {
+            CinemaTheme { FavouritesSaver() }
+        } } }
+        rule.onNodeWithTag("tv-ambient-gallery").assertExists()
+        rule.onNodeWithTag("tv-ambient-clock").assertExists()
+        rule.mainClock.advanceTimeBy(400)
+        capture("14-ambient")
+        rule.mainClock.advanceTimeBy(14000)
+        rule.onNodeWithTag("tv-ambient-caption").assertExists()
+        capture("15-ambient-next")
     }
 
     @Test fun title() {
@@ -194,6 +217,8 @@ class GlassPreviewTest {
             LaunchedEffect(Unit) { delay(80); runCatching { play.requestFocus() } }
         } } }
         rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag("glass-player-focus-caption").assertExists()
+        rule.onNodeWithTag("glass-player-progress-sheen").assertExists()
         capture("04-player-controls")
     }
 
@@ -301,7 +326,11 @@ class GlassPreviewTest {
             rule.runOnIdle {
                 option.value = GlassPlayerOptionDrawer("voice", "Озвучка", listOf(Choice("AniLibria", true), Choice("Studio Band", false))) { option.value = null }
             }
+            rule.mainClock.advanceTimeBy(32)
             rule.mainClock.advanceTimeBy(500)
+            rule.waitForIdle()
+            rule.onNodeWithTag("glass-player-option-drawer").assertExists()
+            assertTrue(timelineWidth() < initial * .85f)
             capture("12-player-voice")
         } finally {
             rule.mainClock.autoAdvance = true

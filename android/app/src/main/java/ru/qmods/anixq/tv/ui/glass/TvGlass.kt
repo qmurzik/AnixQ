@@ -30,9 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -175,20 +178,27 @@ private val ClearGlass = Color(0xFF15171B)
 internal data class TvGlassOpacity(val edge: Float, val center: Float)
 
 /** Keep a dark reading zone under white text, while the actual rim stays translucent. */
-internal fun tvGlassFallbackOpacity(clear: Boolean, strong: Boolean, readable: Boolean = false): TvGlassOpacity = when {
+internal fun tvGlassFallbackOpacity(clear: Boolean, strong: Boolean, readable: Boolean = false, chrome: Boolean = false): TvGlassOpacity = when {
     !clear -> if (strong) TvGlassOpacity(.96f, .97f) else TvGlassOpacity(.84f, .86f)
     strong -> TvGlassOpacity(.38f, .74f)
+    // Browsing labels have an editorial backdrop or local shadow; do not make
+    // the whole pane a dark video-control safety scrim.
+    chrome && readable -> TvGlassOpacity(.075f, .42f)
+    chrome -> TvGlassOpacity(.065f, .18f)
     readable -> TvGlassOpacity(.10f, .64f)
     else -> TvGlassOpacity(.10f, .24f)
 }
 
 /** A real lens can shade bright patches from the shader; a blur-only device cannot. */
-internal fun tvGlassVeilOpacity(clear: Boolean, strong: Boolean, adaptive: Boolean, readable: Boolean = false): TvGlassOpacity = when {
+internal fun tvGlassVeilOpacity(clear: Boolean, strong: Boolean, adaptive: Boolean, readable: Boolean = false, chrome: Boolean = false): TvGlassOpacity = when {
     !clear -> if (strong) TvGlassOpacity(.76f, .76f) else TvGlassOpacity(.62f, .62f)
     adaptive && strong -> TvGlassOpacity(.11f, .36f)
+    strong -> TvGlassOpacity(.32f, .74f)
+    adaptive && chrome && readable -> TvGlassOpacity(.025f, .12f)
+    adaptive && chrome -> TvGlassOpacity(.018f, .075f)
+    chrome -> tvGlassFallbackOpacity(true, false, readable, chrome = true)
     adaptive && readable -> TvGlassOpacity(.035f, .18f)
     adaptive -> TvGlassOpacity(.025f, .10f)
-    strong -> TvGlassOpacity(.32f, .74f)
     readable -> TvGlassOpacity(.10f, .64f)
     else -> TvGlassOpacity(.10f, .24f)
 }
@@ -204,6 +214,9 @@ internal fun tvGlassVeilOpacity(clear: Boolean, strong: Boolean, adaptive: Boole
  * glyph over unpredictable bright video. On artwork use a local text scrim if
  * needed, rather than drowning the whole glass surface in a dark overlay.
  * focused=true changes reflection/rim only during a short focus transition.
+ * chrome defaults to optical: browsing controls get the same refined reflection
+ * whether the renderer is GPU or Economy. Nested non-sampling controls can set
+ * chrome=true explicitly. The existing external video player remains unchanged.
  *
  * Drawn inside a focusable ancestor, this is strictly visual, not a focus owner.
  */
@@ -216,6 +229,7 @@ internal fun TvGlassMaterial(
     clear: Boolean = false,
     readable: Boolean = false,
     focused: Boolean = false,
+    chrome: Boolean = optical,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val shape = RoundedCornerShape(radius)
@@ -229,8 +243,12 @@ internal fun TvGlassMaterial(
         if (Store.weakDevice || motion == TvAppearance.Motion.OFF) target
         else animateFloatAsState(target, tween(160), label = "tv-glass-reflection").value
     } else 0f
-    val rim = remember(strong, clear, reflection) {
-        if (clear) Brush.linearGradient(listOf(
+    val rim = remember(strong, clear, chrome, reflection) {
+        if (clear && chrome && !strong) Brush.linearGradient(listOf(
+            Color.White.copy(alpha = .35f + .16f * reflection),
+            Color.White.copy(alpha = .065f + .035f * reflection),
+            Color(0xFFE8EDF4).copy(alpha = .15f + .08f * reflection),
+        )) else if (clear) Brush.linearGradient(listOf(
             Color.White.copy(alpha = if (strong) .64f else .43f + .20f * reflection),
             Color.White.copy(alpha = if (strong) .10f else .075f + .035f * reflection),
             Color(0xFFE8EDF4).copy(alpha = if (strong) .29f else .19f + .08f * reflection),
@@ -240,14 +258,15 @@ internal fun TvGlassMaterial(
             Color(0xFFB6D1FF).copy(alpha = .24f),
         ))
     }
-    val glint = remember(strong, reflection) { clearHighlightBrush(strong, reflection) }
+    val glint = remember(strong, reflection, chrome) { clearHighlightBrush(strong, reflection, chrome) }
     Box(modifier.clip(shape).border(if (clear) 0.8.dp else 1.dp, rim, shape)) {
         if (live && scene != null) {
-            TvSampledPane(scene, Modifier.matchParentSize(), radius, strong, clear, readable)
+            TvSampledPane(scene, Modifier.matchParentSize(), radius, strong, clear, readable, chrome)
         } else {
-            Box(Modifier.matchParentSize().background(fallbackBrush(strong, clear, readable)))
+            Box(Modifier.matchParentSize().background(fallbackBrush(strong, clear, readable, chrome)))
         }
-        if (clear) Box(Modifier.matchParentSize().background(glint))
+        if (clear) Box(Modifier.matchParentSize().background(glint)
+            .then(if (chrome && !strong) Modifier.chromeInnerReflection(radius, reflection) else Modifier))
         content()
     }
 }
@@ -267,7 +286,7 @@ private fun contrastGradient(opacity: TvGlassOpacity, narrow: Boolean): Brush =
         1f to ClearGlass.copy(alpha = opacity.edge),
     )
 
-private fun clearHighlightBrush(strong: Boolean, focus: Float): Brush =
+private fun clearHighlightBrush(strong: Boolean, focus: Float, chrome: Boolean): Brush =
     if (strong) {
         // Preserve the familiar, readable series drawer.
         Brush.verticalGradient(
@@ -276,6 +295,17 @@ private fun clearHighlightBrush(strong: Boolean, focus: Float): Brush =
             .14f to Color.Transparent,
             .92f to Color.Transparent,
             1f to Color.White.copy(alpha = .075f),
+        )
+    } else if (chrome) {
+        // Two soft directional lobes across the same translucent surface. The
+        // narrow rim remains subtle; the light travels inside the material.
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = .27f + .08f * focus),
+            .12f to Color.White.copy(alpha = .12f + .05f * focus),
+            .31f to Color.White.copy(alpha = .075f + .03f * focus),
+            .58f to Color.White.copy(alpha = .025f),
+            .82f to Color.White.copy(alpha = .025f),
+            1f to Color.White.copy(alpha = .11f + .03f * focus),
         )
     } else {
         // A broad, soft reflection makes clear glass visible even over dark art.
@@ -289,8 +319,31 @@ private fun clearHighlightBrush(strong: Boolean, focus: Float): Brush =
         )
     }
 
-private fun fallbackBrush(strong: Boolean, clear: Boolean, readable: Boolean): Brush =
-    if (clear) contrastGradient(tvGlassFallbackOpacity(true, strong, readable), narrow = readable && !strong)
+/** A slim inner bevel catches directional light on dark art without a heavy frame.
+ * Pure Compose drawing: Economy and old TV boxes do not allocate another texture. */
+private fun Modifier.chromeInnerReflection(radius: Dp, focus: Float) = drawWithCache {
+    val inset = 1.65.dp.toPx()
+    val stroke = .85.dp.toPx()
+    val bevelSize = Size((size.width - 2f * inset).coerceAtLeast(0f), (size.height - 2f * inset).coerceAtLeast(0f))
+    val corner = (radius.toPx() - inset).coerceIn(0f, min(bevelSize.width, bevelSize.height) * .5f)
+    val light = Brush.linearGradient(
+        0f to Color.White.copy(alpha = .24f + .08f * focus),
+        .19f to Color.White.copy(alpha = .10f),
+        .44f to Color.Transparent,
+        .75f to Color.Transparent,
+        1f to Color.White.copy(alpha = .13f + .05f * focus),
+        start = Offset.Zero, end = Offset(size.width, size.height),
+    )
+    onDrawBehind {
+        if (bevelSize.width > stroke && bevelSize.height > stroke) {
+            drawRoundRect(light, topLeft = Offset(inset, inset), size = bevelSize,
+                cornerRadius = CornerRadius(corner), style = Stroke(stroke))
+        }
+    }
+}
+
+private fun fallbackBrush(strong: Boolean, clear: Boolean, readable: Boolean, chrome: Boolean): Brush =
+    if (clear) contrastGradient(tvGlassFallbackOpacity(true, strong, readable, chrome), narrow = readable && !strong)
     else Brush.linearGradient(listOf(
         QuietGlass.copy(alpha = if (strong) .97f else .86f),
         DeepGlass.copy(alpha = if (strong) .96f else .84f),
@@ -298,21 +351,21 @@ private fun fallbackBrush(strong: Boolean, clear: Boolean, readable: Boolean): B
     ))
 
 @Composable
-private fun TvSampledPane(scene: TvGlassScene, modifier: Modifier, radius: Dp, strong: Boolean, clear: Boolean, readable: Boolean) {
+private fun TvSampledPane(scene: TvGlassScene, modifier: Modifier, radius: Dp, strong: Boolean, clear: Boolean, readable: Boolean, chrome: Boolean) {
     val scratch = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Unspecified) }
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
         val corner = min(radius.toPx(), min(size.width, size.height) * .5f)
         val effect = if (Build.VERSION.SDK_INT >= 31 && size.width > 0 && size.height > 0 &&
             size.width * size.height <= MAX_OPTICAL_PANE_PIXELS) {
-            TvGlassOptics.effect(size.width, size.height, corner, density, scene.tier, scene.full, strong, clear, readable)
+            TvGlassOptics.effect(size.width, size.height, corner, density, scene.tier, scene.full, strong, clear, readable, chrome)
         } else null
         val configured = try {
             scratch.renderEffect = effect?.renderEffect
             effect != null
         } catch (_: RuntimeException) { false }
-        val fallback = fallbackBrush(strong, clear, readable)
-        val opacity = tvGlassVeilOpacity(clear, strong, effect?.adaptiveContrast == true, readable)
+        val fallback = fallbackBrush(strong, clear, readable, chrome)
+        val opacity = tvGlassVeilOpacity(clear, strong, effect?.adaptiveContrast == true, readable, chrome)
         val veil = DeepGlass.copy(alpha = opacity.center)
         val veilGradient = contrastGradient(opacity, narrow = readable && !strong)
         val highlight = Brush.verticalGradient(listOf(Color.White.copy(alpha = .08f), Color.Transparent, Color.Transparent))

@@ -1223,7 +1223,14 @@ internal fun Controls(m: PlayerModel, playBtn: FocusRequester, skipBtn: FocusReq
 
 private val PlayerGlassAccent = Color(0xFFB8CFFF)
 private val PlayerGlassMuted = Color(0xFFC1C9DB)
-private val PlayerGlassProgress = Brush.horizontalGradient(listOf(Color(0xFFD5E1FF), Color(0xFFB7A1FF)))
+private val PlayerGlassProgress = Brush.horizontalGradient(
+    0f to Color(0xFFD8E5FF), .55f to Color(0xFFB8CFFF), 1f to Color(0xFFBEAAFF)
+)
+// A small, stationary reflection across only the played rail; no endlessly moving glare.
+private val PlayerGlassRailSheen = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = .50f), .37f to Color.White.copy(alpha = .12f),
+    .55f to Color.Transparent, 1f to Color(0xFF6254B0).copy(alpha = .18f)
+)
 
 internal enum class GlassPlayerUtility { EPISODES, DUB, QUALITY, MORE, SOURCE, BALANCER, SKIP_85, RESTART }
 
@@ -1353,8 +1360,9 @@ private fun GlassPlayerControls(
     panelCaption: String? = null,
 ) {
     var focusCaption by remember { mutableStateOf("") }
-    val focusedLabel = if (focusCaption == "Пауза" || focusCaption == "Продолжить" || focusCaption.isEmpty())
-        if (m.playing) "Пауза" else "Продолжить" else focusCaption
+    val focusedLabel = if (focusCaption == "Приостановить воспроизведение" ||
+        focusCaption == "Продолжить воспроизведение" || focusCaption.isEmpty())
+        if (m.playing) "Приостановить воспроизведение" else "Продолжить воспроизведение" else focusCaption
     val focused: (String) -> Unit = { label -> focusCaption = label }
     val motion = glassPlayerMotionMs()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("glass-player-controls")) {
@@ -1363,7 +1371,7 @@ private fun GlassPlayerControls(
         // Standalone preview still gets the full scrim. Production chrome draws it as a stationary sibling.
         if (drawScrim) GlassPlayerScrim(Modifier.align(Alignment.BottomCenter))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .padding(start = inset, end = inset, top = 40.dp, bottom = 27.dp)) {
+            .padding(start = inset, end = inset, top = 16.dp, bottom = 27.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(m.title.title, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = PlayerGlassMuted,
@@ -1385,18 +1393,16 @@ private fun GlassPlayerControls(
                             m.skipOpening(); onHide()
                         })
             }
-            SeekBar(m, onAny, onHide, glass = true, interactive = interactionAllowed, onFocused = { focused("Перемотка · ← →") })
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                // All controls remain composed even at reduced width. FocusManager can bring a
-                // previously focused off-screen button back into view without recreating it.
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 5.dp),
+            SeekBar(m, onAny, onHide, glass = true, interactive = interactionAllowed, onFocused = { focused("← → Перемотка · OK Пауза / Продолжить") })
+            // All controls remain composed even at reduced width. FocusManager can bring a
+            // previously focused off-screen button back into view without recreating it.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (m.hasPrev) GlassPlayerAction("Предыдущая серия", Icons.Rounded.SkipPrevious,
                         interactionAllowed = interactionAllowed, onFocused = focused) { m.prev() }
                     GlassPlayerAction("Назад на 10 секунд", Icons.Rounded.FastRewind, interactionAllowed = interactionAllowed,
                         onFocused = focused) { m.seekBy(-10.0) }
-                    GlassPlayerAction(if (m.playing) "Пауза" else "Продолжить",
+                    GlassPlayerAction(if (m.playing) "Приостановить воспроизведение" else "Продолжить воспроизведение",
                         if (m.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, primary = true,
                         modifier = Modifier.focusRequester(playBtn), interactionAllowed = interactionAllowed, onFocused = focused) {
                         m.toggle(); if (m.playing) onHide()
@@ -1410,35 +1416,38 @@ private fun GlassPlayerControls(
                     utility.forEach { action ->
                         val focus = optionFocus[action]?.let { Modifier.focusRequester(it) } ?: Modifier
                         when (action) {
-                            GlassPlayerUtility.EPISODES -> GlassPlayerAction("Серии", Icons.Rounded.VideoLibrary,
+                            GlassPlayerUtility.EPISODES -> GlassPlayerAction("Открыть список серий", Icons.Rounded.VideoLibrary,
                                 modifier = episodesBtn?.let { Modifier.focusRequester(it) } ?: focus,
                                 interactionAllowed = interactionAllowed, onFocused = focused, onClick = onEpisodes)
-                            GlassPlayerUtility.DUB -> GlassPlayerAction("Озвучка", Icons.Rounded.RecordVoiceOver,
+                            GlassPlayerUtility.DUB -> GlassPlayerAction("Выбрать озвучку", Icons.Rounded.RecordVoiceOver,
                                 modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onDub)
-                            GlassPlayerUtility.QUALITY -> GlassPlayerAction("Качество · ${m.quality ?: "Kodik"}", Icons.Rounded.HighQuality,
+                            GlassPlayerUtility.QUALITY -> GlassPlayerAction("Выбрать качество · ${m.quality ?: "Kodik"}", Icons.Rounded.HighQuality,
                                 modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onQuality)
                             GlassPlayerUtility.MORE -> GlassPlayerAction(
-                                if (m.sleepAt > 0 || m.sleepAfterEpisode) "Настройки · таймер" else if (m.speed != 1f) "Настройки · ${speedLabel(m.speed)}" else "Настройки",
+                                if (m.sleepAt > 0 || m.sleepAfterEpisode) "Настройки · таймер включён" else if (m.speed != 1f) "Настройки · ${speedLabel(m.speed)}" else "Настройки воспроизведения",
                                 Icons.Rounded.Settings, modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onMore)
-                            GlassPlayerUtility.SOURCE -> GlassPlayerAction(m.player?.sourceLabel?.let { "Источник · $it" } ?: "Источник", Icons.Rounded.Storage,
+                            GlassPlayerUtility.SOURCE -> GlassPlayerAction(m.player?.sourceLabel?.let { "Выбрать источник · $it" } ?: "Выбрать источник", Icons.Rounded.Storage,
                                 modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onSource)
-                            GlassPlayerUtility.BALANCER -> GlassPlayerAction(m.player?.balancer?.let { "Балансер · ${PlaybackLabels.balancer(it)}" } ?: "Балансер",
+                            GlassPlayerUtility.BALANCER -> GlassPlayerAction(m.player?.balancer?.let { "Выбрать балансер · ${PlaybackLabels.balancer(it)}" } ?: "Выбрать балансер",
                                 Icons.Rounded.SwapHoriz, modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onBalancer)
-                            GlassPlayerUtility.SKIP_85 -> GlassPlayerAction("+85 секунд", shortLabel = "+85с",
+                            GlassPlayerUtility.SKIP_85 -> GlassPlayerAction("Пропустить 85 секунд", shortLabel = "+85с",
                                 interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(85.0) }
-                            GlassPlayerUtility.RESTART -> GlassPlayerAction("С начала", Icons.Rounded.Replay,
+                            GlassPlayerUtility.RESTART -> GlassPlayerAction("Начать серию сначала", Icons.Rounded.Replay,
                                 interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(-m.pos) }
                         }
                     }
+            }
+            // One stable, readable explanation line instead of a cramped secondary label.
+            // Full control width stays available even as the side drawer animates open.
+            Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Crossfade(targetState = if (interactionAllowed) focusedLabel else panelCaption?.let { "Меню · $it" } ?: "Меню",
+                    modifier = Modifier.weight(1f).testTag("glass-player-focus-caption"),
+                    animationSpec = tween(motion / 2), label = "player focus caption") { caption ->
+                    Text(caption, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = PlayerGlassAccent,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(150.dp)) {
-                    Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = 17.sp, color = Color.White, maxLines = 1)
-                    Crossfade(targetState = if (interactionAllowed) focusedLabel else panelCaption ?: "Меню",
-                        animationSpec = tween(motion / 2), label = "player focus caption") { caption ->
-                        Text(caption, fontSize = 13.sp, color = PlayerGlassAccent,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = 17.sp, color = Color.White, maxLines = 1)
             }
         }
     }
@@ -1456,6 +1465,11 @@ private fun GlassPlayerAction(
     val shape = RoundedCornerShape(28.dp)
     var focused by remember { mutableStateOf(false) }
     val size = if (primary) 62.dp else 48.dp
+    // Keep the explanation current when a selected source or playback state changes
+    // without focus having to leave and re-enter the same control.
+    LaunchedEffect(focused, interactionAllowed, label) {
+        if (focused && interactionAllowed) onFocused(label)
+    }
     val hit = (if (textButton) modifier.height(48.dp) else modifier.size(size))
         .focusProperties { canFocus = interactionAllowed }
         .onFocusChanged { focused = it.isFocused; if (focused && interactionAllowed) onFocused(label) }
@@ -1691,7 +1705,11 @@ private fun SeekBar(m: PlayerModel, onAny: () -> Unit, onHide: () -> Unit, glass
                         .background(Color(0xFFFFC94D).copy(alpha = 0.55f)))
                 }
             }
-            Box(Modifier.fillMaxWidth(frac).height(h).clip(RoundedCornerShape(50)).background(if (glass) PlayerGlassProgress else C.grad))
+            Box(Modifier.fillMaxWidth(frac).height(h).clip(RoundedCornerShape(50))
+                .background(if (glass) PlayerGlassProgress else C.grad)) {
+                if (glass) Box(Modifier.matchParentSize().background(PlayerGlassRailSheen)
+                    .testTag("glass-player-progress-sheen"))
+            }
             if (focused) Box(Modifier.fillMaxWidth(frac)) {
                 Box(Modifier.align(Alignment.CenterEnd).offset(x = 9.dp).size(18.dp).clip(CircleShape).background(Color.White))
             }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,6 +136,25 @@ fun SettingsScreen(nav: Nav) {
 
         item {
             Section("Плеер") {
+                if (glass) {
+                    ApertureSystemControl(onClick = { dialog = "playerConstructor" },
+                        modifier = Modifier.fillMaxWidth().memo("settings", "player-constructor")
+                            .testTag("tv-player-constructor"), radius = 22.dp) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Конструктор плеера", color = Color.White, fontSize = 21.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Выберите быстрые действия и их порядок", color = ApertureMuted,
+                                    fontSize = 16.sp, modifier = Modifier.padding(top = 5.dp))
+                            }
+                            Text("Настроить ›", color = ApertureSilver, fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 Toggle("Автоматически пропускать опенинг", Store.autoSkipOpening) { Store.autoSkipOpening = it }
                 Toggle("Сразу включать следующую серию", Store.autoNext) { Store.autoNext = it }
                 Toggle("Понижать качество при длительно нестабильной сети", Store.automaticQuality) { Store.automaticQuality = it }
@@ -213,6 +233,7 @@ fun SettingsScreen(nav: Nav) {
     }
     if (glass) ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() } else page()
 
+    if (glass && dialog == "playerConstructor") PlayerConstructorDialog(onClose = { dialog = null })
     if (pairing) PairDialog { pairing = false }
     if (dialog == "defaultCatalog") ChoiceDialog("Каталог по умолчанию",
         tvCatalogSources.map { Choice(playbackSourceLabel(it), it == nav.defaultCatalog) },

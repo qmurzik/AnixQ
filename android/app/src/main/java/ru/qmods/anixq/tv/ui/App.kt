@@ -254,8 +254,9 @@ fun App(nav: Nav) {
             RadioRoute -> OpeningsRadio(nav)
         }
         LaunchedEffect(saver) { PreviewClips.saverActive = saver }
-        androidx.compose.animation.AnimatedVisibility(saver, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(1200)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(300))) { Screensaver() }
+        val saverMotion = appearance != TvAppearance.Mode.GLASS || glassAmbientMotion()
+        androidx.compose.animation.AnimatedVisibility(saver, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (saverMotion) 1200 else 0)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (saverMotion) 300 else 0))) { Screensaver() }
     }
     }
 }
@@ -264,6 +265,9 @@ fun App(nav: Nav) {
 @Composable
 internal fun Screensaver() {
     if (!Store.screensaverVideo) { FavouritesSaver(); return }
+    val appearance by TvAppearance.mode.collectAsState()
+    val glass = appearance == TvAppearance.Mode.GLASS
+    val ambientMotion = !glass || glassAmbientMotion()
     val context = androidx.compose.ui.platform.LocalContext.current
     val titles = remember {
         val mine = Store.continueList.map { it.title } + Store.titles(ru.qmods.anixq.tv.data.Bookmark.WATCHING)
@@ -314,16 +318,26 @@ internal fun Screensaver() {
             delay(30_000)
         }
     }
-    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f, androidx.compose.animation.core.tween(1200), label = "saverVideo")
+    val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f, androidx.compose.animation.core.tween(if (ambientMotion) 1200 else 0), label = "saverVideo")
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        androidx.compose.animation.Crossfade(shown, animationSpec = androidx.compose.animation.core.tween(1200), label = "saverArt") { cur ->
+        androidx.compose.animation.Crossfade(shown, animationSpec = androidx.compose.animation.core.tween(if (ambientMotion) 1200 else 0), label = "saverArt") { cur ->
             if (cur != null) Box(Modifier.fillMaxSize()) {
-                Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)
-                Cover(cur.poster, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp).height(440.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)))
+                if (glass) {
+                    // Still fallback only; do not capture the video layer for glass.
+                    val art = (TitleCache.detail[cur.slug] ?: Spotlight.cached(cur.slug))?.background ?: cur.poster
+                    Cover(art, Modifier.fillMaxSize())
+                } else {
+                    Ambient(cur.thumb, Modifier.fillMaxSize(), alpha = 0.5f)
+                    Cover(cur.poster, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp).height(440.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)))
+                }
             }
         }
         androidx.compose.ui.viewinterop.AndroidView(factory = { ctx -> android.view.TextureView(ctx).also { exo.setVideoTextureView(it) } },
             modifier = Modifier.fillMaxSize().alpha(a))
+        if (glass) {
+            GlassAmbientOverlay(now, shown?.let { AmbientCaption(if (video) "Видеозаставка" else "Галерея AnixQ", it.title, it.meta) }
+                ?: AmbientCaption("AnixQ", "Время отдыха", if (titles.isEmpty()) "Добавьте любимые тайтлы" else "Загрузка заставки"), optical = false)
+        } else {
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.55f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
         NextEpisodeCountdown(Modifier.align(Alignment.TopEnd).padding(48.dp))
@@ -337,6 +351,7 @@ internal fun Screensaver() {
                 Text(cur.title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2)
                 Text(cur.meta, fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
             }
+        }
         }
     }
 }

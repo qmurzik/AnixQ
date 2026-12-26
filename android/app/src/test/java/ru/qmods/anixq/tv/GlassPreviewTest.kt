@@ -323,15 +323,39 @@ class GlassPreviewTest {
             assertEquals(1, picked)
             assertEquals(initial, timelineWidth(), 2f)
             assertEquals(scrim, scrimBounds())
+            // The first loop draws each animation frame for screenshots. For the next
+            // cycle let Compose's idling clock settle recomposition, focus and layout
+            // together; batching manual time before the new drawer has drawn can
+            // leave Robolectric measuring the previous closed frame.
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            rule.onNodeWithTag("glass-player-option-drawer").assertDoesNotExist()
+            var pickedVoice = -1
             rule.runOnIdle {
-                option.value = GlassPlayerOptionDrawer("voice", "Озвучка", listOf(Choice("AniLibria", true), Choice("Studio Band", false))) { option.value = null }
+                option.value = GlassPlayerOptionDrawer("voice", "Озвучка", listOf(Choice("AniLibria", true), Choice("Studio Band", false))) {
+                    pickedVoice = it; option.value = null
+                }
             }
-            rule.mainClock.advanceTimeBy(32)
-            rule.mainClock.advanceTimeBy(500)
             rule.waitForIdle()
             rule.onNodeWithTag("glass-player-option-drawer").assertExists()
-            assertTrue(timelineWidth() < initial * .85f)
+            rule.onNodeWithText("Озвучка").assertExists()
+            // The initial focus is intentionally delayed until the lazy list is laid out.
+            rule.mainClock.advanceTimeBy(160)
+            rule.waitForIdle()
+            rule.onNodeWithTag("glass-player-option-0").assertIsFocused()
+            assertTrue("Second drawer must narrow timeline", timelineWidth() < initial * .85f)
+            assertEquals(scrim, scrimBounds())
             capture("12-player-voice")
+            rule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            rule.waitForIdle()
+            rule.onNodeWithTag("glass-player-option-1").assertIsFocused()
+            rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+            rule.waitForIdle()
+            assertEquals("Second picker uses its own live callback", 1, pickedVoice)
+            assertEquals("Source callback unchanged", 1, picked)
+            rule.onNodeWithTag("glass-player-option-drawer").assertDoesNotExist()
+            assertEquals(initial, timelineWidth(), 2f)
+            assertEquals(scrim, scrimBounds())
         } finally {
             rule.mainClock.autoAdvance = true
         }

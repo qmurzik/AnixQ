@@ -1,6 +1,10 @@
 package ru.qmods.anixq.tv.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import ru.qmods.anixq.tv.data.Store
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -59,7 +63,9 @@ fun DubTable(title: Title, episodes: List<Episode>, selected: Int?, scope: Strin
 @Composable
 private fun GlassDubDetails(row: DubCompare.Row, picked: Boolean) {
     val ink = LocalContentColor.current
-    val supporting = ink.copy(alpha = .80f)
+    val motion by TvAppearance.motion.collectAsState()
+    val animate = motion == TvAppearance.Motion.FULL || (motion == TvAppearance.Motion.AUTO && !Store.weakDevice)
+    val supporting = ink.copy(alpha = .86f)
     val lightInk = ink.luminance() > .5f
     val paleAccent = if (lightInk) Color(0xFFB8CFFF) else Color(0xFF142039)
     val availability = if (lightInk) Color(0xFFBDE4D9) else Color(0xFF195B48)
@@ -67,12 +73,18 @@ private fun GlassDubDetails(row: DubCompare.Row, picked: Boolean) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(row.team.name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (picked) Text("✓", fontSize = 18.sp, color = paleAccent, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 9.dp))
+            Crossfade(picked, animationSpec = tween(if (animate) 180 else 0), label = "selectedDub") { selected ->
+                Box(Modifier.padding(start = 9.dp).size(28.dp), contentAlignment = Alignment.Center) {
+                    if (selected) Box(Modifier.fillMaxSize().background(paleAccent.copy(alpha = .21f), RoundedCornerShape(14.dp))
+                        .border(1.dp, paleAccent.copy(alpha = .68f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                        Text("✓", fontSize = 18.sp, color = paleAccent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
         Text(if (row.team.isSubtitles) "СУБТИТРЫ" else "ОЗВУЧКА", fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp, color = supporting)
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .18f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .12f)))
         Text(if (row.latestIndex == row.total - 1) "есть все вышедшие серии" else "до серии ${row.latest}",
             fontSize = 15.sp, fontWeight = FontWeight.Medium,
             color = if (row.latestIndex == row.total - 1) availability else supporting)

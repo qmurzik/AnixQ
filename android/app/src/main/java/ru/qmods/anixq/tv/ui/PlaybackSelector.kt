@@ -1,6 +1,9 @@
 package ru.qmods.anixq.tv.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.Alignment
@@ -54,7 +57,9 @@ private fun PlaybackField(label: String, value: String, enabled: Boolean, modifi
         if (enabled) Focusable(onClick = onClick, modifier = modifier, radius = 20.dp,
             scale = 1.025f, container = C.card) {
             GlassPlaybackValue(label, value, enabled = true, modifier = Modifier.fillMaxWidth())
-        } else GlassPlaybackValue(label, value, enabled = false, modifier = modifier)
+        } else TvGlassMaterial(modifier = modifier, radius = 20.dp, clear = true) {
+            GlassPlaybackValue(label, value, enabled = false, modifier = Modifier.fillMaxWidth())
+        }
         return
     }
     if (enabled) Focusable(onClick = onClick, modifier = modifier, radius = 14.dp, scale = 1.025f, container = C.card) {
@@ -71,6 +76,8 @@ private fun PlaybackField(label: String, value: String, enabled: Boolean, modifi
 @Composable
 private fun GlassPlaybackValue(label: String, value: String, enabled: Boolean, modifier: Modifier = Modifier) {
     val ink = LocalContentColor.current
+    val motion by TvAppearance.motion.collectAsState()
+    val animate = motion == TvAppearance.Motion.FULL || (motion == TvAppearance.Motion.AUTO && !Store.weakDevice)
     Column(modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = ink.copy(alpha = .80f), fontSize = 12.sp, fontWeight = FontWeight.Medium,
@@ -79,7 +86,9 @@ private fun GlassPlaybackValue(label: String, value: String, enabled: Boolean, m
                 modifier = Modifier.size(19.dp))
             else Spacer(Modifier.size(19.dp))
         }
-        Text(value, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 1,
-            color = ink, overflow = TextOverflow.Ellipsis)
+        Crossfade(value, animationSpec = tween(if (animate) 190 else 0), label = "playbackField") { current ->
+            Text(current, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 1,
+                color = ink, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

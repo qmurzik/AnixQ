@@ -119,7 +119,7 @@ fun OpeningsRadio(nav: Nav) {
             else -> false
         }
     }) {
-        Crossfade(track?.title, animationSpec = tween(fadeTime), label = "radioArt") { t -> if (t != null) Ambient(t.thumb, Modifier.fillMaxSize(), alpha = .5f) }
+        Crossfade(track?.title, animationSpec = tween(fadeTime), label = "radioArt") { t -> if (t != null) Ambient(t.thumb, Modifier.fillMaxSize(), alpha = if (glass) .84f else .5f) }
         AndroidView({ c -> android.view.TextureView(c).also { exo.setVideoTextureView(it) } }, Modifier.fillMaxSize().alpha(a))
         if (glass) {
             GlassRadioOverlay(title = track?.title, position = track?.let {
@@ -152,10 +152,13 @@ fun OpeningsRadio(nav: Nav) {
 private fun GlassRadioOverlay(title: Title?, position: Float, paused: Boolean, status: String) {
     val silver = Color(0xFFB8CFFF)
     val pearl = Color(0xFFF9F5F0)
+    val motion by TvAppearance.motion.collectAsState()
+    val animate = motion == TvAppearance.Motion.FULL || (motion == TvAppearance.Motion.AUTO && !Store.weakDevice)
+    val progress by animateFloatAsState(position, tween(if (animate) 220 else 0), label = "radioProgress")
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = .40f), .19f to Color.Transparent,
-            .66f to Color.Transparent, 1f to Color.Black.copy(alpha = .64f))))
+            0f to Color.Black.copy(alpha = .22f), .17f to Color.Transparent,
+            .71f to Color.Transparent, 1f to Color.Black.copy(alpha = .34f))))
         TvGlassMaterial(
             modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 36.dp),
             radius = 25.dp, optical = false, clear = true
@@ -179,23 +182,32 @@ private fun GlassRadioOverlay(title: Title?, position: Float, paused: Boolean, s
                 horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Bottom) {
                 TvGlassMaterial(modifier = Modifier.weight(1f), radius = 29.dp, optical = false, clear = true) {
                     Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cover(title.poster, Modifier.width(64.dp).height(90.dp).clip(RoundedCornerShape(13.dp)))
+                        Crossfade(title.poster, animationSpec = tween(if (animate) 300 else 0), label = "radioPoster",
+                            modifier = Modifier.width(64.dp).height(90.dp).clip(RoundedCornerShape(13.dp))) { poster ->
+                            Cover(poster, Modifier.fillMaxSize())
+                        }
                         Column(Modifier.padding(start = 18.dp, end = 6.dp).weight(1f)) {
-                            Text(if (paused) "ОПЕНИНГ  ·  ПАУЗА" else "ОПЕНИНГ  ·  СЕЙЧАС",
-                                color = silver, fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text(title.title, color = pearl, fontSize = 25.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Crossfade(paused, animationSpec = tween(if (animate) 170 else 0), label = "radioPause") { isPaused ->
+                                Text(if (isPaused) "ОПЕНИНГ  ·  ПАУЗА" else "ОПЕНИНГ  ·  СЕЙЧАС",
+                                    color = silver, fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Crossfade(title.title, animationSpec = tween(if (animate) 300 else 0), label = "radioTitle") { current ->
+                                Text(current, color = pearl, fontSize = 25.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(4.dp)
                                 .clip(RoundedCornerShape(4.dp)).background(pearl.copy(alpha = .23f))) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth(position).background(silver))
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f,1f)).background(Brush.horizontalGradient(listOf(silver.copy(alpha = .8f), pearl))))
                             }
                         }
                     }
                 }
                 TvGlassMaterial(radius = 29.dp, optical = false, clear = true) {
                     Column(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (paused) "ОК — продолжить" else "ОК — пауза", color = pearl,
-                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Crossfade(paused, animationSpec = tween(if (animate) 170 else 0), label = "radioControl") { isPaused ->
+                            Text(if (isPaused) "ОК — продолжить" else "ОК — пауза", color = pearl,
+                                fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         Text("→ — следующий", color = pearl.copy(alpha = .84f), fontSize = 15.sp)
                     }
                 }

@@ -100,9 +100,9 @@ internal fun FavouritesSaver() {
             content = { artwork() },
             overlay = {
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = .46f), .60f to Color.Transparent)))
+                    0f to Color.Black.copy(alpha = .26f), .55f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    .63f to Color.Transparent, 1f to Color.Black.copy(alpha = .55f))))
+                    .48f to Color.Transparent, .76f to Color.Black.copy(alpha = .12f), 1f to Color.Black.copy(alpha = .39f))))
                 Column(Modifier.align(Alignment.BottomStart).padding(start = 56.dp, bottom = 54.dp)
                     .widthIn(max = 640.dp)) {
                     Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
@@ -112,22 +112,24 @@ internal fun FavouritesSaver() {
                     if (slide != null) {
                         Spacer(Modifier.height(20.dp))
                         TvGlassMaterial(radius = 25.dp, clear = true) {
+                            Crossfade(slide, animationSpec = tween(if (gentleMotion) 450 else 0), label = "saverCaption") { current ->
                             Column(Modifier.padding(horizontal = 24.dp, vertical = 17.dp).widthIn(max = 580.dp)) {
-                                when (slide) {
+                                when (current) {
                                     is Slide.Frame -> {
                                         Text("ВАШ КАДР", fontSize = 12.sp, letterSpacing = 1.5.sp, color = Color(0xFFB8CFFF))
-                                        SaverFrames.caption(slide.file)?.let { Text(it, fontSize = 22.sp,
+                                        SaverFrames.caption(current.file)?.let { Text(it, fontSize = 22.sp,
                                             fontWeight = FontWeight.SemiBold, color = Color(0xFFF9F5F0), maxLines = 2,
                                             overflow = TextOverflow.Ellipsis) }
                                     }
                                     is Slide.Art -> {
-                                        Text(slide.title.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
+                                        Text(current.title.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFFF9F5F0), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(slide.title.meta, fontSize = 15.sp, color = Color(0xFFB8CFFF), maxLines = 2,
+                                        Text(current.title.meta, fontSize = 15.sp, color = Color(0xFFB8CFFF), maxLines = 2,
                                             overflow = TextOverflow.Ellipsis)
                                     }
                                     null -> {}
                                 }
+                            }
                             }
                         }
                     }

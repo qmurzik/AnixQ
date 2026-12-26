@@ -75,6 +75,39 @@ class PanoramaTest {
         TvAppearance.select(TvAppearance.Mode.CLASSIC)
         assertEquals(Bookmark.PLANNED,Store.bookmark(titles[0].slug))
     }
+    @Test fun crystalSelectionAndQualityPersistWithoutChangingOtherDeviceData() {
+        Store.setBookmark(titles[0], Bookmark.PLANNED)
+        TvAppearance.select(TvAppearance.Mode.GLASS)
+        TvAppearance.chooseGlassQuality(TvAppearance.GlassQuality.ECONOMY)
+        TvAppearance.init(context)
+        assertEquals(TvAppearance.Mode.GLASS, TvAppearance.mode.value)
+        assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value)
+        assertEquals(Bookmark.PLANNED, Store.bookmark(titles[0].slug))
+        TvAppearance.select(TvAppearance.Mode.NEON)
+        assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value)
+    }
+
+    @Test fun crystalUsesTheSameRailAndTheFourModeSettingsControl() {
+        val nav = Nav().apply { picking = false; tab = Tab.SETTINGS }
+        rule.setContent { AnixTheme { App(nav) } }
+        settleInitialFocus()
+        TvAppearance.Mode.entries.forEach { rule.onNodeWithTag("tv-style-${it.name}").assertExists() }
+        rule.onNodeWithTag("tv-style-GLASS").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.onNodeWithTag("tv-style-GLASS").performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.runOnIdle {
+            assertEquals(TvAppearance.Mode.GLASS, TvAppearance.mode.value)
+            assertEquals(Tab.SETTINGS, nav.tab)
+        }
+        rule.onNodeWithTag("tv-glass-quality-ECONOMY").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.onNodeWithTag("tv-glass-quality-ECONOMY").performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.runOnIdle { assertEquals(TvAppearance.GlassQuality.ECONOMY, TvAppearance.glassQuality.value) }
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithTag("panorama-nav-SETTINGS").assertIsFocused()
+        rule.onNodeWithTag("panorama-nav-SETTINGS").performKeyInput { pressKey(Key.DirectionRight) }
+        rule.onNodeWithTag("panorama-nav-SETTINGS").assertIsNotFocused()
+        capture("crystal-settings")
+    }
+
     @Test fun bothInterfacesCanBeSelectedUsingTheRealSettingsControl() {
         val nav = Nav().apply { picking = false; tab = Tab.SETTINGS }
         rule.setContent { AnixTheme { App(nav) } }

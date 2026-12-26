@@ -25,9 +25,12 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Profiles
 import ru.qmods.anixq.tv.data.Updater
 import ru.qmods.anixq.tv.ui.*
+import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 /** Alternate chrome owns focus only while visible. Player and remote navigation keep the same Nav. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -36,14 +39,16 @@ fun PanoramaShell(nav: Nav, holder: androidx.compose.runtime.saveable.SaveableSt
     val content = remember { FocusRequester() }
     val rail = remember { Tab.entries.associateWith { FocusRequester() } }
     var inRail by remember { mutableStateOf(false) }
-    val railWidth by animateDpAsState(if (inRail) 216.dp else 84.dp, tween(motionMillis(220)), label = "navigation-width")
+    val crystal = LocalCrystal.current
+    val closedWidth = if (crystal) 100.dp else 84.dp
+    val railWidth by animateDpAsState(if (inRail) (if (crystal) 232.dp else 216.dp) else closedWidth, tween(motionMillis(220)), label = "navigation-width")
     DisposableEffect(Unit) { onDispose { Focus.barActive = false } }
     BackHandler(enabled = !inRail || nav.tab != Tab.HOME) {
         if (!inRail) runCatching { rail.getValue(nav.tab).requestFocus() }
         else { nav.tab = Tab.HOME; runCatching { rail.getValue(Tab.HOME).requestFocus() } }
     }
     Box(Modifier.fillMaxSize().background(P.bg).testTag("panorama-shell")) {
-        Box(Modifier.fillMaxSize().padding(start = 84.dp).cinemaEntrance(nav.tab).focusRequester(content)
+        Box(Modifier.fillMaxSize().padding(start = closedWidth).cinemaEntrance(nav.tab).focusRequester(content)
             .focusProperties { exit = { if (it == FocusDirection.Left) rail.getValue(nav.tab) else FocusRequester.Default } }.focusRestorer().focusGroup()) {
             holder.SaveableStateProvider("panorama:${nav.tab}") {
                 when (nav.tab) {
@@ -60,8 +65,9 @@ fun PanoramaShell(nav: Nav, holder: androidx.compose.runtime.saveable.SaveableSt
         AnimatedVisibility(inRail, enter = fadeIn(tween(motionMillis(180))), exit = fadeOut(tween(motionMillis(140)))) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to P.bg.copy(alpha = .8f), .4f to Color.Transparent)))
         }
-        Column(Modifier.width(railWidth).fillMaxHeight().background(P.bg.copy(alpha = .98f))
-            .padding(horizontal = 14.dp, vertical = 24.dp)
+        val railBody: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()
+            .padding(horizontal = 14.dp, vertical = if (crystal) 16.dp else 24.dp)
             .onFocusChanged { inRail = it.hasFocus; Focus.barActive = it.hasFocus }
             .focusProperties { enter = { rail.getValue(nav.tab) } }
             .onPreviewKeyEvent {
@@ -90,16 +96,35 @@ fun PanoramaShell(nav: Nav, holder: androidx.compose.runtime.saveable.SaveableSt
             RailItem(Tab.SETTINGS, nav.tab == Tab.SETTINGS, inRail,
                 Modifier.focusRequester(rail.getValue(Tab.SETTINGS)).testTag("panorama-nav-SETTINGS")) { nav.tab = Tab.SETTINGS }
             if (inRail && Updater.available != null) Text("Доступно обновление", color = P.accent, fontSize = 10.sp, modifier = Modifier.padding(10.dp))
-            Text(if (inRail) "ANIXQ · ПАНОРАМА" else "TV", color = P.muted, letterSpacing = 1.sp, fontSize = 8.sp,
+            Text(if (inRail) (if (crystal) "ANIXQ · LIQUID GLASS" else "ANIXQ · ПАНОРАМА") else "TV", color = P.muted, letterSpacing = 1.sp, fontSize = 8.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp))
         }
+        }
+        if (crystal) {
+            // A dedicated, static backdrop means neither lazy posters nor the hover decoder
+            // are included in the glass sampler. The artwork above/next to the rail stays sharp.
+            val rows by HomeData.rows.collectAsState()
+            val art = Store.continueList.firstOrNull()?.title?.poster ?: rows.firstOrNull()?.second?.firstOrNull()?.poster
+            TvGlassBackdrop(
+                modifier = Modifier.width(railWidth).fillMaxHeight().padding(horizontal = 7.dp, vertical = 18.dp)
+                    .clip(RoundedCornerShape(26.dp)),
+                content = {
+                    Box(Modifier.fillMaxSize().background(Color(0xFF18243D)))
+                    Ambient(art, Modifier.fillMaxSize(), alpha = .58f)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                        Color(0xFF8F80C1).copy(alpha = .40f), Color(0xFF14213A).copy(alpha = .75f),
+                        Color(0xFF438C97).copy(alpha = .36f)))))
+                }, overlay = {
+                    TvGlassMaterial(Modifier.fillMaxSize(), radius = 26.dp, strong = true) { railBody() }
+                })
+        } else Box(Modifier.width(railWidth).fillMaxHeight().background(P.bg.copy(alpha = .98f))) { railBody() }
     }
 }
 
 @Composable
 private fun RailItem(tab: Tab, selected: Boolean, expanded: Boolean, modifier: Modifier, onClick: () -> Unit) {
     PSurface(onClick, modifier.fillMaxWidth(), selected = selected, radius = 10.dp) {
-        Row(Modifier.height(44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.height(if (LocalCrystal.current) 48.dp else 44.dp).padding(horizontal = if (LocalCrystal.current) 12.dp else 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Icon(tab.icon, tab.label, Modifier.size(20.dp))
             if (expanded) Text(tab.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)

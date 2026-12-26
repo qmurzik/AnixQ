@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -199,7 +200,8 @@ fun App(nav: Nav) {
             delay(5_000)
         }
     }
-    Box(Modifier.fillMaxSize().background(C.bg).onPreviewKeyEvent { e ->
+    CompositionLocalProvider(LocalCrystal provides (appearance == TvAppearance.Mode.GLASS)) {
+    Box(Modifier.fillMaxSize().background(if (LocalCrystal.current) Color(0xFF080B14) else C.bg).onPreviewKeyEvent { e ->
         lastKey = System.currentTimeMillis()
         // Any key just wakes up from the screensaver.
         if (saver) { if (e.type == KeyEventType.KeyUp) saver = false; return@onPreviewKeyEvent true }
@@ -209,7 +211,8 @@ fun App(nav: Nav) {
         } else false
     }) {
         if (nav.picking && top == null) {
-            ProfilePicker { nav.updateDefaultCatalog(Store.defaultCatalog); nav.picking = false; Focus.reset("home"); nav.tab = Tab.HOME }
+            val pick: @Composable () -> Unit = { ProfilePicker { nav.updateDefaultCatalog(Store.defaultCatalog); nav.picking = false; Focus.reset("home"); nav.tab = Tab.HOME } }
+            if (LocalCrystal.current) ru.qmods.anixq.tv.ui.panorama.CinemaTheme(content = pick) else pick()
             return@Box
         }
         when (top) {
@@ -217,7 +220,7 @@ fun App(nav: Nav) {
                 BackHandler(enabled = nav.tab != Tab.HOME) { nav.tab = Tab.HOME }
                 if (appearance == TvAppearance.Mode.NEON) {
                     ru.qmods.anixq.tv.ui.neon.NeonTheme { ru.qmods.anixq.tv.ui.neon.NeonShell(nav, holder) }
-                } else if (appearance == TvAppearance.Mode.PANORAMA) {
+                } else if (appearance == TvAppearance.Mode.PANORAMA || appearance == TvAppearance.Mode.GLASS) {
                     ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaShell(nav, holder) }
                 } else {
                 // Each tab draws its own backdrop and leaves room for the bar on top.
@@ -241,16 +244,17 @@ fun App(nav: Nav) {
             }
             is TitleRoute -> holder.SaveableStateProvider(appearance.name + top.scope + nav.stack.size) {
                 if (appearance == TvAppearance.Mode.NEON) ru.qmods.anixq.tv.ui.neon.NeonTheme { ru.qmods.anixq.tv.ui.neon.NeonTitle(nav, top.catalogTitle) }
-                else if (appearance == TvAppearance.Mode.PANORAMA) ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaTitle(nav, top.catalogTitle) }
+                else if (appearance == TvAppearance.Mode.PANORAMA || appearance == TvAppearance.Mode.GLASS) ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaTitle(nav, top.catalogTitle) }
                 else TitleScreen(nav, top.catalogTitle)
             }
             is PlayerRoute -> PlayerScreen(nav, top)
-            LoginRoute -> LoginScreen(nav)
+            LoginRoute -> if (LocalCrystal.current) ru.qmods.anixq.tv.ui.panorama.CinemaTheme { LoginScreen(nav) } else LoginScreen(nav)
             RadioRoute -> OpeningsRadio(nav)
         }
         LaunchedEffect(saver) { PreviewClips.saverActive = saver }
         androidx.compose.animation.AnimatedVisibility(saver, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(1200)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(300))) { Screensaver() }
+    }
     }
 }
 
@@ -410,7 +414,8 @@ data class Choice(val label: String, val selected: Boolean = false, val hint: St
 @Composable
 fun ChoiceDialog(title: String, choices: List<Choice>, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.widthIn(min = 360.dp, max = 520.dp).background(C.card, RoundedCornerShape(20.dp)).padding(20.dp)) {
+        val content: @Composable () -> Unit = {
+            Column {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp))
             val initial = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
             val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (initial - 2).coerceAtLeast(0))
@@ -430,6 +435,13 @@ fun ChoiceDialog(title: String, choices: List<Choice>, onDismiss: () -> Unit, on
                     }
                 }
             }
+            }
+        }
+        if (LocalCrystal.current) {
+            ru.qmods.anixq.tv.ui.glass.TvGlassMaterial(Modifier.widthIn(min = 360.dp, max = 520.dp),
+                radius = 24.dp, optical = false, strong = true) { Box(Modifier.padding(20.dp)) { content() } }
+        } else {
+            Box(Modifier.widthIn(min = 360.dp, max = 520.dp).background(C.card, RoundedCornerShape(20.dp)).padding(20.dp)) { content() }
         }
     }
 }

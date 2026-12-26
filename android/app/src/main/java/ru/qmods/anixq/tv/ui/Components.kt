@@ -63,6 +63,8 @@ import ru.qmods.anixq.tv.data.Title
 import ru.qmods.anixq.tv.data.WatchEntry
 
 val LocalCinema = androidx.compose.runtime.staticCompositionLocalOf { false }
+/** Crystal includes the cinema navigation grammar, but has its own colors and optical material. */
+val LocalCrystal = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 object C {
     val bg = Color(0xFF0A0A0F)
@@ -135,7 +137,8 @@ fun Focusable(
     content: @Composable () -> Unit,
 ) {
     if (LocalCinema.current) {
-        ru.qmods.anixq.tv.ui.panorama.PSurface(onClick, modifier, onLongClick = onLongClick, radius = radius, content = content)
+        ru.qmods.anixq.tv.ui.panorama.PSurface(onClick, modifier, selected = LocalCrystal.current && container == C.cardHi,
+            onLongClick = onLongClick, radius = radius, content = content)
         return
     }
     val dark = if (focusedContainer.luminance() > 0.5f) Color.Black else C.text

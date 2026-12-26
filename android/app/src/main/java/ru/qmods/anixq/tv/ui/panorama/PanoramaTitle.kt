@@ -40,6 +40,7 @@ import ru.qmods.anixq.tv.data.sources.YummyAccount
 import ru.qmods.anixq.tv.ui.rememberTvTitleData
 import ru.qmods.anixq.tv.ui.TvCatalogFallback
 import ru.qmods.anixq.tv.ui.*
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 @Composable
 fun PanoramaTitle(nav: Nav, start: Title) {
@@ -83,15 +84,18 @@ fun PanoramaTitle(nav: Nav, start: Title) {
     val scroll = rememberLazyListState()
     LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().background(P.bg).testTag("panorama-title"), contentPadding = PaddingValues(bottom = 50.dp)) {
         item("hero") {
-            Box(Modifier.fillMaxWidth().heightIn(min = 355.dp)) {
+            CinemaArtwork(Modifier.fillMaxWidth().heightIn(min = if (LocalCrystal.current) 375.dp else 355.dp), art = {
                 Cover(detail?.background ?: title.poster, Modifier.align(Alignment.TopEnd).width(790.dp).height(365.dp))
                 Box(Modifier.fillMaxWidth().height(375.dp).background(Brush.horizontalGradient(0f to P.bg, .42f to P.bg.copy(alpha = .97f), 1f to P.bg.copy(alpha = .1f))))
                 Box(Modifier.fillMaxWidth().height(375.dp).background(Brush.verticalGradient(.5f to Color.Transparent, 1f to P.bg)))
+            }, overlay = {
                 Column(Modifier.padding(start = 52.dp, end = 52.dp, top = 24.dp, bottom = 24.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         PButton("Назад", Icons.AutoMirrored.Rounded.ArrowBack, modifier = Modifier.testTag("panorama-title-back")) { nav.pop() }
                         Eyebrow(playbackSourceLabel(ru.qmods.anixq.tv.data.sources.SourceIds.catalogSource(title.slug)), Modifier.weight(1f).padding(start = 20.dp))
-                        PClock()
+                        if (LocalCrystal.current) TvGlassMaterial(radius = 22.dp) {
+                            Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp)) { PClock() }
+                        } else PClock()
                     }
                     Column(Modifier.padding(top = 25.dp).width(700.dp)) {
                         Eyebrow(when (title.statusId) { 1 -> "В ЭФИРЕ"; 2 -> "ЗАВЕРШЕНО"; 3 -> "СКОРО"; else -> "АНИМЕ" })
@@ -118,7 +122,7 @@ fun PanoramaTitle(nav: Nav, start: Title) {
                         Recap.daysAway(start.id)?.let { days -> Text("Прошло $days дн. — начнём на 30 секунд раньше", color = P.accent, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp)) }
                     }
                 }
-            }
+            })
         }
         if (options.isNotEmpty()) item("sources") {
             Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 52.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

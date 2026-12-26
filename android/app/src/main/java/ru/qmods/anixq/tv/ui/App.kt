@@ -220,7 +220,9 @@ fun App(nav: Nav) {
                 BackHandler(enabled = nav.tab != Tab.HOME) { nav.tab = Tab.HOME }
                 if (appearance == TvAppearance.Mode.NEON) {
                     ru.qmods.anixq.tv.ui.neon.NeonTheme { ru.qmods.anixq.tv.ui.neon.NeonShell(nav, holder) }
-                } else if (appearance == TvAppearance.Mode.PANORAMA || appearance == TvAppearance.Mode.GLASS) {
+                } else if (appearance == TvAppearance.Mode.GLASS) {
+                    ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.ApertureShell(nav, holder) }
+                } else if (appearance == TvAppearance.Mode.PANORAMA) {
                     ru.qmods.anixq.tv.ui.panorama.CinemaTheme { ru.qmods.anixq.tv.ui.panorama.PanoramaShell(nav, holder) }
                 } else {
                 // Each tab draws its own backdrop and leaves room for the bar on top.

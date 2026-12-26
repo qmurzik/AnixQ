@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -54,6 +56,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.HighQuality
@@ -69,6 +72,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -770,8 +774,9 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     var swallowUp by remember { mutableStateOf<Key?>(null) }
     val playBtn = remember { FocusRequester() }
     val skipBtn = remember { FocusRequester() }
-    val glassEpisodesBtn = remember { FocusRequester() }
-    var restoreEpisodes by remember { mutableStateOf(false) }
+    val glassUtilityFocus = remember { GlassPlayerUtility.entries.associateWith { FocusRequester() } }
+    val glassEpisodesBtn = glassUtilityFocus.getValue(GlassPlayerUtility.EPISODES)
+    var restoreUtility by remember { mutableStateOf<GlassPlayerUtility?>(null) }
 
     // Booleans derived from the playback position: the screen redraws when they flip, not 4× a second.
     val showNext by remember(m) { derivedStateOf { m.showNext } }
@@ -825,10 +830,11 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     LaunchedEffect(controls, panel, dialog) {
         delay(60)
         if (dialog != null || panel != Panel.NONE) return@LaunchedEffect
-        if (glass && controls && restoreEpisodes) {
-            val restored = runCatching { glassEpisodesBtn.requestFocus(); true }.getOrDefault(false)
+        if (glass && controls && restoreUtility != null) {
+            val target = restoreUtility?.let { glassUtilityFocus[it] }
+            val restored = target != null && runCatching { target.requestFocus(); true }.getOrDefault(false)
             if (!restored) runCatching { playBtn.requestFocus() }
-            restoreEpisodes = false
+            restoreUtility = null
         } else runCatching { if (controls) (if (inOpening) skipBtn else playBtn).requestFocus() else root.requestFocus() }
     }
 
@@ -840,13 +846,30 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         }
     }
 
+    fun closeOptions() {
+        dialog = null
+        if (glass) {
+            controls = true
+            lastInput = System.currentTimeMillis()
+        }
+    }
+
+    fun openGlassOption(key: String, utility: GlassPlayerUtility) {
+        restoreUtility = utility
+        dialog = key
+    }
+
+    val optionMenu = playerOptionMenu(m, dialog, glass) { next ->
+        if (next == null) closeOptions() else dialog = next
+    }
+
     fun show() { controls = true; lastInput = System.currentTimeMillis() }
     fun exit() { m.release(); nav.pop() }
     m.onExit = { exit() }
 
     BackHandler {
         when {
-            dialog != null -> dialog = null
+            dialog != null -> closeOptions()
             panel != Panel.NONE -> closeEpisodes()
             controls -> controls = false
             showNext && !m.nextDismissed -> m.nextDismissed = true
@@ -873,7 +896,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
             }
             .focusRequester(root)
             .onKeyEvent { ev ->
-                if (controls || panel != Panel.NONE || ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (controls || panel != Panel.NONE || (glass && dialog != null) || ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 if (ev.nativeKeyEvent.repeatCount == 0 && (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)) swallowUp = ev.key
                 val repeat = ev.nativeKeyEvent.repeatCount
                 when (ev.key) {
@@ -895,7 +918,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
                         true
                     }
                     Key.DirectionUp -> { show(); true }
-                    Key.DirectionDown -> { restoreEpisodes = false; panel = Panel.EPISODES; true }
+                    Key.DirectionDown -> { restoreUtility = null; panel = Panel.EPISODES; true }
                     else -> false
                 }
             }
@@ -934,7 +957,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         }
 
         // Seek feedback without the full panel: slim bar + time at the bottom, like a TV box player.
-        if (seekAcc != 0.0 && !controls && (!glass || panel == Panel.NONE))
+        if (seekAcc != 0.0 && !controls && (!glass || (panel == Panel.NONE && dialog == null)))
             SeekPreview(m, seekAcc, Modifier.align(Alignment.BottomCenter))
 
         // Toast
@@ -948,19 +971,20 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         }
 
         // Pause screen: what you're watching, calmly, until you press OK.
-        AnimatedVisibility(!controls && !m.playing && m.message == null && !showNext && panel == Panel.NONE && seekAcc == 0.0 && m.dur > 0,
+        AnimatedVisibility(!controls && !m.playing && m.message == null && !showNext && panel == Panel.NONE &&
+            (!glass || dialog == null) && seekAcc == 0.0 && m.dur > 0,
             enter = fadeIn(tween(500)), exit = fadeOut(tween(150)), modifier = Modifier.fillMaxSize()) { PauseScreen(m) }
 
         // Skip opening — big and obvious, OK does it
-        if (!controls && panel == Panel.NONE && inRecap && !Store.autoSkipOpening && !Store.marathon && seekAcc == 0.0) {
+        if (!controls && panel == Panel.NONE && (!glass || dialog == null) && inRecap && !Store.autoSkipOpening && !Store.marathon && seekAcc == 0.0) {
             ActionCard("Пропустить пересказ", "нажмите OK", Modifier.align(Alignment.BottomEnd).padding(48.dp))
         }
-        if (!controls && panel == Panel.NONE && inOpening && !Store.autoSkipOpening && seekAcc == 0.0) {
+        if (!controls && panel == Panel.NONE && (!glass || dialog == null) && inOpening && !Store.autoSkipOpening && seekAcc == 0.0) {
             ActionCard("Пропустить опенинг", "нажмите OK", Modifier.align(Alignment.BottomEnd).padding(48.dp))
         }
 
         // Next episode
-        if (!controls && panel == Panel.NONE && showNext && seekAcc == 0.0) {
+        if (!controls && panel == Panel.NONE && (!glass || dialog == null) && showNext && seekAcc == 0.0) {
             val ep = m.episodes.getOrNull(m.index + 1)
             ActionCard("Серия ${ep?.number ?: ""}" + (ep?.let { ru.qmods.anixq.tv.data.Spoilers.title(m.title.id, it) }?.takeIf { !it.startsWith("Серия") }?.let { " · $it" } ?: ""),
                 if (countdown) "через $count с  ·  OK — сейчас" else "OK — смотреть следующую",
@@ -975,10 +999,16 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         if (glass) {
             GlassPlayerChrome(m, controls, panel == Panel.EPISODES, playBtn, skipBtn, glassEpisodesBtn,
                 onAny = { lastInput = System.currentTimeMillis() },
-                onEpisodes = { restoreEpisodes = true; panel = Panel.EPISODES },
-                onPickEpisode = { i -> restoreEpisodes = false; panel = Panel.NONE; controls = false; m.load(i) },
-                onCloseEpisodes = { closeEpisodes() }, onDub = { dialog = "dub" }, onQuality = { dialog = "quality" },
-                onHide = { controls = false }, onMore = { dialog = "more" }, onSource = { dialog = "source" }, onBalancer = { dialog = "balancer" })
+                onEpisodes = { restoreUtility = GlassPlayerUtility.EPISODES; panel = Panel.EPISODES },
+                onPickEpisode = { i -> restoreUtility = null; panel = Panel.NONE; controls = false; m.load(i) },
+                onCloseEpisodes = { closeEpisodes() },
+                onDub = { openGlassOption("dub", GlassPlayerUtility.DUB) },
+                onQuality = { openGlassOption("quality", GlassPlayerUtility.QUALITY) },
+                onHide = { controls = false },
+                onMore = { openGlassOption("more", GlassPlayerUtility.MORE) },
+                onSource = { openGlassOption("source", GlassPlayerUtility.SOURCE) },
+                onBalancer = { openGlassOption("balancer", GlassPlayerUtility.BALANCER) },
+                optionDrawer = optionMenu, onCloseOptions = { closeOptions() }, optionFocus = glassUtilityFocus)
         } else {
             // Existing controls and bottom episode shelf for Classic, Panorama and Neon.
             AnimatedVisibility(controls && panel == Panel.NONE, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -1006,86 +1036,114 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         } else m.say("Оценка $score сохранена")
     }
 
-    when (dialog) {
-        "source" -> ChoiceDialog("Источник", m.sourceOptions.map { source -> Choice(ru.qmods.anixq.tv.data.playbackSourceLabel(source), source == m.player?.source) }, { dialog = null }) { i ->
-            dialog = null; m.selectSource(m.sourceOptions[i])
+
+    if (dialog == "room") RoomDialog(onClose = { closeOptions() })
+    else if (!glass) optionMenu?.let { menu ->
+        ChoiceDialog(menu.title, menu.choices, { closeOptions() }, menu.onPick)
+    }
+}
+
+/** Shared list model. Classic/Neon/Panorama retain ChoiceDialog presentation and these callbacks. */
+internal data class GlassPlayerOptionDrawer(
+    val key: String, val title: String, val choices: List<Choice>, val onPick: (Int) -> Unit,
+)
+
+internal fun glassPlayerInitialChoice(choices: List<Choice>): Int =
+    if (choices.isEmpty()) -1 else choices.indexOfFirst { it.selected }.coerceAtLeast(0)
+
+private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDialog: (String?) -> Unit): GlassPlayerOptionDrawer? {
+    val kind = key ?: return null
+    fun menu(title: String, choices: List<Choice>, pick: (Int) -> Unit) =
+        GlassPlayerOptionDrawer(kind, title, choices) { index -> if (index in choices.indices) pick(index) }
+    return when (kind) {
+        "source" -> {
+            val sources = m.sourceOptions.toList()
+            menu("Источник", sources.map { source -> Choice(ru.qmods.anixq.tv.data.playbackSourceLabel(source), source == m.player?.source) }) { i ->
+                setDialog(null); m.selectSource(sources[i])
+            }
         }
-        "balancer" -> ChoiceDialog("Балансер", m.balancerOptions.map { Choice(PlaybackLabels.balancer(it), it == m.player?.balancer) }, { dialog = null }) { i ->
-            dialog = null; m.selectBalancer(m.balancerOptions[i])
+        "balancer" -> {
+            val balancers = m.balancerOptions.toList()
+            menu("Балансер", balancers.map { Choice(PlaybackLabels.balancer(it), it == m.player?.balancer) }) { i ->
+                setDialog(null); m.selectBalancer(balancers[i])
+            }
         }
         "dub" -> {
             val teams = m.dubOptions.groupBy { it.team.id }.values.map { ps -> ps.first().team to ps }
-            ChoiceDialog("Озвучка", teams.map { (t, ps) ->
+            menu("Озвучка", teams.map { (t, _) ->
                 Choice(PlaybackLabels.dub(t.name), t.id == m.player?.team?.id, if (t.isSubtitles) "Субтитры" else null)
-            }, { dialog = null }) { i ->
-                dialog = null
+            }) { i ->
+                setDialog(null)
                 val t = teams[i].first
                 Store.setDubs(listOf(t.name) + Store.dubs.filter { !it.equals(t.name, true) })
-                m.load(m.index, teamId = t.id, keepPos = m.pos, selected=teams[i].second.first())
+                m.load(m.index, teamId = t.id, keepPos = m.pos, selected = teams[i].second.first())
             }
         }
-        "more" -> ChoiceDialog("Ещё", listOfNotNull(
-            if (m.sourceOptions.size > 1) Choice("Источник", hint = m.player?.sourceLabel) else null,
-            if (m.balancerOptions.size > 1) Choice("Балансер", hint = m.player?.balancer) else null,
-            if (m.native) Choice("Скорость", hint = speedLabel(m.speed)) else null,
-            if (m.native && m.player?.subtitles?.isNotEmpty() == true) Choice("Субтитры", hint = if (m.subtitlesOn) "включены" else "выключены") else null,
-            if (m.native) Choice("Апскейлер", hint = upscaleMode(m.upscale).name +
-                (Upscaler.lastInfo.takeIf { m.upscale > 0 && it.isNotEmpty() }?.let { " · $it" } ?: "")) else null,
-            if (m.native) Choice("Цвет картинки", hint = Picture.presets.firstOrNull { it.second == ColorTuning.value }?.first ?: "свой") else null,
-            if (m.native) Choice("Звук", hint = SoundMode.current.title) else null,
-            Choice("Режим марафона", hint = if (Store.marathon) "включён: без опенингов и эндингов, серии подряд" else "выключен"),
-            Choice("Смотреть вместе", hint = if (ru.qmods.anixq.tv.data.Room.roomId.value != null) "комната открыта" else "друзья с телефона или браузера"),
-            Choice("Таймер сна", hint = when {
-                m.sleepAfterEpisode -> "после этой серии"
-                m.sleepAt > 0 -> "через ${((m.sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} мин"
-                else -> "выключен"
-            }),
-            if (m.native) Choice("Кадр в заставку", hint = "этот момент появится в заставке ТВ") else null,
-        ).let { opts -> opts }, { dialog = null }) { i ->
-            val hasSubs = m.native && m.player?.subtitles?.isNotEmpty() == true
-            val keys = listOfNotNull(if (m.sourceOptions.size > 1) "source" else null, if (m.balancerOptions.size > 1) "balancer" else null, if (m.native) "speed" else null, if (hasSubs) "subs" else null, if (m.native) "upscale" else null,
-                if (m.native) "color" else null, if (m.native) "sound" else null, "marathon", "room", "sleep", if (m.native) "frame" else null)
-            when (val k = keys.getOrNull(i)) {
-                "subs" -> { dialog = null; m.toggleSubtitles() }
-                "frame" -> { dialog = null; m.exo?.captureFrame { b -> if (b != null && SaverFrames.save(b, m.title.title)) m.say("Кадр добавлен в заставку") else m.say("Не удалось взять кадр") } }
-                "marathon" -> { dialog = null; Store.marathon = !Store.marathon; m.say(if (Store.marathon) "Марафон: без опенингов и эндингов, серии подряд" else "Марафон выключен") }
-                else -> dialog = k
+        "more" -> {
+            // Keep each displayed row next to its action key, so live source updates cannot
+            // shift the selected row to a different operation.
+            val opts = buildList<Pair<String, Choice>> {
+                if (m.sourceOptions.size > 1) add("source" to Choice("Источник", hint = m.player?.sourceLabel))
+                if (m.balancerOptions.size > 1) add("balancer" to Choice("Балансер", hint = m.player?.balancer))
+                if (m.native) add("speed" to Choice("Скорость", hint = speedLabel(m.speed)))
+                if (m.native && m.player?.subtitles?.isNotEmpty() == true)
+                    add("subs" to Choice("Субтитры", hint = if (m.subtitlesOn) "включены" else "выключены"))
+                if (m.native) add("upscale" to Choice("Апскейлер", hint = upscaleMode(m.upscale).name +
+                    (Upscaler.lastInfo.takeIf { m.upscale > 0 && it.isNotEmpty() }?.let { " · $it" } ?: "")))
+                if (m.native) add("color" to Choice("Цвет картинки", hint = Picture.presets.firstOrNull { it.second == ColorTuning.value }?.first ?: "свой"))
+                if (m.native) add("sound" to Choice("Звук", hint = SoundMode.current.title))
+                add("marathon" to Choice("Режим марафона", hint = if (Store.marathon) "включён: без опенингов и эндингов, серии подряд" else "выключен"))
+                add("room" to Choice("Смотреть вместе", hint = if (ru.qmods.anixq.tv.data.Room.roomId.value != null) "комната открыта" else "друзья с телефона или браузера"))
+                add("sleep" to Choice("Таймер сна", hint = when {
+                    m.sleepAfterEpisode -> "после этой серии"
+                    m.sleepAt > 0 -> "через ${((m.sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} мин"
+                    else -> "выключен"
+                }))
+                if (m.native) add("frame" to Choice("Кадр в заставку", hint = "этот момент появится в заставке ТВ"))
+            }
+            menu("Ещё", opts.map { it.second }) { i ->
+                when (val k = opts[i].first) {
+                    "subs" -> { setDialog(null); m.toggleSubtitles() }
+                    "frame" -> { setDialog(null); m.exo?.captureFrame { b -> if (b != null && SaverFrames.save(b, m.title.title)) m.say("Кадр добавлен в заставку") else m.say("Не удалось взять кадр") } }
+                    "marathon" -> { setDialog(null); Store.marathon = !Store.marathon; m.say(if (Store.marathon) "Марафон: без опенингов и эндингов, серии подряд" else "Марафон выключен") }
+                    else -> setDialog(k)
+                }
             }
         }
-        "room" -> RoomDialog(onClose = { dialog = null })
         "color" -> {
-            // Presets, then finer saturation steps (sliders are awkward with a remote).
             val cur = ColorTuning.value
             val sats = listOf(0.8f, 0.9f, 1.1f, 1.2f, 1.35f, 1.5f)
             val opts = Picture.presets.map { (n, p) -> Choice(n, p == cur) } +
                 sats.map { v -> Choice("Насыщенность ${"%+d".format(((v - 1) * 100).toInt())}%", abs(cur.saturation - v) < 0.01f && cur.copy(saturation = 1f) == Picture()) }
-            ChoiceDialog("Цвет картинки", opts, { dialog = null }) { i ->
-                dialog = null
+            menu("Цвет картинки", opts) { i ->
+                setDialog(null)
                 m.setPicture(if (i < Picture.presets.size) Picture.presets[i].second else Picture(saturation = sats[i - Picture.presets.size]))
             }
         }
-        "sound" -> ChoiceDialog("Звук", SoundMode.entries.map { Choice(it.title, it == SoundMode.current, it.subtitle) }, { dialog = null }) { i ->
-            dialog = null; m.setSound(SoundMode.entries[i])
+        "sound" -> menu("Звук", SoundMode.entries.map { Choice(it.title, it == SoundMode.current, it.subtitle) }) { i ->
+            setDialog(null); m.setSound(SoundMode.entries[i])
         }
         "upscale" -> {
-            val strong = !ru.qmods.anixq.tv.data.Store.weakDevice
+            val strong = !Store.weakDevice
             val modes = UPSCALE_MODES.filter { strong || !it.heavy || it.id == m.upscale }
             val opts = modes.map { Choice(it.name, m.upscale == it.id, it.hint) } +
                 Choice(if (m.compare) "Выключить сравнение" else "Сравнить: левая половина без обработки", hint = "чтобы увидеть разницу")
-            ChoiceDialog("Апскейлер", opts, { dialog = null }) { i ->
-                dialog = null
+            menu("Апскейлер", opts) { i ->
+                setDialog(null)
                 if (i == modes.size) { if (m.upscale == 0) m.setUpscaleMode(3); m.toggleCompare() }
                 else modes[i].id.let { if (it != m.upscale) m.setUpscaleMode(it) }
             }
         }
         "speed" -> {
             val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-            ChoiceDialog("Скорость", speeds.map { Choice(speedLabel(it), it == m.speed) }, { dialog = null }) { i -> dialog = null; m.applySpeed(speeds[i]) }
+            menu("Скорость", speeds.map { Choice(speedLabel(it), it == m.speed) }) { i -> setDialog(null); m.applySpeed(speeds[i]) }
         }
         "sleep" -> {
             val opts = listOf("Выключить" to 0, "Через 15 минут" to 15, "Через 30 минут" to 30, "Через 1 час" to 60, "После этой серии" to -1)
-            ChoiceDialog("Таймер сна", opts.map { Choice(it.first) }, { dialog = null }) { i ->
-                dialog = null
+            val title = if (glass && m.sleepAt > 0) "Таймер сна · ${((m.sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} мин" else "Таймер сна"
+            menu(title, opts.map { (label, duration) -> Choice(label, selected = glass &&
+                ((duration == -1 && m.sleepAfterEpisode) || (duration == 0 && !m.sleepAfterEpisode && m.sleepAt <= 0))) }) { i ->
+                setDialog(null)
                 val mins = opts[i].second
                 m.sleepAfterEpisode = mins == -1
                 m.sleepAt = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else 0
@@ -1097,14 +1155,15 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
             val keys = p?.hrefs?.keys?.sortedByDescending { qualityHeight(it) } ?: emptyList()
             val kodikToo = m.players.any { it.team.id == p?.team?.id && it.isKodik }
             val opts = keys.map { Choice(it, m.native && it == m.quality) } + listOfNotNull(if (kodikToo) Choice("Плеер Kodik", !m.native, "если основной не грузится") else null)
-            ChoiceDialog("Качество", opts, { dialog = null }) { i ->
-                dialog = null
+            menu("Качество", opts) { i ->
+                setDialog(null)
                 if (i < keys.size) {
                     qualityHeight(keys[i]).takeIf { it != Int.MAX_VALUE && it > 0 }?.let { Store.preferredQuality = it }
                     m.load(m.index, keepPos = m.pos, qualityKey = keys[i])
                 } else m.load(m.index, keepPos = m.pos, preferKodik = true)
             }
         }
+        else -> null
     }
 }
 
@@ -1187,6 +1246,9 @@ internal fun glassPlayerLayout(widthDp: Float): GlassPlayerLayout =
     GlassPlayerLayout(sideInset = (widthDp * .05f).coerceIn(18f, 64f), showTransportStatus = widthDp >= 720f,
         drawerWidth = (widthDp * .37f).coerceIn(232f, 420f).coerceAtMost(widthDp * .48f))
 
+internal fun glassPlayerPanelWidth(widthDp: Float, activePanel: String?): Float =
+    if (activePanel == null) 0f else glassPlayerLayout(widthDp).drawerWidth
+
 internal fun glassPlayerRailWidth(widthDp: Float, drawerWidthDp: Float): Float =
     (widthDp - drawerWidthDp.coerceIn(0f, glassPlayerLayout(widthDp).drawerWidth)).coerceAtLeast(0f)
 
@@ -1206,6 +1268,15 @@ private fun tvPlayerGlass(): Boolean {
 }
 
 
+
+/** Fixed shade is a sibling of the moving UI. Never resize or slide the video scrim with a drawer. */
+@Composable
+private fun GlassPlayerScrim(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(235.dp).testTag("glass-player-scrim")
+        .background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color.Black.copy(alpha = .46f),
+            1f to Color.Black.copy(alpha = .91f))))
+}
+
 /** One shared animated width for both the panel position and the remaining control space. */
 @Composable
 internal fun GlassPlayerChrome(
@@ -1214,30 +1285,59 @@ internal fun GlassPlayerChrome(
     onAny: () -> Unit, onEpisodes: () -> Unit, onPickEpisode: (Int) -> Unit, onCloseEpisodes: () -> Unit,
     onDub: () -> Unit, onQuality: () -> Unit, onHide: () -> Unit = {}, onMore: () -> Unit = {},
     onSource: () -> Unit = {}, onBalancer: () -> Unit = {},
+    optionDrawer: GlassPlayerOptionDrawer? = null, onCloseOptions: () -> Unit = {},
+    optionFocus: Map<GlassPlayerUtility, FocusRequester> = emptyMap(),
 ) {
     val duration = glassPlayerMotionMs()
+    val activeKey = if (episodesOpen) "episodes" else optionDrawer?.key
+    var lastKey by remember { mutableStateOf<String?>(null) }
+    // Retain descriptors only for outgoing content. The active sheet always uses the live list/callback.
+    val outgoingOptions = remember { mutableMapOf<String, GlassPlayerOptionDrawer>() }
+    SideEffect {
+        if (activeKey != null) lastKey = activeKey
+        optionDrawer?.let { outgoingOptions[it.key] = it }
+    }
+    val displayedKey = activeKey ?: lastKey
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("glass-player-chrome")) {
         val frame = glassPlayerLayout(maxWidth.value)
         val maxDrawer = frame.drawerWidth.dp
         val visibleDrawer by animateDpAsState(
-            if (episodesOpen) maxDrawer else 0.dp,
-            animationSpec = tween(durationMillis = duration), label = "episode drawer width"
+            glassPlayerPanelWidth(maxWidth.value, activeKey).dp,
+            animationSpec = tween(durationMillis = duration), label = "player drawer width"
         )
         val reserved = (maxWidth.value - glassPlayerRailWidth(maxWidth.value, visibleDrawer.value)).dp
+        val showChrome = controlsVisible || activeKey != null || visibleDrawer.value > .5f
+        AnimatedVisibility(visible = showChrome, enter = fadeIn(tween(duration / 2)), exit = fadeOut(tween(duration / 2)),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            GlassPlayerScrim()
+        }
         AnimatedVisibility(
-            visible = controlsVisible || episodesOpen || visibleDrawer.value > .5f,
+            visible = showChrome,
             enter = fadeIn(tween(duration / 2)), exit = fadeOut(tween(duration / 2)),
             modifier = Modifier.fillMaxSize().padding(end = reserved),
         ) {
             GlassPlayerControls(m, playBtn, skipBtn, onAny, onEpisodes, onDub, onQuality, onHide, onMore, onSource, onBalancer,
-                episodesBtn = episodesBtn, interactionAllowed = !episodesOpen, fixedSideInset = frame.sideInset.dp)
+                episodesBtn = episodesBtn, interactionAllowed = activeKey == null, fixedSideInset = frame.sideInset.dp,
+                drawScrim = false, optionFocus = optionFocus, panelCaption = if (episodesOpen) "Серии" else optionDrawer?.title)
         }
-        // The drawer remains at a constant measured width while it slides over the untouched video.
-        // On exit its focusable children are disabled immediately; the rail can regain focus.
-        if (episodesOpen || visibleDrawer.value > .5f) {
-            GlassEpisodesDrawer(m, onPickEpisode, onCloseEpisodes, interactionAllowed = episodesOpen,
-                modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxDrawer)
-                    .offset(x = maxDrawer - visibleDrawer))
+        // Keep the drawer measured at a constant width. Changing source/dub/quality etc uses the
+        // same motion and crosses the panel content rather than dismissing the whole chrome.
+        if (displayedKey != null && (activeKey != null || visibleDrawer.value > .5f)) {
+            Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxDrawer).offset(x = maxDrawer - visibleDrawer)) {
+                Crossfade(targetState = displayedKey, animationSpec = tween(duration / 2), label = "player drawer content",
+                    modifier = Modifier.fillMaxSize()) { key ->
+                    if (key == "episodes") {
+                        GlassEpisodesDrawer(m, onPickEpisode, onCloseEpisodes, interactionAllowed = activeKey == key,
+                            modifier = Modifier.fillMaxSize())
+                    } else {
+                        val menu = if (optionDrawer?.key == key) optionDrawer else outgoingOptions[key]
+                        menu?.let {
+                            GlassPlayerOptionsDrawer(it, onCloseOptions, interactionAllowed = activeKey == key,
+                                modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1249,6 +1349,8 @@ private fun GlassPlayerControls(
     onAny: () -> Unit, onEpisodes: () -> Unit, onDub: () -> Unit, onQuality: () -> Unit,
     onHide: () -> Unit, onMore: () -> Unit, onSource: () -> Unit, onBalancer: () -> Unit,
     episodesBtn: FocusRequester? = null, interactionAllowed: Boolean = true, fixedSideInset: Dp? = null,
+    drawScrim: Boolean = true, optionFocus: Map<GlassPlayerUtility, FocusRequester> = emptyMap(),
+    panelCaption: String? = null,
 ) {
     var focusCaption by remember { mutableStateOf("") }
     val focusedLabel = if (focusCaption == "Пауза" || focusCaption == "Продолжить" || focusCaption.isEmpty())
@@ -1258,10 +1360,9 @@ private fun GlassPlayerControls(
     BoxWithConstraints(Modifier.fillMaxSize().testTag("glass-player-controls")) {
         val frame = glassPlayerLayout(maxWidth.value)
         val inset = fixedSideInset ?: frame.sideInset.dp
-        // Light scrim only at the bottom, not a frosted slab occupying the picture.
+        // Standalone preview still gets the full scrim. Production chrome draws it as a stationary sibling.
+        if (drawScrim) GlassPlayerScrim(Modifier.align(Alignment.BottomCenter))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color.Black.copy(alpha = .46f),
-                1f to Color.Black.copy(alpha = .91f)))
             .padding(start = inset, end = inset, top = 40.dp, bottom = 27.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -1307,21 +1408,22 @@ private fun GlassPlayerControls(
                     val utility = glassPlayerUtilities(m.players.map { it.team.id }.distinct().size > 1,
                         m.sourceOptions.size > 1, m.balancerOptions.size > 1, m.opening == null, m.pos > 60)
                     utility.forEach { action ->
+                        val focus = optionFocus[action]?.let { Modifier.focusRequester(it) } ?: Modifier
                         when (action) {
                             GlassPlayerUtility.EPISODES -> GlassPlayerAction("Серии", Icons.Rounded.VideoLibrary,
-                                modifier = episodesBtn?.let { Modifier.focusRequester(it) } ?: Modifier,
+                                modifier = episodesBtn?.let { Modifier.focusRequester(it) } ?: focus,
                                 interactionAllowed = interactionAllowed, onFocused = focused, onClick = onEpisodes)
                             GlassPlayerUtility.DUB -> GlassPlayerAction("Озвучка", Icons.Rounded.RecordVoiceOver,
-                                interactionAllowed = interactionAllowed, onFocused = focused, onClick = onDub)
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onDub)
                             GlassPlayerUtility.QUALITY -> GlassPlayerAction("Качество · ${m.quality ?: "Kodik"}", Icons.Rounded.HighQuality,
-                                interactionAllowed = interactionAllowed, onFocused = focused, onClick = onQuality)
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onQuality)
                             GlassPlayerUtility.MORE -> GlassPlayerAction(
                                 if (m.sleepAt > 0 || m.sleepAfterEpisode) "Настройки · таймер" else if (m.speed != 1f) "Настройки · ${speedLabel(m.speed)}" else "Настройки",
-                                Icons.Rounded.Settings, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onMore)
+                                Icons.Rounded.Settings, modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onMore)
                             GlassPlayerUtility.SOURCE -> GlassPlayerAction(m.player?.sourceLabel?.let { "Источник · $it" } ?: "Источник", Icons.Rounded.Storage,
-                                interactionAllowed = interactionAllowed, onFocused = focused, onClick = onSource)
+                                modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onSource)
                             GlassPlayerUtility.BALANCER -> GlassPlayerAction(m.player?.balancer?.let { "Балансер · ${PlaybackLabels.balancer(it)}" } ?: "Балансер",
-                                Icons.Rounded.SwapHoriz, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onBalancer)
+                                Icons.Rounded.SwapHoriz, modifier = focus, interactionAllowed = interactionAllowed, onFocused = focused, onClick = onBalancer)
                             GlassPlayerUtility.SKIP_85 -> GlassPlayerAction("+85 секунд", shortLabel = "+85с",
                                 interactionAllowed = interactionAllowed, onFocused = focused) { m.seekBy(85.0) }
                             GlassPlayerUtility.RESTART -> GlassPlayerAction("С начала", Icons.Rounded.Replay,
@@ -1331,7 +1433,7 @@ private fun GlassPlayerControls(
                 }
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(150.dp)) {
                     Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = 17.sp, color = Color.White, maxLines = 1)
-                    Crossfade(targetState = if (interactionAllowed) focusedLabel else "Серии",
+                    Crossfade(targetState = if (interactionAllowed) focusedLabel else panelCaption ?: "Меню",
                         animationSpec = tween(motion / 2), label = "player focus caption") { caption ->
                         Text(caption, fontSize = 13.sp, color = PlayerGlassAccent,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1367,7 +1469,7 @@ private fun GlassPlayerAction(
         Box(if (textButton) Modifier.padding(horizontal = 13.dp).fillMaxHeight() else Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AnimatedVisibility(visible = focused && interactionAllowed, modifier = Modifier.matchParentSize(),
                 enter = fadeIn(tween(motion / 2)), exit = fadeOut(tween(motion / 2))) {
-                TvGlassMaterial(Modifier.fillMaxSize(), radius = 28.dp, optical = false, clear = true)
+                TvGlassMaterial(Modifier.fillMaxSize(), radius = 28.dp, optical = false, clear = true, focused = true)
             }
             if (textButton) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1456,6 +1558,91 @@ private fun GlassEpisodesDrawer(
                                     val name = if (playingNow) episode.displayTitle else ru.qmods.anixq.tv.data.Spoilers.title(episode, watched)
                                     if (name != "Серия ${episode.number}") Text(name, fontSize = 13.sp, color = PlayerGlassMuted,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/** Same right-hand glass sheet as Episodes; selected data is distinct from keyboard focus. */
+@Composable
+private fun GlassPlayerOptionsDrawer(
+    menu: GlassPlayerOptionDrawer, onClose: () -> Unit, interactionAllowed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val initial = glassPlayerInitialChoice(menu.choices)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (initial - 1).coerceAtLeast(0))
+    val initialRequester = remember { FocusRequester() }
+    val emptyRequester = remember { FocusRequester() }
+    LaunchedEffect(interactionAllowed, menu.key, initial, menu.choices.size) {
+        if (interactionAllowed) {
+            if (initial >= 0) {
+                list.scrollToItem((initial - 1).coerceAtLeast(0))
+                delay(85)
+                runCatching { initialRequester.requestFocus() }
+            } else {
+                delay(60)
+                runCatching { emptyRequester.requestFocus() }
+            }
+        }
+    }
+    TvGlassMaterial(modifier.padding(start = 4.dp, end = 22.dp, top = 27.dp, bottom = 27.dp)
+        .testTag("glass-player-option-drawer")
+        .onPreviewKeyEvent {
+            if (interactionAllowed && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) { onClose(); true }
+            else false
+        }, radius = 24.dp, optical = false, strong = true, clear = true) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Text(menu.title, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${menu.choices.size} · ← закрыть", fontSize = 14.sp, color = PlayerGlassMuted,
+                modifier = Modifier.padding(bottom = 16.dp))
+            if (menu.choices.isEmpty()) {
+                Text("Нет доступных вариантов", color = PlayerGlassMuted, fontSize = 17.sp)
+                GlassPlayerAction("Закрыть", modifier = Modifier.focusRequester(emptyRequester), textButton = true,
+                    interactionAllowed = interactionAllowed, onClick = onClose)
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp), state = list) {
+                    itemsIndexed(menu.choices) { index, choice ->
+                        var hasFocus by remember { mutableStateOf(false) }
+                        val focus = if (index == initial) Modifier.focusRequester(initialRequester) else Modifier
+                        val shape = RoundedCornerShape(15.dp)
+                        Surface(onClick = { if (interactionAllowed) menu.onPick(index) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).then(focus)
+                                .focusProperties { canFocus = interactionAllowed }
+                                .onFocusChanged { hasFocus = it.isFocused }
+                                .semantics { selected = choice.selected }
+                                .testTag("glass-player-option-$index").tick(),
+                            shape = ClickableSurfaceDefaults.shape(shape),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = if (choice.selected) Color.White.copy(alpha = .11f) else Color.Transparent,
+                                contentColor = Color.White, focusedContainerColor = Color.Transparent, focusedContentColor = Color.White,
+                                pressedContainerColor = Color.Transparent, pressedContentColor = Color.White),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                            border = ClickableSurfaceDefaults.border()) {
+                            Box(Modifier.fillMaxWidth()) {
+                                if (hasFocus && interactionAllowed) TvGlassMaterial(Modifier.matchParentSize(),
+                                    radius = 15.dp, optical = false, clear = true, focused = true)
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        if (choice.selected) Text("СЕЙЧАС", color = PlayerGlassAccent, fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                                        Text(choice.label, fontSize = 17.sp, color = Color.White,
+                                            fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        choice.hint?.let { Text(it, fontSize = 13.sp, color = PlayerGlassMuted,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                    }
+                                    if (choice.selected) Icon(Icons.Rounded.Check, contentDescription = "Текущий вариант",
+                                        tint = PlayerGlassAccent, modifier = Modifier.size(22.dp))
+                                    else Spacer(Modifier.size(22.dp))
                                 }
                             }
                         }

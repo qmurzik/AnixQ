@@ -4,7 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.qmods.anixq.tv.ui.Choice
 import ru.qmods.anixq.tv.ui.GlassPlayerUtility
+import ru.qmods.anixq.tv.ui.glassPlayerPanelWidth
+import ru.qmods.anixq.tv.ui.glassPlayerInitialChoice
 import ru.qmods.anixq.tv.ui.glassPlayerLayout
 import ru.qmods.anixq.tv.ui.glassPlayerUtilities
 import ru.qmods.anixq.tv.ui.glassPlayerRailWidth
@@ -55,5 +58,27 @@ class GlassPlayerLayoutTest {
         assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.OFF, false))
         assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.AUTO, true))
         assertEquals(0, glassPlayerMotionDuration(TvAppearance.Motion.FULL, true))
+    }
+
+    @Test fun everyPickerReservesTheSameWidthAndSwitchingDoesNotMoveTheRail() {
+        for (width in listOf(600f, 960f, 1200f, 1920f)) {
+            val closed = glassPlayerPanelWidth(width, null)
+            assertEquals(0f, closed, .01f)
+            val keys = listOf("episodes", "source", "balancer", "dub", "quality", "more", "speed", "sleep", "sound", "color", "upscale")
+            val widths = keys.map { glassPlayerPanelWidth(width, it) }
+            assertEquals(1, widths.distinct().size)
+            val openRail = width - widths.first()
+            assertTrue(openRail > 0f)
+            for (panel in widths) assertEquals(openRail, glassPlayerRailWidth(width, panel), .01f)
+            assertEquals(width, glassPlayerRailWidth(width, closed), .01f)
+        }
+    }
+
+    @Test fun pickerInitialFocusUsesCurrentChoiceWithoutChangingItsSelection() {
+        val choices = listOf(Choice("AnimeLib"), Choice("YummyAnime", selected = true), Choice("AniLibria"))
+        assertEquals(1, glassPlayerInitialChoice(choices))
+        assertEquals(listOf(false, true, false), choices.map { it.selected })
+        assertEquals(0, glassPlayerInitialChoice(listOf(Choice("Скорость"), Choice("Таймер"))))
+        assertEquals(-1, glassPlayerInitialChoice(emptyList()))
     }
 }

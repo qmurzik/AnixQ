@@ -64,7 +64,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -517,7 +516,8 @@ private fun VideoArea(
         if (listen) ListenOverlay(m) { onListen(false) }
 
         // Gestures (the AnimeLib player; Kodik's page has its own).
-        if (m.native && !listen) BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (m.native && !listen) BoxWithConstraints(Modifier.fillMaxSize()
+            .then(if (land) Modifier.fullscreenPlayerInputPadding() else Modifier)) {
             val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
             Box(Modifier.fillMaxSize()
                 .pointerInput(m, w, h, locked) {
@@ -533,10 +533,10 @@ private fun VideoArea(
                         },
                     )
                 }
-                .pointerInput(m, w, h, locked) {
+                .pointerInput(m, w, h, locked, land) {
                     var left = true; var active = false
-                    // Swipes from the screen edges belong to Android (shade, home, back) — never brightness / volume.
-                    val edgeY = if (land) maxOf(48.dp.toPx(), h * 0.12f) else 16.dp.toPx(); val edgeX = 28.dp.toPx()
+                    // The fullscreen hit region itself is inset, before drag detection can consume touch slop.
+                    val edgeY = if (land) 0f else 16.dp.toPx(); val edgeX = if (land) 0f else 28.dp.toPx()
                     detectVerticalDragGestures(
                         onDragStart = { o -> left = o.x < w / 2; active = !locked && Store.gestureLevels && o.y > edgeY && o.y < h - edgeY && o.x > edgeX && o.x < w - edgeX && activity.hasWindowFocus() },
                         onDragEnd = { active = false }, onDragCancel = { active = false },
@@ -557,9 +557,9 @@ private fun VideoArea(
                         hudAt = System.currentTimeMillis()
                     }
                 }
-                .pointerInput(m, w, h, locked) {
+                .pointerInput(m, w, h, locked, land) {
                     var start = 0.0; var active = false
-                    val edgeY = if (land) maxOf(48.dp.toPx(), h * 0.12f) else 16.dp.toPx()
+                    val edgeY = if (land) 0f else 16.dp.toPx()
                     detectHorizontalDragGestures(
                         onDragStart = { o -> active = !locked && Store.gestureSeek && o.y > edgeY && o.y < h - edgeY && m.dur > 0; start = m.pos; if (active) seekPreview = start },
                         onDragEnd = { seekPreview?.let { if (active) m.seekTo(it) }; seekPreview = null; active = false },
@@ -613,7 +613,7 @@ private fun VideoArea(
 
         // Kodik: its own controls; we only offer close / fullscreen.
         if (!m.native) {
-            Row(Modifier.align(Alignment.TopStart).then(if (land) Modifier.safeDrawingPadding() else Modifier).padding(6.dp)) {
+            Row(Modifier.align(Alignment.TopStart).then(if (land) Modifier.fullscreenPlayerInputPadding() else Modifier).padding(6.dp)) {
                 CircleIcon(Icons.Default.KeyboardArrowDown, "Свернуть плеер") { nav.minimizePlayer() }
             }
         }
@@ -647,7 +647,7 @@ private fun VideoArea(
 
         // Skip buttons stay reachable with the controls hidden.
         if (m.native && !locked && !listen) {
-            Column(Modifier.align(Alignment.BottomEnd).then(if (land) Modifier.safeDrawingPadding() else Modifier)
+            Column(Modifier.align(Alignment.BottomEnd).then(if (land) Modifier.fullscreenPlayerInputPadding() else Modifier)
                 .padding(end = 14.dp, bottom = if (controls) (if (land) 128.dp else 58.dp) else 16.dp), horizontalAlignment = Alignment.End) {
                 when {
                     m.repeated!=null -> SkipPill("Пропустить повтор") { m.repeated?.let { m.seekFromTimeline(it.to) } }
@@ -660,7 +660,7 @@ private fun VideoArea(
 
         // Locked: only an unlock button, shown for a moment after a tap.
         if (locked) {
-            AnimatedVisibility(unlockShown, Modifier.align(Alignment.CenterStart).then(if (land) Modifier.safeDrawingPadding() else Modifier).padding(16.dp), enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(unlockShown, Modifier.align(Alignment.CenterStart).then(if (land) Modifier.fullscreenPlayerInputPadding() else Modifier).padding(16.dp), enter = fadeIn(), exit = fadeOut()) {
                 Row(Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).clickable { onLock(false) }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.LockOpen, null, tint = Color.White, modifier = Modifier.size(18.dp))
@@ -687,7 +687,7 @@ internal fun Controls(
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f), 0.28f to Color.Black.copy(alpha = 0.12f),
             0.62f to Color.Black.copy(alpha = 0.12f), 1f to Color.Black.copy(alpha = 0.8f))))
-        Column(Modifier.fillMaxSize().then(if (land) Modifier.safeDrawingPadding().padding(horizontal = 10.dp, vertical = 4.dp) else Modifier.padding(4.dp))) {
+        Column(Modifier.fillMaxSize().then(if (land) Modifier.fullscreenPlayerInputPadding().padding(horizontal = 10.dp, vertical = 4.dp) else Modifier.padding(4.dp))) {
             // Top bar
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BarIcon(Icons.Default.KeyboardArrowDown, "Свернуть", onClose)

@@ -43,6 +43,7 @@ import ru.qmods.anixq.mobile.ui.Nav
 import ru.qmods.anixq.mobile.ui.Panel
 import ru.qmods.anixq.mobile.ui.PlayerModel
 import ru.qmods.anixq.mobile.ui.Scrubber
+import ru.qmods.anixq.mobile.ui.fullscreenPlayerInputPadding
 import ru.qmods.anixq.mobile.ui.fmt
 import ru.qmods.anixq.tv.data.PlaybackLabels
 import ru.qmods.anixq.tv.data.Spoilers
@@ -137,7 +138,7 @@ internal fun CinemaControls(
             Brush.verticalGradient(listOf(Color.Black.copy(alpha = .73f), Color.Transparent))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(74.dp).background(
             Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .80f)))))
-        BoxWithConstraints(Modifier.fillMaxSize().then(if (landscape) Modifier.safeDrawingPadding() else Modifier)
+        BoxWithConstraints(Modifier.fillMaxSize().then(if (landscape) Modifier.fullscreenPlayerInputPadding() else Modifier)
             .padding(horizontal = if (landscape) 12.dp else 4.dp)) {
             val verticalPod = orbit && maxHeight >= 198.dp && maxWidth >= 300.dp
             val showsElapsed = maxWidth >= 210.dp

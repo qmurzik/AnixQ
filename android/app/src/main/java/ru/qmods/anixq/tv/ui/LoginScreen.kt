@@ -10,6 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -131,6 +135,13 @@ fun LoginScreen(nav: Nav) {
 
     BackHandler { if (web.canGoBack() && !done) web.goBack() else nav.pop() }
 
+    if (apertureSystemActive()) {
+        ApertureLoginLayout(web, pairing.webUrl, status, done) {
+            if (web.canGoBack() && !done) web.goBack() else nav.pop()
+        }
+        return
+    }
+
     Row(Modifier.fillMaxSize().background(C.bg).padding(32.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Text("Вход в AnimeLib", fontSize = 28.sp, fontWeight = FontWeight.Bold)
@@ -156,6 +167,65 @@ fun LoginScreen(nav: Nav) {
             Spacer(Modifier.weight(1f))
             Text(status, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (done) Color(0xFF5BE08F) else C.text)
         }
+    }
+}
+
+/** Leave the real login WebView completely outside any optical source or capture layer. */
+@Composable
+private fun ApertureLoginLayout(web: WebView, qrUrl: String, status: String, done: Boolean, onBack: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(ApertureCanvas).padding(horizontal = 54.dp, vertical = 34.dp)) {
+        val compact = maxHeight < 580.dp
+        val qrSize = if (compact) 156.dp else 206.dp
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
+            Column(Modifier.weight(1.35f).fillMaxHeight()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ApertureSystemControl(onClick = onBack, radius = 30.dp) {
+                        Text("Назад", fontSize = 17.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Вход в AnimeLib", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Пультом прямо здесь или через VK / Яндекс", fontSize = 16.sp, color = ApertureMuted)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White)) {
+                    AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+                }
+            }
+            TvGlassMaterial(Modifier.weight(1f).fillMaxHeight(), radius = 26.dp, optical = false, strong = true, clear = true) {
+                Column(Modifier.padding(if (compact) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Вход с телефона", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                    // White quiet zone remains part of the actual QR image.
+                    Box(Modifier.background(Color.White, RoundedCornerShape(16.dp)).padding(8.dp)) {
+                        QrCode(qrUrl, Modifier.size(qrSize))
+                    }
+                    Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+                        ApertureLoginStep("1", "Наведите камеру телефона на код", compact)
+                        ApertureLoginStep("2", "Введите email и пароль AnimeLib на открывшейся странице", compact)
+                        ApertureLoginStep("3", "На ТВ отметьте «Я не робот» и нажмите «Войти»", compact)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Есть AnixQ на iPhone — кнопка «Открыть в AnixQ» перенесёт ещё и синхронизацию.",
+                        fontSize = if (compact) 13.sp else 15.sp, color = ApertureMuted)
+                    Text("Пароль шифруется ключом из QR и расшифровывается только на ТВ.",
+                        fontSize = if (compact) 13.sp else 15.sp, color = ApertureMuted, modifier = Modifier.padding(top = 5.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text(status, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (done) Color(0xFF76E1AE) else Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApertureLoginStep(n: String, text: String, compact: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Text(n, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ApertureInk,
+            modifier = Modifier.background(ApertureSilver, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 3.dp))
+        Text(text, fontSize = if (compact) 15.sp else 17.sp, modifier = Modifier.weight(1f))
     }
 }
 

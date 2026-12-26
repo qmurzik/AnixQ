@@ -1,6 +1,11 @@
 package ru.qmods.anixq.tv.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Brush
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +40,25 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
     val state by Updater.state.collectAsState()
     val context = LocalContext.current
     val r = Updater.available ?: return
+    if (apertureSystemActive()) {
+        TvGlassMaterial(modifier.padding(start = 48.dp, bottom = 22.dp).widthIn(max = 920.dp), radius = 30.dp,
+            optical = false, strong = true, clear = true) {
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                when (val s = state) {
+                    is UpdateState.Downloading -> UpdateProgress("Скачиваем ${r.name}…", s.progress)
+                    is UpdateState.Installing -> Text("Устанавливаем ${r.name}…", fontSize = 19.sp)
+                    else -> {
+                        PillButton("Обновить до ${r.name}", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
+                        if (s is UpdateState.Failed) Text(s.message, fontSize = 17.sp, color = Color(0xFFFFBCA9), modifier = Modifier.weight(1f))
+                        else if (r.notes.isNotBlank()) Text(r.notes, fontSize = 17.sp, color = ApertureMuted,
+                            maxLines = 1, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        return
+    }
     Row(modifier.padding(start = 48.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         when (val s = state) {
             is UpdateState.Downloading -> UpdateProgress("Скачиваем ${r.name}…", s.progress)
@@ -53,8 +77,9 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
 fun UpdateSection() {
     val state by Updater.state.collectAsState()
     val context = LocalContext.current
+    val glass = apertureSystemActive()
     Column {
-        Text("Установлена версия ${BuildConfig.VERSION_NAME}", fontSize = 18.sp, color = C.muted)
+        Text("Установлена версия ${BuildConfig.VERSION_NAME}", fontSize = 18.sp, color = if (glass) ApertureMuted else C.muted)
         Spacer(Modifier.height(12.dp))
         when (val s = state) {
             is UpdateState.Downloading -> UpdateProgress("Скачиваем ${s.release.name}…", s.progress)
@@ -83,6 +108,21 @@ fun UpdateSection() {
 
 @Composable
 private fun UpdateProgress(label: String, p: Float) {
+    if (apertureSystemActive()) {
+        val duration = apertureMotionMillis()
+        val progress by animateFloatAsState(p.coerceIn(0f, 1f), tween(duration), label = "updateProgress")
+        Column(Modifier.width(420.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                Text("${(p * 100).toInt()}%", fontSize = 19.sp, color = ApertureSilver)
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = .14f))) {
+                Box(Modifier.fillMaxWidth(progress).height(8.dp).background(Brush.horizontalGradient(listOf(Color.White, ApertureSilver))))
+            }
+        }
+        return
+    }
     Column(Modifier.width(420.dp)) {
         Text("$label ${(p * 100).toInt()}%", fontSize = 19.sp)
         Spacer(Modifier.height(8.dp))

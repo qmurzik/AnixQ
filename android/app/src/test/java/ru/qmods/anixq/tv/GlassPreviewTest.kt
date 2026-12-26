@@ -1,0 +1,199 @@
+package ru.qmods.anixq.tv
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.qmods.anixq.tv.data.*
+import ru.qmods.anixq.tv.data.sources.YummyAnime
+import ru.qmods.anixq.tv.ui.*
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.io.IOException
+
+/**
+ * Render the production TV Compose screens with committed still artwork and a
+ * synthetic playback position. No video decoder, account, stream or live data.
+ * Robolectric's software Canvas uses the deliberate static glass material.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
+class GlassPreviewTest {
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val scopes = mutableListOf<kotlinx.coroutines.CoroutineScope>()
+    private var oldProxy: ProxySelector? = null
+    private val fixture by lazy { JSONObject(javaClass.getResourceAsStream("/panorama/titles.json")!!.reader().readText()).getJSONArray("response") }
+    private val titles by lazy { (0 until fixture.length()).mapNotNull { YummyAnime.parseTitle(fixture.getJSONObject(it)) } }
+    private val heroJson by lazy { JSONObject(javaClass.getResourceAsStream("/panorama/anilib-title.json")!!.reader().readText()).getJSONObject("data") }
+    private val hero by lazy { Title.fromApi(heroJson)!! }
+    private val background by lazy { heroJson.getJSONObject("background").getString("url") }
+
+    private fun painter(name: String): BitmapPainter {
+        val bitmap = javaClass.getResourceAsStream("/panorama/$name.jpg")!!.use(BitmapFactory::decodeStream)
+        return BitmapPainter(bitmap.asImageBitmap())
+    }
+
+    @Before fun setup() {
+        // Stop any metadata refresh from contacting external services. The same
+        // cached/local fixtures drive every screen regardless of network state.
+        oldProxy = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> = listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 9)))
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+        })
+        context.getSharedPreferences("tv.appearance", 0).edit().clear().commit()
+        context.getSharedPreferences("crystal-preview", 0).edit().clear().commit()
+        TvAppearance.init(context)
+        TvAppearance.select(TvAppearance.Mode.GLASS)
+        TvAppearance.chooseGlassQuality(TvAppearance.GlassQuality.ECONOMY)
+        TvAppearance.chooseMotion(TvAppearance.Motion.OFF)
+        Store.init(context, "crystal-preview")
+        Store.bookmarks.clear(); Store.history.clear(); Store.navSounds = false; Store.hoverPreview = false
+        ru.qmods.anixq.tv.data.Profiles.list.value = listOf(Profile("main", "Я", 0xFFCFBFFF))
+        Focus.barActive = false
+        listOf("panorama:home", "panorama:library", "panorama:catalog", "settings", "panorama:title:${hero.id}").forEach(Focus::reset)
+        val painters = titles.associate { t -> t.poster to painter("poster-${-t.id}") }
+        val cover = painter("cinema-poster")
+        val art = painter("cinema-backdrop")
+        CoverOverride.load = { url -> when (url) {
+            background, "preview://still" -> art
+            hero.poster, hero.thumb -> cover
+            else -> painters[url] ?: cover
+        } }
+        val rows = listOf("Новые серии" to (listOf(hero) + titles), "В центре внимания" to titles.reversed())
+        val serialized = JSONArray()
+        rows.forEach { (name, list) ->
+            serialized.put(JSONObject().put("n", name).put("t", JSONArray().apply { list.forEach { put(it.toSync()) } }))
+        }
+        context.getSharedPreferences("crystal-preview", 0).edit().putString("home.cache", serialized.toString()).commit()
+        HomeData.rows.value = rows
+        TitleCache.detail[hero.slug] = Detail(hero,
+            "Танджиро отправляется в опасное путешествие, чтобы спасти сестру и найти ответы после нападения демонов.",
+            background, listOf("Приключения", "Фэнтези", "Сёнэн"))
+        TitleCache.episodes[hero.slug] = (1..16).map { Episode(7100 + it, "$it", if (it == 6) "Решающая битва" else null, it - 1) }
+        TitleCache.teams[hero.slug] = listOf(TeamOption(Team(1,"AniLibria",false),true,true), TeamOption(Team(2,"Studio Band",false),false,true))
+    }
+
+    @After fun clean() {
+        scopes.forEach { it.cancel() }
+        CoverOverride.load = null
+        TvAppearance.select(TvAppearance.Mode.CLASSIC)
+        Focus.barActive = false
+        ProxySelector.setDefault(oldProxy)
+    }
+
+    private fun capture(name: String) = rule.runOnIdle {
+        val view = rule.activity.window.decorView
+        check(view.width > 0 && view.height > 0)
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val path = File("build/reports/glass-preview/$name.png").apply { parentFile?.mkdirs() }
+        path.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    @Test fun home() {
+        val nav = Nav().apply { picking = false }
+        rule.setContent { AnixTheme { App(nav) } }
+        rule.onNodeWithTag("panorama-hero-primary").assertExists()
+        rule.mainClock.advanceTimeBy(200)
+        capture("01-home")
+    }
+
+    @Test fun title() {
+        val nav = Nav().apply { picking = false; open(hero) }
+        rule.setContent { AnixTheme { App(nav) } }
+        rule.onNodeWithTag("panorama-title").assertExists()
+        rule.mainClock.advanceTimeBy(200)
+        capture("02-title")
+    }
+
+    @Test fun settings() {
+        val nav = Nav().apply { picking = false; tab = Tab.SETTINGS }
+        rule.setContent { AnixTheme { App(nav) } }
+        rule.onNodeWithTag("tv-style-GLASS").assertExists()
+        rule.mainClock.advanceTimeBy(250)
+        capture("03-settings")
+    }
+
+    private fun playerModel(): PlayerModel {
+        val scope = MainScope().also { scopes.add(it) }
+        val m = PlayerModel(context, scope, hero, PlayerRoute(hero, null))
+        m.episodes = (1..16).map { Episode(7100 + it, "$it", if (it == 6) "Решающая битва" else null, it - 1) }
+        m.index = 4
+        m.players = listOf(
+            Player(Team(1, "AniLibria", false), "Animelib", null, mapOf("1080p" to "fixture","720p" to "fixture"),
+                listOf(Segment("opening",85.0,175.0),Segment("ending",1290.0,1380.0)),1,null),
+            Player(Team(2,"Studio Band",false),"Kodik","//fixture",emptyMap(),emptyList(),2,null)
+        )
+        m.player = m.players[0]; m.quality = "1080p"; m.message = null; m.dur = 1420.0; m.playing = true; m.pos = 512.0
+        return m
+    }
+
+    /** Existing local backdrop, not a loaded frame or stream. */
+    @Composable private fun FakeVideo() = Cover("preview://still", Modifier.fillMaxSize())
+
+    @Test fun playerControls() {
+        val m = playerModel()
+        rule.setContent { AnixTheme { Box(Modifier.fillMaxSize()) {
+            FakeVideo()
+            val play = remember { FocusRequester() }
+            val skip = remember { FocusRequester() }
+            Controls(m, play, skip, {}, {}, {}, {})
+            LaunchedEffect(Unit) { delay(80); runCatching { play.requestFocus() } }
+        } } }
+        rule.mainClock.advanceTimeBy(300)
+        capture("04-player-controls")
+    }
+
+    @Test fun playerPause() {
+        val m = playerModel(); m.playing = false; m.pos = 640.0
+        rule.setContent { AnixTheme { Box(Modifier.fillMaxSize()) { FakeVideo(); PauseScreen(m) } } }
+        rule.mainClock.advanceTimeBy(100)
+        capture("05-player-pause")
+    }
+
+    @Test fun playerEpisodes() {
+        val m = playerModel(); m.pos = 1300.0
+        rule.setContent { AnixTheme { Box(Modifier.fillMaxSize()) {
+            FakeVideo()
+            ActionCard("Серия 6 · Решающая битва", "через 7 с · OK — сейчас",
+                Modifier.align(Alignment.TopEnd).padding(48.dp), progress = .7f)
+            Box(Modifier.align(Alignment.BottomCenter)) { EpisodesPanel(m) {} }
+        } } }
+        rule.mainClock.advanceTimeBy(350)
+        capture("06-player-episodes")
+    }
+}

@@ -29,25 +29,42 @@ class TvGlassPolicyTest {
         }
     }
 
-    @Test fun clearFallbackLeavesTransparentEdgesButProtectsReadingZone() {
+    @Test fun clearFallbackDoesNotPaintOpaqueButtonsButPreservesStrongDrawers() {
         for (strong in listOf(false, true)) {
             val standard = tvGlassFallbackOpacity(false, strong)
             val clear = tvGlassFallbackOpacity(true, strong)
             assertTrue(clear.edge < clear.center)
             assertTrue(clear.center < standard.center)
-            assertTrue(clear.center >= .60f)
         }
-        assertTrue(tvGlassFallbackOpacity(true, true).center > tvGlassFallbackOpacity(true, false).center)
+        val pane = tvGlassFallbackOpacity(true, false)
+        val drawer = tvGlassFallbackOpacity(true, true)
+        assertTrue(pane.center <= .25f)
+        assertTrue(pane.edge <= .12f)
+        assertEquals(.74f, drawer.center)
+        assertEquals(.38f, drawer.edge)
+    }
+
+    @Test fun readableControlsUseNarrowContrastScrimOnUnknownVideo() {
+        val standard = tvGlassFallbackOpacity(true, false)
+        val readable = tvGlassFallbackOpacity(true, false, readable = true)
+        assertEquals(standard.edge, readable.edge)
+        assertTrue(readable.center >= .60f)
+        assertTrue(readable.center > standard.center)
+        assertEquals(tvGlassFallbackOpacity(true, true), tvGlassFallbackOpacity(true, true, readable = true))
     }
 
     @Test fun realAdaptiveLensNeedsLessTintThanBlurOnly() {
         for (strong in listOf(false, true)) {
-            val adaptive = tvGlassVeilOpacity(true, strong, true)
-            val blur = tvGlassVeilOpacity(true, strong, false)
-            assertTrue(adaptive.edge < adaptive.center)
-            assertTrue(adaptive.center < blur.center)
-            assertTrue(blur.center >= .60f)
+            for (readable in listOf(false, true)) {
+                val adaptive = tvGlassVeilOpacity(true, strong, true, readable)
+                val blur = tvGlassVeilOpacity(true, strong, false, readable)
+                assertTrue(adaptive.edge < adaptive.center)
+                assertTrue(adaptive.center < blur.center)
+            }
         }
-        assertTrue(tvGlassVeilOpacity(true, true, true).center > tvGlassVeilOpacity(true, false, true).center)
+        assertTrue(tvGlassVeilOpacity(true, false, true).center <= .12f)
+        assertTrue(tvGlassVeilOpacity(true, false, false).center <= .25f)
+        assertTrue(tvGlassVeilOpacity(true, false, false, readable = true).center >= .60f)
+        assertEquals(.74f, tvGlassVeilOpacity(true, true, false).center)
     }
 }

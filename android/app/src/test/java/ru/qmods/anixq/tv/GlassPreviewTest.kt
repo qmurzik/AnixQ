@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -62,6 +63,7 @@ class GlassPreviewTest {
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val scopes = mutableListOf<kotlinx.coroutines.CoroutineScope>()
     private var oldProxy: ProxySelector? = null
+    private var oldRecentSearches = emptyList<String>()
     private val fixture by lazy { JSONObject(javaClass.getResourceAsStream("/panorama/titles.json")!!.reader().readText()).getJSONArray("response") }
     private val titles by lazy { (0 until fixture.length()).mapNotNull { YummyAnime.parseTitle(fixture.getJSONObject(it)) } }
     private val heroJson by lazy { JSONObject(javaClass.getResourceAsStream("/panorama/anilib-title.json")!!.reader().readText()).getJSONObject("data") }
@@ -88,6 +90,7 @@ class GlassPreviewTest {
         TvAppearance.chooseGlassQuality(TvAppearance.GlassQuality.ECONOMY)
         TvAppearance.chooseMotion(TvAppearance.Motion.FULL)
         Store.init(context, "crystal-preview")
+        oldRecentSearches = Store.recentSearches.toList()
         // Simulate a capable TV so the local visual fixture exercises the animated path.
         runCatching { Store::class.java.getDeclaredField("weakDevice").apply { isAccessible = true }.setBoolean(Store, false) }
         Store.bookmarks.clear(); Store.history.clear(); Store.navSounds = false; Store.hoverPreview = false
@@ -119,6 +122,7 @@ class GlassPreviewTest {
     @After fun clean() {
         scopes.forEach { it.cancel() }
         CoverOverride.load = null
+        Store.recentSearches = oldRecentSearches
         TvAppearance.select(TvAppearance.Mode.CLASSIC)
         Focus.barActive = false
         ProxySelector.setDefault(oldProxy)
@@ -246,6 +250,7 @@ class GlassPreviewTest {
     }
 
 
+    @OptIn(ExperimentalTestApi::class)
     @Test fun playerOptionsResizeAndRestore() {
         val m = playerModel()
         val option = mutableStateOf<GlassPlayerOptionDrawer?>(null)
@@ -280,7 +285,11 @@ class GlassPreviewTest {
             assertTrue(timelineWidth() < initial * .85f)
             assertEquals(scrim, scrimBounds())
             capture("11-player-source")
-            rule.onNodeWithTag("glass-player-option-1").performClick()
+            rule.onNodeWithTag("glass-player-option-0").assertIsFocused()
+            rule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            rule.mainClock.advanceTimeBy(120); rule.waitForIdle()
+            rule.onNodeWithTag("glass-player-option-1").assertIsFocused()
+            rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
             repeat(14) { frame ->
                 rule.mainClock.advanceTimeBy(32)
                 capture("motion-options-close-%02d".format(frame))

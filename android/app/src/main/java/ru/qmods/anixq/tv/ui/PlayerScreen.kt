@@ -12,10 +12,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -735,6 +746,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val m = remember(route) { PlayerModel(context, scope, route.title, route) }
+    val glass = tvPlayerGlass()
     var controls by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(Panel.NONE) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -899,7 +911,11 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
 
         // Toast
         m.toast?.let {
-            Text(it, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp)
+            if (glass) TvGlassMaterial(Modifier.align(Alignment.TopCenter).padding(top = 28.dp),
+                radius = 24.dp, optical = false, strong = true) {
+                Text(it, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            } else Text(it, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp)
                 .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 20.dp, vertical = 10.dp))
         }
 
@@ -1058,6 +1074,10 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
 @Composable
 internal fun Controls(m: PlayerModel, playBtn: FocusRequester, skipBtn: FocusRequester, onAny: () -> Unit,
                      onEpisodes: () -> Unit, onDub: () -> Unit, onQuality: () -> Unit, onHide: () -> Unit = {}, onMore: () -> Unit = {}, onSource: () -> Unit = {}, onBalancer: () -> Unit = {}) {
+    if (tvPlayerGlass()) {
+        GlassPlayerControls(m, playBtn, skipBtn, onAny, onEpisodes, onDub, onQuality, onHide, onMore, onSource, onBalancer)
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(170.dp).background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.8f), 1f to Color.Black.copy(alpha = 0f))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(320.dp)
@@ -1104,12 +1124,155 @@ internal fun Controls(m: PlayerModel, playBtn: FocusRequester, skipBtn: FocusReq
     }
 }
 
+
+private val PlayerGlassAccent = Color(0xFFB8CFFF)
+private val PlayerGlassMuted = Color(0xFFC1C9DB)
+private val PlayerGlassProgress = Brush.horizontalGradient(listOf(Color(0xFFD5E1FF), Color(0xFFB7A1FF)))
+
+internal enum class GlassPlayerUtility { EPISODES, DUB, QUALITY, MORE, SOURCE, BALANCER, SKIP_85, RESTART }
+
+/** Keep essential actions first and the optional controls reachable in the same scrolling row. */
+internal fun glassPlayerUtilities(multipleDubs: Boolean, multipleSources: Boolean, multipleBalancers: Boolean,
+    unknownOpening: Boolean, canRestart: Boolean): List<GlassPlayerUtility> = buildList {
+    add(GlassPlayerUtility.EPISODES)
+    if (multipleDubs) add(GlassPlayerUtility.DUB)
+    add(GlassPlayerUtility.QUALITY)
+    add(GlassPlayerUtility.MORE)
+    if (multipleSources) add(GlassPlayerUtility.SOURCE)
+    if (multipleBalancers) add(GlassPlayerUtility.BALANCER)
+    if (unknownOpening) add(GlassPlayerUtility.SKIP_85)
+    if (canRestart) add(GlassPlayerUtility.RESTART)
+}
+
+internal data class GlassPlayerLayout(val sideInset: Float, val showTransportStatus: Boolean)
+
+internal fun glassPlayerLayout(widthDp: Float): GlassPlayerLayout =
+    GlassPlayerLayout(sideInset = (widthDp * .05f).coerceIn(18f, 64f), showTransportStatus = widthDp >= 720f)
+
 @Composable
-private fun SeekBar(m: PlayerModel, onAny: () -> Unit, onHide: () -> Unit) {
+private fun tvPlayerGlass(): Boolean {
+    val mode by TvAppearance.mode.collectAsState()
+    return mode == TvAppearance.Mode.GLASS
+}
+
+/** Controls over the external player view must not sample or distort its video texture. */
+@Composable
+private fun GlassPlayerControls(
+    m: PlayerModel, playBtn: FocusRequester, skipBtn: FocusRequester, onAny: () -> Unit,
+    onEpisodes: () -> Unit, onDub: () -> Unit, onQuality: () -> Unit,
+    onHide: () -> Unit, onMore: () -> Unit, onSource: () -> Unit, onBalancer: () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val frame = glassPlayerLayout(maxWidth.value)
+        val sideInset = frame.sideInset.dp
+        Box(Modifier.fillMaxWidth().height(132.dp).background(Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = .50f), 1f to Color.Transparent)))
+        Row(Modifier.fillMaxWidth().padding(start = sideInset, end = sideInset, top = 27.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+            TvGlassMaterial(Modifier.weight(1f).widthIn(max = 740.dp), radius = 23.dp, optical = false, strong = true) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 13.dp)) {
+                    Text("СЕРИЯ ${m.episode?.number ?: "—"}", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = PlayerGlassAccent, letterSpacing = 1.8.sp)
+                    Text(m.title.title, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = Color.White)
+                    val ep = m.episode
+                    Text(listOfNotNull(ep?.displayTitle?.takeIf { !it.startsWith("Серия") },
+                        m.player?.team?.name?.let(PlaybackLabels::dub), m.quality ?: if (!m.native) "Kodik" else null)
+                        .joinToString("  ·  "),
+                        fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = PlayerGlassMuted)
+                }
+            }
+            TvGlassMaterial(radius = 22.dp, optical = false, strong = true) {
+                Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()),
+                    color = Color.White, fontWeight = FontWeight.Medium, fontSize = 20.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp))
+            }
+        }
+        // One dock with two axes. The lazy utility row keeps every action reachable even on smaller TVs.
+        TvGlassMaterial(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = sideInset, vertical = 27.dp),
+            radius = 28.dp, optical = false, strong = true) {
+            Column(Modifier.padding(horizontal = 23.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (m.inOpening && !m.openingSkipped) {
+                    GlassPlayerAction("Пропустить опенинг", Icons.Rounded.FastForward, primary = true,
+                        modifier = Modifier.align(Alignment.End).focusRequester(skipBtn)) { m.skipOpening(); onHide() }
+                }
+                SeekBar(m, onAny, onHide, glass = true)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+                    if (m.hasPrev) GlassPlayerAction("Предыдущая серия", Icons.Rounded.SkipPrevious, round = true) { m.prev() }
+                    GlassPlayerAction("Назад на 10 секунд", Icons.Rounded.FastRewind, round = true) { m.seekBy(-10.0) }
+                    GlassPlayerAction(if (m.playing) "Пауза" else "Продолжить", if (m.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        round = true, primary = true, modifier = Modifier.focusRequester(playBtn)) { m.toggle(); if (m.playing) onHide() }
+                    GlassPlayerAction("Вперёд на 10 секунд", Icons.Rounded.FastForward, round = true) { m.seekBy(10.0) }
+                    if (m.hasNext) GlassPlayerAction("Следующая серия", Icons.Rounded.SkipNext, round = true) { m.next() }
+                    Spacer(Modifier.weight(1f))
+                    if (frame.showTransportStatus)
+                        Text(listOfNotNull(m.player?.sourceLabel, m.player?.balancer?.let(PlaybackLabels::balancer)).joinToString("  ·  "),
+                            fontSize = 15.sp, color = PlayerGlassMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 220.dp))
+                }
+                LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val utility = glassPlayerUtilities(m.players.map { it.team.id }.distinct().size > 1,
+                        m.sourceOptions.size > 1, m.balancerOptions.size > 1, m.opening == null, m.pos > 60)
+                    items(utility, key = { it.name }) { action ->
+                        when (action) {
+                            GlassPlayerUtility.EPISODES -> GlassPlayerAction("Серии", Icons.Rounded.VideoLibrary, onClick = onEpisodes)
+                            GlassPlayerUtility.DUB -> GlassPlayerAction("Озвучка", Icons.Rounded.RecordVoiceOver, onClick = onDub)
+                            GlassPlayerUtility.QUALITY -> GlassPlayerAction(m.quality ?: "Kodik", Icons.Rounded.HighQuality, onClick = onQuality)
+                            GlassPlayerUtility.MORE -> GlassPlayerAction(
+                                if (m.sleepAt > 0 || m.sleepAfterEpisode) "Таймер" else if (m.speed != 1f) speedLabel(m.speed) else "Ещё",
+                                Icons.Rounded.MoreHoriz, onClick = onMore)
+                            GlassPlayerUtility.SOURCE -> GlassPlayerAction(m.player?.sourceLabel ?: "Источник", onClick = onSource)
+                            GlassPlayerUtility.BALANCER -> GlassPlayerAction(m.player?.balancer?.let(PlaybackLabels::balancer) ?: "Балансер", onClick = onBalancer)
+                            GlassPlayerUtility.SKIP_85 -> GlassPlayerAction("+85 с") { m.seekBy(85.0) }
+                            GlassPlayerUtility.RESTART -> GlassPlayerAction("С начала", Icons.Rounded.Replay) { m.seekBy(-m.pos) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Focus is communicated by a high-contrast bright surface and an outline, not only scaling. */
+@Composable
+private fun GlassPlayerAction(
+    label: String, icon: ImageVector? = null, modifier: Modifier = Modifier,
+    round: Boolean = false, primary: Boolean = false, onClick: () -> Unit,
+) {
+    val motion by TvAppearance.motion.collectAsState()
+    val scale = if (motion == TvAppearance.Motion.OFF || Store.weakDevice) 1f else 1.045f
+    val shape = RoundedCornerShape(if (round) 50.dp else 18.dp)
+    val hit = if (round) modifier.size(if (primary) 62.dp else 52.dp)
+        .semantics { contentDescription = label } else modifier.height(48.dp)
+    Surface(onClick = onClick, modifier = hit.tick(), shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (primary) PlayerGlassAccent else Color.White.copy(alpha = .09f),
+            contentColor = if (primary) Color(0xFF121929) else Color.White,
+            focusedContainerColor = Color(0xFFF4F7FF), focusedContentColor = Color(0xFF121929),
+            pressedContainerColor = PlayerGlassAccent, pressedContentColor = Color(0xFF121929)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = scale),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, Color.White.copy(alpha = .20f)), shape = shape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape))) {
+        if (round) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(if (primary) 33.dp else 28.dp)) }
+        } else Row(Modifier.padding(horizontal = 16.dp).widthIn(max = 220.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(21.dp)) }
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(m: PlayerModel, onAny: () -> Unit, onHide: () -> Unit, glass: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f).height(28.dp)
+                .then(if (glass) Modifier.semantics { contentDescription = "Перемотка, ${fmt(m.pos)} из ${fmt(m.dur)}" } else Modifier)
                 .onFocusChanged { focused = it.isFocused }
                 .onKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -1135,15 +1298,15 @@ private fun SeekBar(m: PlayerModel, onAny: () -> Unit, onHide: () -> Unit) {
                         .background(Color(0xFFFFC94D).copy(alpha = 0.55f)))
                 }
             }
-            Box(Modifier.fillMaxWidth(frac).height(h).clip(RoundedCornerShape(50)).background(C.grad))
+            Box(Modifier.fillMaxWidth(frac).height(h).clip(RoundedCornerShape(50)).background(if (glass) PlayerGlassProgress else C.grad))
             if (focused) Box(Modifier.fillMaxWidth(frac)) {
                 Box(Modifier.align(Alignment.CenterEnd).offset(x = 9.dp).size(18.dp).clip(CircleShape).background(Color.White))
             }
         }
         Spacer(Modifier.width(18.dp))
-        Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = 16.sp, color = Color.White)
+        Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = (if (glass) 18 else 16).sp, color = Color.White)
     }
-    if (focused) Text("← → перемотка · OK пауза", fontSize = 12.sp, color = C.muted, modifier = Modifier.padding(top = 4.dp))
+    if (focused || glass) Text("← → перемотка · OK пауза", fontSize = 12.sp, color = if (glass) PlayerGlassMuted else C.muted, modifier = Modifier.padding(top = 4.dp))
 }
 
 fun speedLabel(f: Float) = (if (f % 1f == 0f) "${f.toInt()}" else f.toString().trimEnd('0')).replace('.', ',') + "×"
@@ -1202,8 +1365,10 @@ private fun RoomDialog(onClose: () -> Unit) {
     val id by ru.qmods.anixq.tv.data.Room.roomId.collectAsState()
     val people by ru.qmods.anixq.tv.data.Room.people.collectAsState()
     LaunchedEffect(Unit) { if (ru.qmods.anixq.tv.data.Room.roomId.value == null) ru.qmods.anixq.tv.data.Room.create() }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
-        Column(Modifier.background(C.card, RoundedCornerShape(22.dp)).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val glass = tvPlayerGlass()
+    val body: @Composable () -> Unit = {
+        val style = if (glass) Modifier else Modifier.background(C.card, RoundedCornerShape(22.dp))
+        Column(style.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Смотреть вместе", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             id?.let { rid ->
@@ -1227,14 +1392,19 @@ private fun RoomDialog(onClose: () -> Unit) {
             }
         }
     }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        if (glass) TvGlassMaterial(radius = 29.dp, optical = false, strong = true) { body() } else body()
+    }
 }
 
 /** End of the title: score 1–10 with the remote, the middle one focused (like Kinopoisk). */
 @Composable
 private fun RateDialog(title: ru.qmods.anixq.tv.data.Title, onClose: () -> Unit, onRate: (Int) -> Unit) {
     var focused by remember { mutableIntStateOf(8) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
-        Row(Modifier.background(C.card, RoundedCornerShape(24.dp)).padding(28.dp), verticalAlignment = Alignment.CenterVertically) {
+    val glass = tvPlayerGlass()
+    val body: @Composable () -> Unit = {
+        val style = if (glass) Modifier else Modifier.background(C.card, RoundedCornerShape(24.dp))
+        Row(style.padding(28.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(title.cover ?: title.coverThumb, Modifier.width(120.dp).height(170.dp).clip(RoundedCornerShape(12.dp)))
             Spacer(Modifier.width(26.dp))
             Column {
@@ -1264,12 +1434,45 @@ private fun RateDialog(title: ru.qmods.anixq.tv.data.Title, onClose: () -> Unit,
             }
         }
     }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        if (glass) TvGlassMaterial(radius = 29.dp, optical = false, strong = true) { body() } else body()
+    }
 }
 
 @Composable
 internal fun PauseScreen(m: PlayerModel) {
     val ep = m.episode
     val summary = TitleCache.detail[m.title.slug]?.summary ?: Spotlight.cached(m.title.slug)?.summary
+    if (tvPlayerGlass()) {
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = .46f), 1f to Color.Transparent))) {
+            TvGlassMaterial(Modifier.align(Alignment.BottomStart).fillMaxWidth(.72f).widthIn(max = 720.dp)
+                .padding(start = 48.dp, bottom = 40.dp), radius = 29.dp, optical = false, strong = true) {
+                Row(Modifier.padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Cover(m.title.cover ?: m.title.coverThumb, Modifier.width(132.dp).height(190.dp).clip(RoundedCornerShape(14.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text("ПАУЗА", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PlayerGlassAccent, letterSpacing = 3.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(m.title.title, fontSize = 30.sp, lineHeight = 34.sp, color = Color.White,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(ep?.let { "Серия ${it.number}" }, ep?.displayTitle?.takeIf { !it.startsWith("Серия") },
+                            m.player?.team?.name?.let(PlaybackLabels::dub)).joinToString("  ·  "),
+                            color = PlayerGlassMuted, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        summary?.let {
+                            Text(it.replace("\n\n", " ").trim(), fontSize = 15.sp, lineHeight = 20.sp,
+                                color = PlayerGlassMuted, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        GlassPlayerProgressLine(m)
+                        Text("${fmt(m.pos)} / ${fmt(m.dur)}", fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(top = 6.dp))
+                        Spacer(Modifier.height(9.dp))
+                        Text("OK — продолжить   ·   ↑ — панель   ·   ↓ — серии", fontSize = 13.sp, color = PlayerGlassAccent)
+                    }
+                }
+            }
+        }
+        return
+    }
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.88f), 0.6f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.25f)))) {
         Column(Modifier.align(Alignment.BottomStart).padding(start = 64.dp, bottom = 72.dp).width(640.dp)) {
             Text("ПАУЗА", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.pink, letterSpacing = 3.sp)
@@ -1296,7 +1499,32 @@ internal fun PauseScreen(m: PlayerModel) {
 }
 
 @Composable
+private fun GlassPlayerProgressLine(m: PlayerModel) {
+    val frac = if (m.dur > 0) (m.pos / m.dur).toFloat().coerceIn(0f, 1f) else 0f
+    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = .22f))) {
+        Box(Modifier.fillMaxWidth(frac).height(6.dp).background(PlayerGlassProgress))
+    }
+}
+
+@Composable
 internal fun SeekPreview(m: PlayerModel, delta: Double, modifier: Modifier) {
+    if (tvPlayerGlass()) {
+        TvGlassMaterial(modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 27.dp),
+            radius = 24.dp, optical = false, strong = true) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 17.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(fmt(m.pos), fontSize = 29.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("  /  ${fmt(m.dur)}", fontSize = 18.sp, color = PlayerGlassMuted)
+                    Spacer(Modifier.weight(1f))
+                    Text((if (delta > 0) "+" else "−") + "${kotlin.math.abs(delta).toInt()} с",
+                        fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = PlayerGlassAccent)
+                }
+                Spacer(Modifier.height(9.dp))
+                GlassPlayerProgressLine(m)
+            }
+        }
+        return
+    }
     Column(modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0f), 0.5f to Color.Black.copy(alpha = 0.6f), 1f to Color.Black.copy(alpha = 0.88f)))
         .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 34.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -1326,6 +1554,23 @@ private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, b
 
 @Composable
 internal fun ActionCard(title: String, sub: String, modifier: Modifier, progress: Float? = null) {
+    if (tvPlayerGlass()) {
+        TvGlassMaterial(modifier.width(360.dp), radius = 24.dp, optical = false, strong = true) {
+            Column {
+                Row(Modifier.padding(horizontal = 22.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(sub, fontSize = 15.sp, color = PlayerGlassAccent)
+                    }
+                    Icon(Icons.Rounded.SkipNext, null, tint = PlayerGlassAccent, modifier = Modifier.size(34.dp))
+                }
+                progress?.let { Box(Modifier.fillMaxWidth(it.coerceIn(0f, 1f)).height(5.dp).background(PlayerGlassProgress)) }
+            }
+        }
+        return
+    }
     Column(modifier.width(340.dp).clip(RoundedCornerShape(16.dp)).background(Color.White)
         .border(2.dp, Color.White, RoundedCornerShape(16.dp))) {
         Row(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1341,11 +1586,18 @@ internal fun ActionCard(title: String, sub: String, modifier: Modifier, progress
 
 @Composable
 internal fun EpisodesPanel(m: PlayerModel, onPick: (Int) -> Unit) {
+    val glass = tvPlayerGlass()
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (m.index - 1).coerceAtLeast(0))
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.95f))))
-        .padding(top = 60.dp, bottom = 36.dp)) {
-        Text("Серии", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 48.dp, bottom = 12.dp))
-        LazyRow(state = list, contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    val body: @Composable () -> Unit = {
+        val style = if (glass) Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 20.dp)
+            else Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.95f))))
+                .padding(top = 60.dp, bottom = 36.dp)
+        Column(style) {
+        Text(if (glass) "Серии  ·  ${m.episodes.size}" else "Серии",
+            fontSize = (if (glass) 24 else 22).sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = if (glass) 24.dp else 48.dp, bottom = 12.dp))
+        LazyRow(state = list, contentPadding = PaddingValues(horizontal = if (glass) 24.dp else 48.dp, vertical = if (glass) 6.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(m.episodes, key = { _, e -> e.id }) { i, e ->
                 val fr = remember { FocusRequester() }
                 if (i == m.index) LaunchedEffect(Unit) { delay(80); runCatching { fr.requestFocus() } }
@@ -1353,11 +1605,14 @@ internal fun EpisodesPanel(m: PlayerModel, onPick: (Int) -> Unit) {
                 val watched = Store.isWatched(m.title, e.number) || prog > 0.92
                 Column(Modifier.width(190.dp)) {
                     Focusable(onClick = { onPick(i) }, modifier = Modifier.fillMaxWidth().height(106.dp).focusRequester(fr),
-                        container = if (i == m.index) C.pink.copy(alpha = 0.35f) else C.card) {
+                        container = if (glass) (if (i == m.index) PlayerGlassAccent.copy(alpha = .24f) else Color(0xFF202839))
+                            else if (i == m.index) C.pink.copy(alpha = 0.35f) else C.card,
+                        focusedContainer = if (glass) Color(0xFF344768) else C.cardHi) {
                         Box(Modifier.fillMaxSize()) {
                             Text(e.number, fontSize = 38.sp, fontWeight = FontWeight.Black, color = Color.White.copy(alpha = if (watched && i != m.index) 0.35f else 0.95f),
                                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp))
-                            if (i == m.index) Text("СЕЙЧАС", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+                            if (i == m.index) Text("СЕЙЧАС", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                color = if (glass) PlayerGlassAccent else Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
                             if (prog > 0.01 && prog <= 0.92) ProgressLine(prog, Modifier.align(Alignment.BottomCenter))
                         }
                     }
@@ -1365,7 +1620,10 @@ internal fun EpisodesPanel(m: PlayerModel, onPick: (Int) -> Unit) {
                 }
             }
         }
+        }
     }
+    if (glass) TvGlassMaterial(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 27.dp),
+        radius = 28.dp, optical = false, strong = true) { body() } else body()
 }
 
 @Composable

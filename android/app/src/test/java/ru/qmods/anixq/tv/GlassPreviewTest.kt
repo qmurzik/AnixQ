@@ -135,7 +135,7 @@ class GlassPreviewTest {
     @Test fun home() {
         val nav = Nav().apply { picking = false }
         rule.setContent { AnixTheme { App(nav) } }
-        rule.onNodeWithTag("panorama-hero-primary").assertExists()
+        rule.onNodeWithTag("aperture-hero-primary").assertExists()
         rule.mainClock.advanceTimeBy(200)
         capture("01-home")
     }

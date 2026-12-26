@@ -116,7 +116,7 @@ jobs:
       - name: Alternate TV interface and D-pad regression tests
         if: steps.targets.outputs.tv == 'true'
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest'
+        run: gradle --no-daemon :app:testDebugUnitTest --tests 'ru.qmods.anixq.tv.panorama.PanoramaTest' --tests 'ru.qmods.anixq.tv.ui.glass.TvGlassPolicyTest' --tests 'ru.qmods.anixq.tv.focus.GlassPlayerLayoutTest'
       - name: Playback recovery regression tests
         working-directory: android
         run: gradle --no-daemon :core:testDebugUnitTest

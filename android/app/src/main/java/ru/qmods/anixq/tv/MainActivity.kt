@@ -72,11 +72,16 @@ class MainActivity : ComponentActivity() {
                 "classic" -> ru.qmods.anixq.tv.ui.TvAppearance.select(ru.qmods.anixq.tv.ui.TvAppearance.Mode.CLASSIC)
                 "panorama" -> ru.qmods.anixq.tv.ui.TvAppearance.select(ru.qmods.anixq.tv.ui.TvAppearance.Mode.PANORAMA)
                 "neon" -> ru.qmods.anixq.tv.ui.TvAppearance.select(ru.qmods.anixq.tv.ui.TvAppearance.Mode.NEON)
+                "glass", "crystal" -> ru.qmods.anixq.tv.ui.TvAppearance.select(ru.qmods.anixq.tv.ui.TvAppearance.Mode.GLASS)
             }
         }
         i.getStringExtra("motion")?.let { value ->
             runCatching { ru.qmods.anixq.tv.ui.TvAppearance.Motion.valueOf(value.uppercase()) }.getOrNull()
                 ?.let(ru.qmods.anixq.tv.ui.TvAppearance::chooseMotion)
+        }
+        i.getStringExtra("glass")?.let { value ->
+            runCatching { ru.qmods.anixq.tv.ui.TvAppearance.GlassQuality.valueOf(value.uppercase()) }.getOrNull()
+                ?.let(ru.qmods.anixq.tv.ui.TvAppearance::chooseGlassQuality)
         }
         android.util.Log.i("AnixQ", "TV ui=${ru.qmods.anixq.tv.ui.TvAppearance.mode.value}; motion=${ru.qmods.anixq.tv.ui.TvAppearance.motion.value}; weakDevice=${Store.weakDevice}")
         i.getStringExtra("rc_play")?.let { runCatching { nav.playFromPhone(org.json.JSONObject(it)) }; return }

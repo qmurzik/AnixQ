@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.qmods.anixq.tv.data.*
 import ru.qmods.anixq.tv.ui.*
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 @Composable
 fun PanoramaHome(nav: Nav) {
@@ -128,7 +129,9 @@ internal fun PanoramaHero(target: Title?, nav: Nav, scope: String, hasMore: Bool
     val duration = motionMillis(750)
     val depth = remember(title?.slug) { androidx.compose.animation.core.Animatable(if (duration == 0) 1f else 1.055f) }
     LaunchedEffect(title?.slug) { depth.animateTo(1f, tween(duration * 2)) }
-    Box(Modifier.fillMaxWidth().height(442.dp).clipToBounds()) {
+    val crystal = LocalCrystal.current
+    // HoverVideo is drawn in the overlay, never in the captured artwork layer.
+    CinemaArtwork(Modifier.fillMaxWidth().height(442.dp).clipToBounds(), optical = !Store.hoverPreview, art = {
         Crossfade(HeroFrame(title, currentDetail), animationSpec = tween(duration), label = "cinema-scene") { frame ->
             val art = frame.title
             if (art != null) Box(Modifier.fillMaxSize()) {
@@ -144,6 +147,7 @@ internal fun PanoramaHero(target: Title?, nav: Nav, scope: String, hasMore: Bool
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to P.bg, .24f to P.bg.copy(alpha=.97f), .55f to P.bg.copy(alpha=.55f), 1f to P.bg.copy(alpha=.08f))))
             }
         }
+    }, overlay = {
         if (title != null && Store.hoverPreview) HoverVideo(title,Modifier.align(Alignment.TopEnd).fillMaxWidth(.82f).fillMaxHeight(),waitMs=2200)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to P.bg, .33f to P.bg.copy(alpha=.95f), .73f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to P.bg.copy(alpha=.18f), .62f to Color.Transparent, 1f to P.bg)))
@@ -152,7 +156,9 @@ internal fun PanoramaHero(target: Title?, nav: Nav, scope: String, hasMore: Bool
                 Box(Modifier.width(22.dp).height(2.dp).background(P.accent))
                 Eyebrow("ВАША СЛЕДУЮЩАЯ ИСТОРИЯ")
             }
-            PClock()
+            if (crystal) TvGlassMaterial(radius = 22.dp, optical = !Store.hoverPreview) {
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp)) { PClock() }
+            } else PClock()
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start=42.dp,bottom=38.dp).width(660.dp)) {
             if(title!=null) {
@@ -183,7 +189,7 @@ internal fun PanoramaHero(target: Title?, nav: Nav, scope: String, hasMore: Bool
                 if(hasMore&&title!=null)PButton("Следующая история",Icons.Rounded.ArrowForward,onClick=onNext)
             }
         }
-        Text("ANIXQ / CINEMA",color=P.muted.copy(alpha=.5f),fontSize=9.sp,letterSpacing=2.sp,
+        Text(if (crystal) "ANIXQ / LIQUID GLASS" else "ANIXQ / CINEMA",color=P.muted.copy(alpha=.5f),fontSize=9.sp,letterSpacing=2.sp,
             modifier=Modifier.align(Alignment.BottomEnd).padding(end=42.dp,bottom=36.dp))
-    }
+    })
 }

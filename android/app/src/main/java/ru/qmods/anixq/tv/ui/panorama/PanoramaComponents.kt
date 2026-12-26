@@ -40,15 +40,32 @@ import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Title
 import ru.qmods.anixq.tv.data.WatchEntry
 import ru.qmods.anixq.tv.ui.*
+import ru.qmods.anixq.tv.ui.glass.TvGlassBackdrop
+import ru.qmods.anixq.tv.ui.glass.TvGlassMaterial
 
 internal object P {
-    val bg = Color(0xFF090D15)
-    val panel = Color(0xFF171E2B)
-    val raised = Color(0xFF283245)
-    val ink = Color(0xFFF2F3ED)
-    val muted = Color(0xFF9DA9BC)
-    val accent = Color(0xFFFFB69A)
-    val line = Color(0xFF303B50)
+    val bg: Color @Composable get() = if (LocalCrystal.current) Color(0xFF080B14) else Color(0xFF090D15)
+    val panel: Color @Composable get() = if (LocalCrystal.current) Color(0xFF182238) else Color(0xFF171E2B)
+    val raised: Color @Composable get() = if (LocalCrystal.current) Color(0xFF354360) else Color(0xFF283245)
+    val ink: Color @Composable get() = if (LocalCrystal.current) Color(0xFFF7F9FF) else Color(0xFFF2F3ED)
+    val muted: Color @Composable get() = if (LocalCrystal.current) Color(0xFFB4BFD1) else Color(0xFF9DA9BC)
+    val accent: Color @Composable get() = if (LocalCrystal.current) Color(0xFFCFBFFF) else Color(0xFFFFB69A)
+    val line: Color @Composable get() = if (LocalCrystal.current) Color(0xFF45536F) else Color(0xFF303B50)
+}
+
+/**
+ * Only existing static artwork belongs in [art]. Controls and any external video
+ * stay in [overlay]. This avoids capture of a decoder/SurfaceView or foreground text.
+ */
+@Composable
+internal fun CinemaArtwork(
+    modifier: Modifier,
+    optical: Boolean = true,
+    art: @Composable BoxScope.() -> Unit,
+    overlay: @Composable BoxScope.() -> Unit,
+) {
+    if (LocalCrystal.current) TvGlassBackdrop(modifier = modifier, active = optical, content = art, overlay = overlay)
+    else Box(modifier) { art(); overlay() }
 }
 
 // Static instances also work on API 23–25, where variation axes are unavailable.
@@ -104,27 +121,39 @@ internal fun motionMillis(normal: Int): Int {
 @Composable
 internal fun PSurface(onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false,
     primary: Boolean = false, onLongClick: (() -> Unit)? = null, onFocus: (Boolean) -> Unit = {},
-    radius: Dp = 12.dp, content: @Composable () -> Unit) {
+    radius: Dp = 12.dp, optical: Boolean = false, artCard: Boolean = false, content: @Composable () -> Unit) {
+    val crystal = LocalCrystal.current
+    val hasMaterial = crystal && !primary && !artCard
+    val glassRadius = if (crystal && !artCard) maxOf(radius, 18.dp) else radius
+    var focus by remember { mutableStateOf(false) }
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = modifier.tick().onFocusChanged { onFocus(it.isFocused) },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(radius)),
+        modifier = modifier.tick().onFocusChanged { focus = it.isFocused; onFocus(it.isFocused) },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(glassRadius)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (primary) P.accent else if (selected) P.raised else P.panel,
+            containerColor = if (hasMaterial) Color.Transparent else if (primary) P.accent else if (selected) P.raised else P.panel,
             contentColor = if (primary) P.bg else P.ink,
-            focusedContainerColor = P.accent, focusedContentColor = P.bg,
-            pressedContainerColor = P.accent, pressedContentColor = P.bg),
+            focusedContainerColor = if (hasMaterial) Color.Transparent else if (crystal && artCard) P.panel else P.accent,
+            focusedContentColor = if (hasMaterial || (crystal && artCard)) P.ink else P.bg,
+            pressedContainerColor = if (hasMaterial) Color.Transparent else P.accent,
+            pressedContentColor = if (hasMaterial || (crystal && artCard)) P.ink else P.bg),
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (motionMillis(1) > 0) 1.025f else 1f),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, P.ink), shape = RoundedCornerShape(radius)))) { content() }
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(if (crystal) 3.dp else 2.dp, P.ink), shape = RoundedCornerShape(glassRadius)))) {
+        if (hasMaterial) TvGlassMaterial(radius = glassRadius, optical = optical, strong = selected || focus) {
+            // Foreground remains sharp; only sample the bounded pane behind it.
+            content()
+        } else content()
+    }
 }
 
 @Composable
 internal fun PButton(label: String, icon: ImageVector? = null, primary: Boolean = false, selected: Boolean = false,
     modifier: Modifier = Modifier, onClick: () -> Unit) {
-    PSurface(onClick, modifier, selected, primary) {
+    PSurface(onClick, modifier, selected, primary, optical = true) {
         Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            icon?.let { Icon(it, null, Modifier.size(18.dp)) }
-            Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            icon?.let { Icon(it, null, Modifier.size(if (LocalCrystal.current) 20.dp else 18.dp)) }
+            Text(label, fontSize = if (LocalCrystal.current) 16.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -164,7 +193,7 @@ internal fun PPoster(title: Title, onClick: () -> Unit, modifier: Modifier = Mod
     var focused by remember { mutableStateOf(false) }
     val alpha by animateFloatAsState(if (focused) 1f else 0.55f, tween(motionMillis(180)), label = "poster-rule")
     Column(modifier.then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())) {
-        PSurface(onClick, Modifier.fillMaxWidth().testTag("panorama-title-${title.id}").semantics { contentDescription = title.title }, onFocus = { focused = it; if (it) onFocus() }, radius = 9.dp) {
+        PSurface(onClick, Modifier.fillMaxWidth().testTag("panorama-title-${title.id}").semantics { contentDescription = title.title }, onFocus = { focused = it; if (it) onFocus() }, radius = 9.dp, artCard = true) {
             Box(Modifier.fillMaxWidth().aspectRatio(0.69f).background(P.panel)) {
                 Cover(title.poster, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to P.bg.copy(alpha = .92f))))
@@ -249,7 +278,7 @@ internal fun CinemaRow(label: String, titles: List<Title>, scope: String, nav: N
                 var focused by remember { mutableStateOf(false) }
                 val reveal by animateFloatAsState(if (focused) 1f else 0f, tween(motionMillis(220)), label = "cinema-card-depth")
                 PSurface({ nav.open(title) }, Modifier.width(290.dp).height(174.dp).memo(scope,"$label/${title.id}").testTag("panorama-title-${title.id}"),
-                    onFocus = { focused = it; if (it) onFocus(title) }, radius = 12.dp) {
+                    onFocus = { focused = it; if (it) onFocus(title) }, radius = 12.dp, artCard = true) {
                     Box(Modifier.fillMaxSize().background(P.panel)) {
                         Cover(title.poster,Modifier.fillMaxSize().graphicsLayer { scaleX = 1.10f - .06f * reveal; scaleY = scaleX; alpha = .3f })
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to P.bg.copy(alpha=.85f), 1f to P.bg.copy(alpha=.1f))))

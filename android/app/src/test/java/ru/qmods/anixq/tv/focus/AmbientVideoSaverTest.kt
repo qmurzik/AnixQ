@@ -21,7 +21,7 @@ class AmbientVideoSaverTest {
         val later = Episode(22, "12", null, 1)
         val first = Episode(23, "1.0", null, 2)
         assertEquals(first, firstAmbientEpisode(listOf(special, later, first)))
-        assertEquals(later, firstAmbientEpisode(listOf(special, later)))
+        assertEquals(later, firstAmbientEpisode(listOf(special, later, Episode(31, "1.5", null, 2))))
         assertNull(firstAmbientEpisode(emptyList()))
     }
 
@@ -54,6 +54,18 @@ class AmbientVideoSaverTest {
         s.finish("clip")
         assertFalse(s.showVideo())
         assertEquals(44_000L, s.remainingCoverMs(1_100))
+    }
+
+    @Test fun transientRebufferRecoversButFiveSecondFreezeFallsBack() {
+        val s = AmbientVideoSession("clip", 0, 45_000)
+        s.firstFrame("clip", 100)
+        assertFalse(s.observeBuffering(500, true))
+        assertFalse(s.observeBuffering(3_000, false))
+        assertFalse(s.observeBuffering(4_000, true))
+        assertFalse(s.observeBuffering(8_999, true))
+        assertTrue(s.observeBuffering(9_000, true))
+        assertFalse(s.showVideo())
+        assertEquals(36_100L, s.fallbackDwellMs(9_000))
     }
 
     @Test fun noAudioTrackIsSelectedInSaver() {

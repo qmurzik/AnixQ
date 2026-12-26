@@ -29,7 +29,7 @@ internal fun AmbientPresetSettings() {
     Column(Modifier.fillMaxWidth().padding(vertical = 14.dp).testTag("tv-ambient-settings"),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Стиль фотозаставки", fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
-        Text("Три оформления для ваших кадров и артов. Не меняют видеозаставку. Анимации учитывают режим экономии.",
+        Text("Три оформления для кадров и артов. Стиль применяется к фотозаставке, интервал — также к видео. Анимации учитывают режим экономии.",
             color = ApertureMuted, fontSize = 15.sp)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 660.dp) 3 else 2
@@ -57,7 +57,7 @@ internal fun AmbientPresetSettings() {
                 }
             }
         }
-        Text("Смена кадров", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Text("Время кадра / видеоклипа", fontSize = 18.sp, fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvAppearance.AmbientInterval.entries.forEach { candidate ->
                 ApertureSystemControl(onClick = { TvAppearance.chooseAmbientInterval(candidate) },

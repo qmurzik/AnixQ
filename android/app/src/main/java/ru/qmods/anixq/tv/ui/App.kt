@@ -344,7 +344,12 @@ internal fun Screensaver() {
                 val deadline = uptime() + 8_000L
                 while (session.firstFrameAtMs == null && !session.terminal && uptime() < deadline) delay(100)
                 // Bound stalls and normal play; show the still cover whenever playback ends or fails.
-                while (session.showVideo() && session.remainingVideoMs(uptime()) > 0L) delay(100)
+                while (session.showVideo() && session.remainingVideoMs(uptime()) > 0L) {
+                    if (session.observeBuffering(uptime(), exo.playbackState == androidx.media3.common.Player.STATE_BUFFERING)) {
+                        failed = true; video = false; break
+                    }
+                    delay(100)
+                }
                 video = false
                 if (!session.terminal && session.firstFrameAtMs != null && ambientMotion) delay(650)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -352,7 +357,7 @@ internal fun Screensaver() {
             finally {
                 runCatching { exo.removeListener(listener); exo.stop(); exo.clearMediaItems() }
             }
-            delay(session.remainingCoverMs(uptime()))
+            delay(session.fallbackDwellMs(uptime()))
         }
     }
     val a by androidx.compose.animation.core.animateFloatAsState(if (video) 1f else 0f,

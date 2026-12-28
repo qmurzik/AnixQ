@@ -51,6 +51,7 @@ internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? 
     val watching = remember(version) { Store.titles(Bookmark.WATCHING).filter { t -> history.none { it.title.id == t.id } } }
     val planned = remember(version) { Store.titles(Bookmark.PLANNED) }
     var featured by remember { mutableStateOf<Title?>(null) }
+    val continueMenu = rememberContinueMenu(nav) { if (featured?.id == it.title.id) featured = null }
     var slot by remember { mutableIntStateOf(0) }
     val candidates = remember(rows, history) { (rows.firstOrNull()?.second.orEmpty().take(6) + history.map { it.title }).distinctBy { it.id } }
     val scope = rememberCoroutineScope()
@@ -89,14 +90,14 @@ internal fun PanoramaHome(nav: Nav, onApertureScene: ((ApertureScene) -> Unit)? 
             Column(Modifier.padding(bottom = 24.dp)) {
                 Row(Modifier.padding(start = 38.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Вернуться в историю", color = P.ink, fontSize = 21.sp, fontWeight = FontWeight.Medium)
-                    Text("ПРОДОЛЖИТЬ ПРОСМОТР", color = P.muted, letterSpacing = 1.sp, fontSize = 9.sp)
+                    Text("УДЕРЖИВАЙТЕ OK · МЕНЮ", color = P.muted, letterSpacing = 1.sp, fontSize = 9.sp)
                 }
                 Pivot { LazyRow(contentPadding = PaddingValues(horizontal = 38.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(history, key = { it.title.id }) { e ->
                         PContinue(e, counts[e.title.id], onClick = {
                             if (e.progress > .92 && counts[e.title.id] == 0) nav.open(e.title)
                             else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > .92, resume = true)
-                        }, onLongClick = { nav.open(e.title) }, modifier = Modifier.memo(homeScope, "continue/${e.title.id}").then(
+                        }, onLongClick = { continueMenu(e) }, modifier = Modifier.memo(homeScope, "continue/${e.title.id}").then(
                             if (onApertureScene != null) Modifier.onFocusChanged { if (it.isFocused) featured = e.title }
                             else Modifier))
                     }

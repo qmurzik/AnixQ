@@ -227,6 +227,7 @@ fun NeonSearch(nav: Nav) {
 
 @Composable
 fun NeonLibrary(nav: Nav) {
+    val continueMenu = rememberContinueMenu(nav)
     val version by Store.version.collectAsState()
     var section by rememberSaveable { mutableStateOf<Bookmark?>(null) }
     val history = remember(version) { tvContinueEntries() }
@@ -260,7 +261,7 @@ fun NeonLibrary(nav: Nav) {
         if (section == null) items(history, key = { "h/${it.title.id}" }) { e ->
             NTicket(e, counts[e.title.id], onClick = {
                 if (e.progress > .92 && counts[e.title.id] == 0) nav.open(e.title) else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > .92, resume = true)
-            }, onLongClick = { nav.open(e.title) }, modifier = Modifier.memo("neon:library", "h/${e.title.id}"))
+            }, onLongClick = { continueMenu(e) }, modifier = Modifier.memo("neon:library", "h/${e.title.id}"))
         } else items(titles, key = { it.id }) { t -> NPoster(t, { nav.open(t) }, Modifier.memo("neon:library", "t/${t.id}"), width = null, color = N.violet) }
         if ((section == null && history.isEmpty()) || (section != null && titles.isEmpty())) item(span = { GridItemSpan(maxLineSpan) }) {
             NMessage(if (section == null) "Первый поезд ещё не ушёл" else "Пока пусто", "Добавляйте аниме в коллекцию на странице тайтла.", "Найти аниме") { nav.tab = Tab.CATALOG }

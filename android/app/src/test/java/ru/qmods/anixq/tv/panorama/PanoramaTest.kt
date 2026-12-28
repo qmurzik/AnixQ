@@ -188,6 +188,39 @@ class PanoramaTest {
         rule.onNodeWithTag("panorama-hero-primary").performKeyInput { pressKey(Key.DirectionCenter) }
         rule.runOnIdle { assertEquals(hero.id,(nav.stack.last() as TitleRoute).title.id) }
     }
+    @Test fun heldContinueCardCanBeRemovedWithoutResettingPlaybackPosition() {
+        val title = Title(7351, "7351--continue-menu", rusName = "Проверка продолжения")
+        val episode = Episode(102, "2", null, 1)
+        Store.updateProgress(title, episode, Team(3, "Voice", false), 143.0, 1250.0)
+        val nav = Nav()
+        var resumed = false
+        rule.setContent { AnixTheme {
+            val showMenu = rememberContinueMenu(nav)
+            val version by Store.version.collectAsState()
+            val entry = remember(version) { Store.lastEntry(title.id) }
+            entry?.let { ContinueCard(it, onClick = { resumed = true },
+                onLongClick = { showMenu(it) }, modifier = Modifier.testTag("continue-menu-card")) }
+        } }
+        val card = rule.onNodeWithTag("continue-menu-card")
+        card.performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithText("Открыть страницу тайтла").assertExists()
+        rule.onNodeWithText("Отмена").performClick()
+        card.assertExists()
+        card.performSemanticsAction(SemanticsActions.OnLongClick)
+        val remove = rule.onNodeWithText("Убрать из «Продолжить просмотр»")
+        remove.performSemanticsAction(SemanticsActions.RequestFocus)
+        remove.assertIsFocused()
+        remove.performKeyInput { pressKey(Key.DirectionCenter) }
+        card.assertDoesNotExist()
+        rule.runOnIdle {
+            assertFalse(resumed)
+            assertTrue(nav.stack.isEmpty())
+            assertNull(Store.lastEntry(title.id))
+            assertEquals(143.0, Store.resumeEpisode(title, episode)!!, 0.01)
+            assertTrue(Store.hiddenHistory.containsKey(title.id))
+        }
+    }
+
     @Test fun selectedVoiceFarDownTheListReceivesFocusWhenTheDialogOpens() {
         rule.setContent { AnixTheme { CinemaTheme {
             ChoiceDialog("Озвучка", List(30) { Choice("Студия $it", it == 24) }, {}, {})

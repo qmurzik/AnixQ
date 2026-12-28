@@ -273,7 +273,7 @@ internal fun NRow(kanji: String, label: String, titles: List<Title>, scope: Stri
 /** "Continue": a train ticket — title, episode, a perforated edge and the progress as the route. */
 @Composable
 internal fun NTicket(entry: WatchEntry, left: Int?, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    NSurface(onClick, modifier.width(340.dp).height(118.dp), N.cyan, onLongClick = onLongClick, radius = 8.dp) {
+    NSurface(onClick, modifier.width(340.dp).height(118.dp), N.cyan, onLongClick = continueNavigationLongClick(onLongClick), radius = 8.dp) {
         Row(Modifier.fillMaxSize()) {
             Cover(entry.title.poster, Modifier.width(82.dp).fillMaxHeight())
             Canvas(Modifier.width(10.dp).fillMaxHeight()) {

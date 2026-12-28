@@ -184,6 +184,7 @@ fun HomeScreen(nav: Nav) {
     val error by HomeData.error.collectAsState()
     // Written by cards, read only by the hero: moving the cursor doesn't redraw the rows.
     val spot = remember { mutableStateOf<Title?>(null) }
+    val continueMenu = rememberContinueMenu(nav) { if (spot.value?.id == it.title.id) spot.value = null }
     val catalog by HomeData.visibleSource.collectAsState()
     LaunchedEffect(nav.defaultCatalog) { HomeData.load(catalog = nav.defaultCatalog) }
 
@@ -223,7 +224,7 @@ fun HomeScreen(nav: Nav) {
                                     if (e.progress > 0.92 && left == 0) nav.open(e.title)   // nothing new yet: show the title page
                                     else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > 0.92, resume = true)
                                 },
-                                onLongClick = { nav.open(e.title) },
+                                onLongClick = { continueMenu(e) },
                                 modifier = Modifier.memo("home", "c${e.title.id}", initial = e == cont.first()),
                                 onFocus = { spot.value = e.title })
                         }

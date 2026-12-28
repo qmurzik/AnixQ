@@ -49,6 +49,7 @@ fun NeonHome(nav: Nav) {
     val watching = remember(version) { Store.titles(Bookmark.WATCHING).filter { t -> history.none { it.title.id == t.id } } }
     val planned = remember(version) { Store.titles(Bookmark.PLANNED) }
     var featured by remember { mutableStateOf<Title?>(null) }
+    val continueMenu = rememberContinueMenu(nav) { if (featured?.id == it.title.id) featured = null }
     val candidates = remember(rows, history) { (rows.firstOrNull()?.second.orEmpty().take(6) + history.map { it.title }).distinctBy { it.id } }
     var slot by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -73,7 +74,7 @@ fun NeonHome(nav: Nav) {
                         NTicket(e, counts[e.title.id], onClick = {
                             if (e.progress > .92 && counts[e.title.id] == 0) nav.open(e.title)
                             else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > .92, resume = true)
-                        }, onLongClick = { nav.open(e.title) }, modifier = Modifier.memo("neon:home", "continue/${e.title.id}"))
+                        }, onLongClick = { continueMenu(e) }, modifier = Modifier.memo("neon:home", "continue/${e.title.id}"))
                     }
                 } }
             }

@@ -245,7 +245,7 @@ fun SettingsScreen(nav: Nav) {
                     "↑" to "панель управления",
                     "↓" to "список серий",
                     "Назад" to "скрыть панель, потом выйти",
-                    "Долгое OK на «Продолжить»" to "страница тайтла",
+                    "Долгое OK на «Продолжить»" to "меню: открыть или убрать тайтл",
                 ).forEachIndexed { index, (k, v) ->
                     Row(Modifier.fillMaxWidth().testTag("tv-settings-help-$index")
                         .settingsInfoFocus().padding(horizontal = 10.dp, vertical = 8.dp)) {

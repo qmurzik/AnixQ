@@ -2,7 +2,7 @@ name: Android TV
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "tv-beta", "tv-update-channels-test" ]
     paths: [ "android/**", ".github/workflows/android-tv.yml" ]
   # Keeps the cached signing key alive (caches expire after 7 days without use).
   schedule:
@@ -61,6 +61,11 @@ jobs:
                ! printf '%s\n' "$CHANGED" | grep -qE '^android/(mobile/|ci/|[^/]+$)'; then
               PHONE=false
             fi
+          fi
+          # Beta and isolated channel tests never publish a phone build.
+          if [ "$GITHUB_REF" = refs/heads/tv-beta ] || [ "$GITHUB_REF" = refs/heads/tv-update-channels-test ]; then
+            TV=true
+            PHONE=false
           fi
           echo "tv=$TV" >> "$GITHUB_OUTPUT"
           echo "phone=$PHONE" >> "$GITHUB_OUTPUT"
@@ -174,7 +179,7 @@ jobs:
         if: steps.targets.outputs.phone == 'true'
         with: { name: android-apk, path: AnixQ.apk }
       - name: Publish TV release
-        if: github.event_name == 'push' && steps.targets.outputs.tv == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.targets.outputs.tv == 'true'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=${{ steps.v.outputs.version }}
@@ -187,8 +192,21 @@ jobs:
             'apk': 'https://github.com/${{ github.repository }}/releases/download/tv-v'+sys.argv[2]+'/AnixQ-TV.apk'}, open('tv-version.json','w'), ensure_ascii=False)" \
             "${{ github.run_number }}" "$V" "$NOTES"
           gh release upload tv AnixQ-TV.apk tv-version.json --clobber
+      - name: Publish TV beta release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/tv-beta' && steps.targets.outputs.tv == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          V=${{ steps.v.outputs.version }}
+          NOTES=$(git log -1 --format=%s -- android)
+          gh release create "tv-beta-v$V" AnixQ-TV.apk --title "AnixQ TV $V Beta" --notes "$NOTES" --prerelease --latest=false
+          gh release view tv-beta >/dev/null 2>&1 || gh release create tv-beta --title "AnixQ TV (бета)" --notes "Только для пользователей бета-канала." --prerelease --latest=false
+          python3 -c "import json,sys; json.dump({'code': int(sys.argv[1]), 'name': sys.argv[2], 'notes': sys.argv[3][:300],
+            'apk': 'https://github.com/${{ github.repository }}/releases/download/tv-beta-v'+sys.argv[2]+'/AnixQ-TV.apk'}, open('tv-beta-version.json','w'), ensure_ascii=False)" \
+            "${{ github.run_number }}" "$V" "$NOTES"
+          gh release upload tv-beta AnixQ-TV.apk tv-beta-version.json --clobber
       - name: Publish Android release
-        if: github.event_name == 'push' && steps.targets.outputs.phone == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.targets.outputs.phone == 'true'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=${{ steps.v.outputs.version }}

@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Updater.versionCode = BuildConfig.VERSION_CODE
+        Updater.initTv(applicationContext)
         ru.qmods.anixq.tv.ui.TvAppearance.init(applicationContext)
         ru.qmods.anixq.tv.ui.SaverFrames.init(applicationContext)
         Store.init(applicationContext)

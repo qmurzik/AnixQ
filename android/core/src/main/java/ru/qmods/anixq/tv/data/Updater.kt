@@ -9,11 +9,13 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -21,7 +23,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** New version as published by the "Android TV" workflow (release "tv" → tv-version.json). */
-data class Release(val code: Int, val name: String, val notes: String, val apk: String)
+data class Release(val code: Int, val name: String, val notes: String, val apk: String, val isBeta: Boolean = false)
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -38,7 +40,29 @@ object Updater {
     /** Set by the app at start: its own version code and release channel ("tv" or "android"). */
     var versionCode = 0
     var channel = "tv"
-    private val MANIFEST get() = "https://github.com/qmurzik/AnixQ/releases/download/$channel/$channel-version.json"
+    private fun manifest(feed: String) = "https://github.com/qmurzik/AnixQ/releases/download/$feed/$feed-version.json"
+    private const val TV_UPDATE_PREFS = "tv_update_preferences"
+    private const val TV_UPDATE_TRACK = "track"
+    private val _tvTrack = MutableStateFlow(TvUpdateTrack.STABLE)
+    val tvTrack = _tvTrack.asStateFlow()
+
+    /** Local device setting; never copied to phone or synchronized profiles. */
+    fun initTv(context: Context) {
+        channel = "tv"
+        val stored = context.getSharedPreferences(TV_UPDATE_PREFS, Context.MODE_PRIVATE).getString(TV_UPDATE_TRACK, null)
+        _tvTrack.value = TvUpdateTrack.fromPreference(stored)
+    }
+
+    fun selectTvTrack(context: Context, track: TvUpdateTrack) {
+        if (channel != "tv" || track == _tvTrack.value || state.value is UpdateState.Downloading ||
+            state.value is UpdateState.Installing) return
+        job?.cancel()
+        job = null
+        _tvTrack.value = track
+        context.getSharedPreferences(TV_UPDATE_PREFS, Context.MODE_PRIVATE).edit().putString(TV_UPDATE_TRACK, track.name).apply()
+        state.value = UpdateState.Idle
+        check()
+    }
     val INSTALL_PAGE get() = if (channel == "tv") "qmurzik.github.io/AnixQ/tv" else "qmurzik.github.io/AnixQ/android"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
@@ -59,23 +83,37 @@ object Updater {
             lastCheck = System.currentTimeMillis()
             if (!quiet) state.value = UpdateState.Checking
             try {
-                val json = withContext(Dispatchers.IO) {
-                    Api.http.newCall(Request.Builder().url(MANIFEST).header("Cache-Control", "no-cache").build()).execute().use {
-                        if (!it.isSuccessful) throw Exception("сервер ответил ${it.code}")
-                        JSONObject(it.body!!.string())
-                    }
+                val currentChannel = channel
+                val track = _tvTrack.value
+                val r = withContext(Dispatchers.IO) {
+                    if (currentChannel == "tv" && track == TvUpdateTrack.BETA) {
+                        val stable = try { fetchRelease("tv") } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                        val beta = try { fetchRelease("tv-beta") } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                        selectTvRelease(track, stable, beta) ?: throw Exception("нет доступных каналов обновлений")
+                    } else fetchRelease(currentChannel)
                 }
-                val r = Release(json.getInt("code"), json.optString("name"), json.optString("notes"), json.getString("apk"))
                 state.value = if (r.code > versionCode) UpdateState.Available(r) else UpdateState.UpToDate
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 state.value = if (quiet) UpdateState.Idle else UpdateState.Failed("Не удалось проверить обновления: ${e.message}", null)
             }
         }
     }
 
+    private fun fetchRelease(feed: String): Release {
+        val json = Api.http.newCall(Request.Builder().url(manifest(feed)).header("Cache-Control", "no-cache").build()).execute().use {
+            if (!it.isSuccessful) throw Exception("сервер ответил ${it.code}")
+            JSONObject(it.body!!.string())
+        }
+        val release = Release(json.getInt("code"), json.optString("name"), json.optString("notes"), json.getString("apk"), feed == "tv-beta")
+        if (feed == "tv" || feed == "tv-beta") require(isTvReleaseUrl(release, feed)) { "неверный адрес APK" }
+        return release
+    }
+
     fun install(context: Context) {
         val r = available ?: return
-        if (job?.isActive == true && state.value is UpdateState.Downloading) return
+        if (job?.isActive == true || state.value is UpdateState.Downloading || state.value is UpdateState.Installing || r.code <= versionCode) return
         val app = context.applicationContext
         // Android 8+: the user allows this app to install updates once.
         if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
@@ -86,12 +124,15 @@ object Updater {
                 return
             } catch (_: ActivityNotFoundException) { /* no such screen on this box: the installer will ask itself */ }
         }
+        state.value = UpdateState.Downloading(r, 0f)
         job = scope.launch {
             try {
                 val file = File(app.cacheDir, "update.apk")
                 withContext(Dispatchers.IO) { download(r, file) }
                 val info = app.packageManager.getPackageArchiveInfo(file.path, 0)
                 if (info == null || info.packageName != app.packageName) throw Exception("файл повреждён, попробуйте ещё раз")
+                if (channel == "tv" && androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) != r.code.toLong())
+                    throw Exception("номер APK не соответствует обновлению")
                 state.value = UpdateState.Installing(r)
                 try { withContext(Dispatchers.IO) { commit(app, file) } }
                 catch (e: Exception) { if (!viewInstall(app, file)) throw e }

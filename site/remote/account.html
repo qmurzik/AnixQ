@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Пульт AnixQ</title>
+<meta name="theme-color" content="#141118">
+<meta name="robots" content="noindex">
+<meta name="anixq-id-api" content="https://31.77.157.42:8443">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://31.77.157.42:8443 wss://31.77.157.42:8443; base-uri 'none'; form-action 'none'">
+<style>
+:root {
+    color-scheme: dark;
+    font: 16px/1.45 system-ui, -apple-system, sans-serif;
+    background: #141118;
+    color: #fff7f9;
+    --subtle: #c5b7c2;
+    --quiet: #a998a8;
+    --accent: #ff9fbb;
+    --stroke: #443543;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: calc(20px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+main { width: min(100%, 440px); margin-inline: auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 20px; }
+.brand { display: flex; align-items: center; gap: 9px; color: #fff7f9; font-size: 19px; font-weight: 760; letter-spacing: -.05em; }
+.brand > svg { width: 27px; height: 27px; color: var(--accent); flex: none; }
+.link-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #554134; border-radius: 999px; background: #2b221f; color: #ffd3a2; font-size: .73rem; font-weight: 650; }
+.link-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+:root[data-connection="connected"] .link-chip { background: #202b25; border-color: #3a5547; color: #b0f0c9; }
+:root[data-connection="offline"] .link-chip { background: #32212a; border-color: #643a4a; color: #ffc0cf; }
+.player {
+    position: relative; overflow: hidden;
+    display: grid; align-content: end; gap: 9px; min-height: 212px;
+    padding: 23px 20px 16px; border-radius: 24px; border: 1px solid #4d3647;
+    background: radial-gradient(ellipse at 108% -12%, #563143 0, transparent 62%), linear-gradient(145deg, #302335, #241d2a 76%);
+}
+.player::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .43;
+    background: repeating-radial-gradient(ellipse at calc(100% + 28px) -10px, transparent 0 23px, #a873861f 24px 25px, transparent 26px 37px);
+}
+.player > * { position: relative; }
+.eyebrow { margin: 0; color: #f2b1c6; font-size: .68rem; font-weight: 720; letter-spacing: .15em; text-transform: uppercase; }
+#title { margin: 0; font-size: clamp(1.35rem, 5.2vw, 1.8rem); font-weight: 760; line-height: 1.14; letter-spacing: -.036em; overflow-wrap: anywhere; }
+#title:empty::before { content: "Пульт AnixQ"; }
+#status, #clock { margin: 0; color: var(--subtle); font-size: .8rem; }
+#status { min-height: 2.4em; display: flex; align-items: start; }
+.timeline { display: grid; gap: 4px; }
+#clock { min-height: 1.15em; text-align: end; font-variant-numeric: tabular-nums; }
+#progress {
+    --progress-pct: 0%;
+    display: block; width: 100%; height: 33px; margin: -4px 0 -7px;
+    appearance: none; -webkit-appearance: none; border: 0; background: transparent;
+    accent-color: var(--accent); touch-action: manipulation;
+}
+#progress:enabled { cursor: pointer; }
+#progress:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+#progress::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 999px;
+    background: linear-gradient(90deg, #ffaac1 0 var(--progress-pct), #584151 var(--progress-pct) 100%);
+}
+#progress::-moz-range-track { height: 6px; border-radius: 999px; background: #584151; }
+#progress::-moz-range-progress { height: 6px; border-radius: 999px; background: #ffaac1; }
+#progress::-webkit-slider-thumb {
+    appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin-top: -4.5px;
+    border-radius: 50%; border: solid 2px #302335; background: #ffd5e1;
+}
+#progress::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; border: solid 2px #302335; background: #ffd5e1; }
+#progress:disabled { opacity: 1; }
+#progress:disabled::-webkit-slider-thumb { opacity: 0; }
+#progress:disabled::-moz-range-thumb { opacity: 0; }
+.controls { display: grid; gap: 14px; margin-top: 16px; }
+.transport { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr) minmax(0, .9fr); gap: 7px; align-items: stretch; }
+.control-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.control-row.tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.section-label { margin: 0 0 6px 2px; color: var(--quiet); font-size: .67rem; text-transform: uppercase; font-weight: 740; letter-spacing: .11em; }
+button {
+    appearance: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; min-width: 0; min-height: 58px; padding: 7px 4px;
+    border: 1px solid var(--stroke); border-radius: 13px;
+    background: #29212d; color: #fff7f9; font: 650 .71rem/1.2 system-ui, sans-serif;
+    text-align: center; overflow-wrap: anywhere;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+button[hidden] { display: none; }
+button svg { width: 19px; height: 19px; flex: none; color: #f2becd; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:enabled { cursor: pointer; }
+button:disabled { background: #271f2a; border-color: #40333f; color: #ac9cac; }
+button:disabled svg { color: #b6a4b3; }
+button:enabled:active { background: #473544; transform: scale(.98); }
+.transport button { min-height: 76px; }
+.transport button svg { width: 23px; height: 23px; }
+#toggle { background: var(--accent); border-color: var(--accent); color: #27131b; font-weight: 760; border-radius: 17px; }
+#toggle::before {
+    display: block; content: ""; width: 24px; height: 24px; background: currentColor;
+    clip-path: polygon(27% 13%, 88% 50%, 27% 87%);
+}
+:root[data-playback="playing"] #toggle::before {
+    clip-path: polygon(22% 14%, 42% 14%, 42% 86%, 22% 86%, 22% 14%, 58% 14%, 78% 14%, 78% 86%, 58% 86%, 58% 14%);
+}
+#toggle:enabled:active { background: #ffc0d2; }
+#toggle:disabled { background: #4a3041; border-color: #6b485d; color: #f0cddd; }
+@media (hover: hover) {
+    button:enabled:hover { border-color: #c2869d; }
+    #toggle:enabled:hover { background: #ffb1c8; }
+}
+@media (min-height: 740px) { body { padding-top: calc(32px + env(safe-area-inset-top)); } }
+@media (prefers-reduced-motion: reduce) { button:enabled:active { transform: none; } }
+
+.account-panel { margin-bottom: 16px; padding: 16px; border: 1px solid var(--stroke); border-radius: 18px; background: #211b26; }
+.account-panel[hidden], .account-panel [hidden] { display: none !important; }
+.account-panel h2 { margin: 0 0 8px; font-size: 1rem; }
+.account-panel p { color: var(--subtle); margin: 0 0 12px; font-size: .83rem; }
+.account-panel label { color: var(--subtle); font-size: .8rem; display: grid; gap: 4px; margin: 10px 0; }
+.account-panel input,.account-panel select { width: 100%; padding: 12px; border: 1px solid var(--stroke); border-radius: 9px; background: #302635; color: #fff7f9; font: inherit; }
+.account-panel .actions { display: flex; gap: 8px; margin-top: 10px; }
+.account-panel .actions button { flex: 1; min-height: 45px; font-size: .82rem; }
+#pair-code { font-size: 1.7rem; color: var(--accent); letter-spacing: .12em; font-weight: 780; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand">
+    <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="8" fill="currentColor"/><path d="M7.5 19.5 13.7 8.5h2.2l5.1 11h-3l-1.1-2.7h-5.3l-1.5 2.7zm5.4-5h3.1l-1.4-3.4z" fill="#27131b"/></svg>
+    AnixQ
+</div>
+<div class="link-chip"><span id="connection" role="status">Подключение</span></div>
+</header>
+<section class="account-panel" id="account-panel" hidden aria-label="Аккаунт AnixQ">
+    <div id="account-login">
+        <h2>Войти в AnixQ ID</h2>
+        <p>Подключитесь к своим устройствам через единый аккаунт. Можно войти или подтвердить код в уже авторизованном AnixQ.</p>
+        <label>Имя пользователя<input id="account-name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></label>
+        <label>Пароль<input id="account-password" type="password" autocomplete="current-password" maxlength="512"></label>
+        <div class="actions"><button id="account-signin" type="button">Войти</button><button id="account-pair" type="button">Подключить по коду</button></div>
+    </div>
+    <div id="account-code" hidden>
+        <h2>Подтвердите подключение</h2>
+        <p>Введите этот код в настройках AnixQ ID на другом своём устройстве.</p>
+        <p id="pair-code" aria-live="polite"></p>
+        <div class="actions"><button type="button" id="pair-cancel">Отмена</button></div>
+    </div>
+    <div id="account-connected" hidden>
+        <h2>Устройства AnixQ</h2>
+        <label>Управлять<select id="account-target" aria-label="Устройство для управления"></select></label>
+        <div class="actions"><button type="button" id="account-logout">Выйти</button></div>
+    </div>
+    <p id="account-message" aria-live="polite"></p>
+</section>
+<section class="player" aria-label="Сейчас играет">
+    <p class="eyebrow">Сейчас играет</p>
+    <h1 id="title" aria-live="polite"></h1>
+    <p id="status" role="status">Подключение к компьютеру…</p>
+    <div class="timeline">
+        <input id="progress" type="range" min="0" max="1" step="1" value="0" aria-label="Позиция в серии" disabled>
+        <p id="clock"></p>
+    </div>
+</section>
+<div class="controls">
+    <div class="transport" role="group" aria-label="Воспроизведение">
+        <button data-command="back" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5A7.6 7.6 0 1 1 4.7 16M4.3 5.8v5.3h5.3"/></svg>Назад</button>
+        <button id="toggle" data-command="toggle" disabled>Воспроизвести</button>
+        <button data-command="forward" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 10.5A7.6 7.6 0 1 0 19.3 16m.4-10.2v5.3h-5.3"/></svg>Вперёд</button>
+    </div>
+    <div>
+        <p class="section-label" id="series-label">Серии</p>
+        <div class="control-row" role="group" aria-labelledby="series-label">
+            <button data-command="previous" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14m12-13L9 12l9 6z"/></svg>Предыдущая</button>
+            <button data-command="next" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>Следующая</button>
+        </div>
+    </div>
+    <div>
+        <p class="section-label" id="tools-label">Громкость и экран</p>
+        <div class="control-row tools" role="group" aria-labelledby="tools-label">
+            <button data-command="quieter" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l4-4v14l-4-4H3zm12 3h6"/></svg>Тише</button>
+            <button data-command="louder" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l4-4v14l-4-4H3zm12 3h6m-3-3v6"/></svg>Громче</button>
+            <button data-command="fullscreen" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>Полный экран</button>
+            <button data-command="mute" hidden disabled>Выключить звук</button>
+            <button data-command="skip" hidden disabled>Пропустить заставку</button>
+        </div>
+    </div>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const buttons = document.querySelectorAll('button[data-command]');
+const time = value => {
+    const seconds = Math.max(0, Math.floor(value || 0));
+    return Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2, '0');
+};
+const progress = byId('progress');
+let dragging = false;
+function drawProgress() {
+    const pct = Math.min(100, Math.max(0, 100 * Number(progress.value) / (Number(progress.max) || 1)));
+    progress.style.setProperty('--progress-pct', pct + '%');
+}
+function connection(mode, label) {
+    document.documentElement.dataset.connection = mode;
+    const badge = byId('connection');
+    if (badge) badge.textContent = label;
+}
+function render(state, options = {}) {
+    connection('connected', options.label || 'Компьютер на связи');
+    byId('title').textContent = state.title || '';
+    byId('status').textContent = state.active ? [state.episode ? 'Серия ' + state.episode : '', state.ready ? 'Громкость ' + state.volume + '%' : 'Загрузка…'].filter(Boolean).join(' · ') : 'Откройте видео на компьютере';
+    document.documentElement.dataset.playback = state.paused ? 'paused' : 'playing';
+    byId('toggle').textContent = state.paused ? 'Воспроизвести' : 'Пауза';
+    const duration = Number.isFinite(state.duration) ? Math.max(0, state.duration) : 0;
+    const position = Number.isFinite(state.position) ? Math.max(0, state.position) : 0;
+    if (!dragging) {
+        byId('clock').textContent = duration ? time(position) + ' / ' + time(duration) : '';
+        progress.max = duration || 1;
+        progress.value = position;
+        drawProgress();
+    }
+    const seekable = !!(state.ready && duration && options.seek);
+    progress.disabled = !seekable;
+    if (!seekable) dragging = false;
+    progress.setAttribute('aria-valuetext', duration ? time(Number(progress.value)) + ' из ' + time(duration) : 'Нет видео');
+    for (const button of buttons) {
+        const command = button.dataset.command;
+        if (command === 'skip') button.hidden = !state.skip;
+        if (command === 'mute') {
+            button.hidden = typeof state.full !== 'boolean';
+            button.textContent = state.volume > 0 ? 'Выключить звук' : 'Включить звук';
+        }
+        if (command === 'fullscreen' && typeof state.full === 'boolean') {
+            button.lastChild.textContent = state.full ? 'Выйти из полного экрана' : 'Полный экран';
+        }
+        button.disabled = !state.ready || (command === 'previous' && !state.previous) || (command === 'next' && !state.next);
+    }
+}
+function disconnected(message, mode = 'connecting', label = 'Подключение') {
+    connection(mode, label);
+    byId('status').textContent = message;
+    dragging = false;
+    progress.disabled = true;
+    for (const button of buttons) button.disabled = true;
+}
+function wireControls(send) {
+    for (const button of buttons) button.onclick = () => send(button.dataset.command);
+    progress.addEventListener('input', () => {
+        dragging = true;
+        drawProgress();
+        const value = time(Number(progress.value)) + ' / ' + time(Number(progress.max));
+        byId('clock').textContent = value;
+        progress.setAttribute('aria-valuetext', value);
+    });
+    progress.addEventListener('change', () => {
+        dragging = false;
+        if (!progress.disabled) send('seek:' + Math.round(Number(progress.value)));
+    });
+    progress.addEventListener('pointercancel', () => { dragging = false; });
+    progress.addEventListener('blur', () => { dragging = false; });
+}
+function startLocal() {
+    let timer, loading = false, latency = 0;
+    async function refresh() {
+        clearTimeout(timer);
+        if (loading) return;
+        loading = true;
+        const started = performance.now();
+        try {
+            const response = await fetch('state', { cache:'no-store', signal: AbortSignal.timeout(2500) });
+            if (!response.ok) throw new Error();
+            const state = await response.json();
+            latency = Math.round(performance.now() - started);
+            render(state, {seek: state.seek === true, label: 'Wi-Fi · ' + latency + ' мс'});
+        } catch {
+            disconnected('Проверьте Wi-Fi. Пульт попробует восстановить связь.', 'offline', 'Нет связи');
+        } finally {
+            loading = false;
+            timer = setTimeout(refresh, document.hidden ? 4000 : 650);
+        }
+    }
+    wireControls(async cmd => {
+        const started = performance.now();
+        try {
+            const response = await fetch('command/' + cmd, {method: 'POST', signal: AbortSignal.timeout(2500)});
+            if (!response.ok) throw new Error();
+            connection('connected', 'Wi-Fi · ' + Math.round(performance.now() - started) + ' мс');
+            void refresh();
+        } catch { byId('status').textContent = 'Команда не подтверждена'; }
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('online', refresh);
+    void refresh();
+}
+function hex(bytes) { return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''); }
+// Only the deployment's configured HTTPS origin can receive secrets. Never take it from a QR or query.
+function accountEndpoint() {
+    const raw = document.querySelector('meta[name="anixq-id-api"]')?.content;
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/' || url.hostname.endsWith('.invalid')) {
+        throw new Error('Сервер AnixQ ID пока не настроен.');
+    }
+    return url.origin;
+}
+function browserCommand(command, role) {
+    if (role !== 'tv') return {cmd: command, kind:'command'};
+    if (command.startsWith('seek:')) return {cmd:'seekTo',to:Number(command.slice(5))};
+    if (command==='back' || command==='forward') return {cmd:'seek',by:command==='back'?-10:10};
+    if (command==='previous') return {cmd:'prev'};
+    if (command==='quieter' || command==='louder') return {cmd:'volume',dir:command==='quieter'?-1:1};
+    if (command==='mute' || command==='fullscreen') return null;
+    return {cmd:command};
+}
+function normalizeAccountState(value, role) {
+    if (!value || typeof value !== 'object') return null;
+    if (role !== 'tv') return value.kind === 'state' && value.playback && typeof value.playback==='object' ? value.playback : null;
+    const ready = ['playing','paused'].includes(value.state);
+    return {active:ready, ready, paused:value.state!=='playing', title:value.title||'', episode:value.ep||'',
+        position:Number(value.pos)||0,duration:Number(value.dur)||0,volume:value.volume??null, seek:ready,
+        previous:!!value.hasPrev, next:!!value.hasNext,skip:!!value.inOpening};
+}
+function startAccount() {
+    const panel=byId('account-panel'), login=byId('account-login'), code=byId('account-code'), connected=byId('account-connected');
+    const message=byId('account-message'), selector=byId('account-target');
+    panel.hidden=false;
+    let origin;
+    try { origin=accountEndpoint(); }
+    catch(error) { message.textContent=error.message; login.hidden=true; disconnected(error.message,'offline','AnixQ ID'); return; }
+    if (location.protocol!=='https:') { login.hidden=true; disconnected('Для AnixQ ID необходим HTTPS.','offline','Нет HTTPS'); return; }
+    let session='', sessionId='', socket, retryTimer, pairTimer, generation=0, failures=0, ready=false;
+    let target='', peers=new Map(), lastState=0, pairingDevice='', logoutPending=false;
+    const requestedTarget=new URLSearchParams(location.hash.slice(1)).get('target')||'';
+    const label='Пульт в браузере';
+    function fail(text) { message.textContent=text; }
+    function views(active) { login.hidden=active!=='login'; code.hidden=active!=='code'; connected.hidden=active!=='connected'; }
+    async function request(path,data,token='') {
+        let response;
+        try {
+            response=await fetch(origin+path,{method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
+                referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json',...(token?{'Authorization':'Bearer '+token}:{})},
+                body:JSON.stringify(data),signal:AbortSignal.timeout(8000)});
+        } catch { throw new Error('Не удалось связаться с сервером AnixQ ID.'); }
+        const result=await response.json().catch(()=>({}));
+        if(!response.ok) {
+            const error=new Error(response.status===401?'Проверьте данные для входа.':response.status===429?'Слишком много запросов. Повторите позже.':'Сервер AnixQ ID не принял запрос (HTTP '+response.status+').');
+            error.status=response.status;throw error;
+        }
+        return result;
+    }
+    function stopPair() { clearTimeout(pairTimer);pairingDevice='';++generation; }
+    function signin(value) {
+        if (!/^[A-Za-z0-9_-]{43}$/.test(value.session||'')) throw new Error('Сервер вернул неверный сеанс.');
+        stopPair();logoutPending=false;session=value.session;views('connected');fail('');connect();
+    }
+    function resetTarget() {
+        lastState=0;disconnected('Ждём состояние выбранного устройства…','connecting','AnixQ ID');
+        byId('title').textContent='';byId('clock').textContent='';progress.max=1;progress.value=0;drawProgress();
+    }
+    function updatePeers(rows) {
+        peers=new Map(rows.filter(d=>d.session_id!==sessionId && ['desktop','tv'].includes(d.role) && typeof d.session_id==='string').map(d=>[d.session_id,d]));
+        selector.replaceChildren();
+        for(const [id,device] of peers) { const opt=document.createElement('option');opt.value=id;opt.textContent=(device.device||'Устройство')+' · '+(device.role==='tv'?'ТВ':'ПК');selector.append(opt); }
+        const chosen=peers.has(target)?target:peers.has(requestedTarget)?requestedTarget:peers.keys().next().value||'';
+        if(chosen!==target){target=chosen;resetTarget();}
+        selector.value=target; selector.disabled=!target;
+        if(!target) disconnected('Устройства не подключены. Откройте AnixQ на ПК или ТВ.','connecting','Нет устройств');
+        // Device lists may include cached state without a freshness timestamp.
+        // Wait for the chosen device's next real-time state before enabling controls.
+    }
+    function showState(value) {
+        const role=peers.get(target)?.role;const state=normalizeAccountState(value,role);
+        if(!state)return;
+        // TV has its own audio/full-screen controls; unsupported buttons are hidden.
+        byId('status').textContent='';
+        const full=Array.from(buttons).find(b=>b.dataset.command==='fullscreen');
+        if(full)full.hidden=role==='tv';
+        if(role==='tv'&&state.volume===null) state.volume=0;
+        lastState=performance.now();render(state,{seek:state.seek===true,label:'AnixQ ID'});
+        if(role==='tv'&&value.volume==null&&state.active&&state.ready) byId('status').textContent='Серия '+(state.episode||'—');
+    }
+    selector.onchange=()=>{target=selector.value;resetTarget();};
+    function schedule() {
+        if(!session||retryTimer||logoutPending)return;
+        const delay=Math.min(10000,500*2**Math.min(failures++,5));
+        retryTimer=setTimeout(()=>{retryTimer=null;connect()},delay);
+    }
+    function connect() {
+        if(logoutPending)return;
+        if(!session||navigator.onLine===false){schedule();return;}
+        clearTimeout(retryTimer);retryTimer=null;
+        const previous=socket;socket=null;ready=false; if(previous&&previous.readyState<WebSocket.CLOSING)previous.close();
+        disconnected('Подключение к AnixQ ID…','connecting','AnixQ ID');
+        let ws;
+        try {ws=new WebSocket(origin.replace(/^https:/,'wss:')+'/v1/live');} catch{schedule();return;}
+        socket=ws;
+        const authTimeout=setTimeout(()=>{if(!ready&&socket===ws)ws.close()},10000);
+        ws.onopen=()=>{if(ws===socket)ws.send(JSON.stringify({type:'auth',session,device:label,role:'web'}))};
+        ws.onmessage=event=>{
+            if(socket!==ws||logoutPending||typeof event.data!=='string'||event.data.length>65536)return;
+            try{
+                const packet=JSON.parse(event.data);
+                if(packet.type==='ready'&&typeof packet.session_id==='string'){ready=true;failures=0;sessionId=packet.session_id;clearTimeout(authTimeout);ws.send(JSON.stringify({type:'devices'}));}
+                else if(ready&&packet.type==='devices'&&Array.isArray(packet.devices))updatePeers(packet.devices);
+                else if(ready&&packet.type==='remote-state'&&packet.from===target)showState(packet.state);
+                else if(ready&&packet.type==='error')fail('Команда не доставлена. Проверьте доступность устройства.');
+            }catch{}
+        };
+        ws.onerror=()=>{if(ws.readyState<WebSocket.CLOSING)ws.close()};
+        ws.onclose=event=>{
+            clearTimeout(authTimeout);if(socket!==ws)return;socket=null;ready=false;lastState=0;peers.clear();selector.replaceChildren();
+            if([4001,4003,4401,4403,1008].includes(event.code)){session='';views('login');disconnected('Сеанс завершён. Войдите заново.','offline','Нет входа');return;}
+            disconnected('Связь потеряна. Подключаемся снова…','connecting','Переподключение');schedule();
+        };
+    }
+    wireControls(command=>{
+        if(!ready||socket?.readyState!==WebSocket.OPEN||!target||!lastState||performance.now()-lastState>15000)return;
+        const data=browserCommand(command,peers.get(target)?.role);if(!data)return;
+        data.id=hex(crypto.getRandomValues(new Uint8Array(16)));data.at=Date.now()/1000;
+        socket.send(JSON.stringify({type:'remote-command',target,command:data}));
+    });
+    byId('account-signin').onclick=async()=>{
+        const button=byId('account-signin'), pairButton=byId('account-pair');
+        button.disabled=pairButton.disabled=true;fail('');
+        const password=byId('account-password'), username=byId('account-name').value.trim();
+        const secret=password.value;password.value='';
+        try{signin(await request('/v1/login',{username,password:secret,device:label}))}
+        catch(error){fail(error.message)}finally{button.disabled=pairButton.disabled=false;}
+    };
+    byId('account-pair').onclick=async()=>{
+        const ticket=++generation, button=byId('account-pair'), signButton=byId('account-signin');
+        button.disabled=signButton.disabled=true;fail('');
+        try{
+            const data=await request('/v1/pair/init',{device:label,role:'web'});if(ticket!==generation)return;
+            if(typeof data.device_code!=='string'||typeof data.user_code!=='string')throw new Error('Сервер не вернул код.');
+            pairingDevice=data.device_code;byId('pair-code').textContent=data.user_code;views('code');
+            const deadline=Date.now()+Math.min(300,Number(data.expires_in)||300)*1000;
+            async function poll() {
+                if(ticket!==generation||!pairingDevice)return;
+                if(Date.now()>=deadline){stopPair();views('login');fail('Код истёк. Начните подключение заново.');return;}
+                try{
+                    const result=await request('/v1/pair/poll',{device_code:pairingDevice});if(ticket!==generation)return;
+                    if(result.status==='approved'){signin(result);return;}
+                    if(result.status!=='pending')throw new Error('Код больше не действует.');
+                }catch(error){if(ticket===generation){stopPair();views('login');fail(error.message)}return;}
+                pairTimer=setTimeout(poll,Math.max(3,Number(data.interval)||3)*1000);
+            }
+            pairTimer=setTimeout(poll,3000);
+        }catch(error){if(ticket===generation)fail(error.message);}
+        finally{button.disabled=signButton.disabled=false;}
+    };
+    byId('pair-cancel').onclick=()=>{stopPair();views('login');fail('');};
+    byId('account-logout').onclick=async()=>{
+        const button=byId('account-logout'), old=session;
+        if(!old)return;
+        button.disabled=true;logoutPending=true;ready=false;target='';peers.clear();
+        clearTimeout(retryTimer);retryTimer=null;const previous=socket;socket=null;previous?.close();
+        selector.replaceChildren();selector.disabled=true;resetTarget();fail('Завершаем сеанс на сервере…');
+        try{
+            try{await request('/v1/logout',{},old);}
+            catch(error){if(error.status!==401)throw error;}
+            session='';sessionId='';logoutPending=false;views('login');fail('');
+            disconnected('Войдите в AnixQ ID.','offline','Без входа');
+        }catch{
+            // Retain the authorization only in memory to retry revocation; no commands may be sent.
+            fail('Не удалось подтвердить завершение сеанса. Повторите «Выйти» после восстановления сети.');
+            disconnected('Сеанс требует завершения на сервере.','offline','Выход не подтверждён');
+        }finally{button.disabled=false;}
+    };
+    setInterval(()=>{if(ready&&lastState&&performance.now()-lastState>15000)resetTarget()},2000);
+    window.addEventListener('online',()=>{if(session&&!logoutPending)connect()});
+    window.addEventListener('offline',()=>{ready=false;socket?.close();disconnected('Нет интернета.','offline','Нет связи')});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session&&(!socket||socket.readyState>=WebSocket.CLOSING))connect()});
+    disconnected('Войдите в AnixQ ID.','offline','Без входа');
+}
+if (location.protocol === 'http:' && !location.hash) startLocal();
+else {
+    const params=new URLSearchParams(location.hash.slice(1));
+    if(params.has('c')||params.has('k')) {
+        // The old invitation was for the public broker. It must not be reused
+        // with this relay or forwarded as an AnixQ ID login.
+        history.replaceState(null,'',location.pathname+location.search);
+        disconnected('Старая ссылка больше не действует. Войдите в AnixQ ID или создайте новое подключение в приложении.','offline','Обновите QR');
+        byId('account-panel').hidden=false;
+        byId('account-login').hidden=true;
+        byId('account-code').hidden=true;
+        byId('account-connected').hidden=true;
+        const renew=document.createElement('button');
+        renew.textContent='К подключению AnixQ ID';renew.type='button';
+        renew.onclick=()=>{renew.remove();byId('account-login').hidden=false;startAccount();};
+        byId('account-panel').append(renew);
+    }
+    else startAccount();
+}
+</script>
+</body>
+</html>

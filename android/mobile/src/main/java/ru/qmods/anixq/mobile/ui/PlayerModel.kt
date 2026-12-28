@@ -496,7 +496,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         val p = player ?: return
         if (exo?.effectsActive == true && exo?.effectFailure == true) {
             say("Обработка изображения отключена после ошибки GPU")
-            load(index, keepPos = maxOf(pos, exo?.position ?: 0.0), qualityKey = quality)
+            load(index, keepPos = exo?.videoSafePosition ?: pos, qualityKey = quality)
             return
         }
         if (quality == "Скачано") {
@@ -507,11 +507,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         val cached = episode?.let { ru.qmods.anixq.mobile.data.Downloads.offlinePlayer(it.id) }
         if (cached != null) {
             say("Продолжаем со скачанной серии")
-            load(index, keepPos = exo?.position?.takeIf { it > 0 } ?: pos)
+            load(index, keepPos = exo?.videoSafePosition ?: pos)
             return
         }
         if (p.isExternalEmbed) {
-            val at = exo?.position?.takeIf { it > 0 } ?: pos
+            val at = exo?.videoSafePosition ?: pos
             pos = at
             val key = "${episode?.id}:${p.team.id}"
             val count = refreshAttempts[key] ?: 0
@@ -525,11 +525,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
             avoidLibria = true
             ru.qmods.anixq.tv.data.Libria.markFailed()
             say("AniLibria не отвечает — берём видео с AnimeLib")
-            load(index, teamId = players.firstOrNull { it.source == "animelib" && it.team.name == p.team.name }?.team?.id, keepPos = exo?.position ?: pos)
+            load(index, teamId = players.firstOrNull { it.source == "animelib" && it.team.name == p.team.name }?.team?.id, keepPos = exo?.videoSafePosition ?: pos)
             return
         }
         val href = quality?.let { p.hrefs[it] } ?: return
-        val at = exo?.position?.takeIf { it > 0 } ?: pos
+        val at = exo?.videoSafePosition ?: pos
         servers.getOrNull(serverIdx)?.takeIf(String::isNotBlank)?.let { Api.failedMirror(network, it) }
         if (serverIdx + 1 < servers.size) {
             serverIdx += 1
@@ -555,10 +555,17 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         exo?.let { x ->
             if (native && !x.firstFrame && x.loadedAt > 0 && x.loadedAt != startWatchdog && x.exo.playWhenReady && System.currentTimeMillis() - x.loadedAt > 9_000) {
                 startWatchdog = x.loadedAt
+                pos = x.videoSafePosition
+                if (x.recoverPicture()) {
+                    say("Восстанавливаем изображение без видеоэффектов")
+                    return
+                }
                 onNativeError("нет картинки 9 с")
                 return
             }
         }
+        // A ticking audio clock is not proof of video playback: don't auto-skip or mark unseen frames watched.
+        if (native && exo?.firstFrame != true) return
         // An accidental tap into the ending must remain undoable before auto-skip or marking watched.
         if (seekUndo != null) return
         val ep0 = episode
@@ -686,6 +693,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     fun saveProgress(force: Boolean = false) {
+        if (native && exo?.firstFrame != true) return
         if (loading || seekUndo != null || !PlaybackHistory.canRecord(title)) return
         val ep = episode ?: return
         val p = player ?: return

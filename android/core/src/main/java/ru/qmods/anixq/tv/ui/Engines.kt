@@ -45,7 +45,7 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                 .setAudioProcessorChain(androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(sound))
                 .build()
-    }
+    }.setEnableDecoderFallback(true)
 
     var metadata = androidx.media3.common.MediaMetadata.EMPTY
     private fun loadControl(): androidx.media3.exoplayer.DefaultLoadControl {
@@ -147,20 +147,20 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
 
     /** Effects must be in place before the media is prepared (setting them on a running player stalls it). */
     private fun applyUpscale(mode: Int) {
-        if (mode != 0) bypassEffects = false
+        val effectiveMode = if (bypassEffects) 0 else mode
         val color = !bypassEffects && !ColorTuning.value.isNeutral
-        if (mode == appliedMode && color == appliedColor) return
+        if (effectiveMode == appliedMode && color == appliedColor) return
         // Empty effects still enable Media3's VideoGraph. A fresh player is needed
         // to return to direct codec -> Surface playback after a GL failure.
         if (exo.mediaItemCount > 0 || appliedMode != 0 || appliedColor) rebuildPlayer()
         appliedColor = color
         Upscaler.lastInfo = ""
         Upscaler.lastFailure = null
-        val effects: List<androidx.media3.common.Effect> = upscaleEffects(mode, screenHeight) +
+        val effects: List<androidx.media3.common.Effect> = upscaleEffects(effectiveMode, screenHeight) +
             if (color) listOf(ColorTuning) else emptyList()
         // Do not call setVideoEffects(emptyList()): that would re-enable the GL path.
         if (effects.isNotEmpty()) exo.setVideoEffects(effects)
-        appliedMode = mode
+        appliedMode = effectiveMode
     }
 
     private fun rebuildPlayer() {
@@ -270,7 +270,41 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
         queuedUrl = url
     }
 
+    private data class VideoRequest(
+        val url: String, val startAt: Double, val subtitles: List<ru.qmods.anixq.tv.data.Subtitle>,
+        val headers: Map<String, String>, val mimeType: String?
+    )
+    private var videoRequest: VideoRequest? = null
+    private val videoRetry = VideoStartupRetry()
+
+    /** Start position is retained when only audio advanced before the first video frame. */
+    val videoSafePosition: Double get() = if (firstFrame) position else videoRequest?.startAt ?: position
+
     fun load(url: String, startAt: Double, subtitles: List<ru.qmods.anixq.tv.data.Subtitle> = emptyList(), upscale: Int = appliedMode, headers: Map<String, String> = currentHeaders, mimeType: String? = null) {
+        videoRequest = VideoRequest(url, startAt, subtitles.toList(), headers.toMap(), mimeType)
+        videoRetry.reset()
+        loadMedia(url, startAt, subtitles, upscale, headers, mimeType)
+    }
+
+    /** Recover once per load on an audio-playing, frame-less native player. Keep exact source and auth context. */
+    fun recoverPicture(manual: Boolean = false): Boolean {
+        val request = videoRequest ?: return false
+        if (!videoRetry.take(manual, exo.playbackState == Player.STATE_READY, exo.playWhenReady, firstFrame)) return false
+        val at = videoSafePosition
+        val requestedPlay = exo.playWhenReady || !firstFrame
+        val tracks = exo.trackSelectionParameters
+        bypassEffects = true
+        rebuildPlayer()
+        appliedMode = 0
+        appliedColor = false
+        videoRequest = request.copy(startAt = at)
+        loadMedia(request.url, at, request.subtitles, 0, request.headers, request.mimeType)
+        exo.trackSelectionParameters = tracks
+        exo.playWhenReady = requestedPlay
+        return true
+    }
+
+    private fun loadMedia(url: String, startAt: Double, subtitles: List<ru.qmods.anixq.tv.data.Subtitle>, upscale: Int, headers: Map<String, String>, mimeType: String?) {
         setAutomaticQuality(ru.qmods.anixq.tv.data.Store.automaticQuality)
         applyUpscale(upscale)
         firstFrame = false
@@ -320,7 +354,11 @@ class ExoEngine(private val context: Context, private val onError: (String) -> U
         (queuedUrl != null && exo.currentMediaItemIndex == 0 && exo.duration > 0 && exo.currentPosition >= exo.duration - 400 && !exo.playWhenReady)
     override fun play() { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }
     override fun pause() = exo.pause()
-    override fun seek(seconds: Double) = exo.seekTo((seconds.coerceAtLeast(0.0) * 1000).toLong())
+    override fun seek(seconds: Double) {
+        val at = seconds.coerceAtLeast(0.0)
+        if (!firstFrame) videoRequest = videoRequest?.copy(startAt = at)
+        exo.seekTo((at * 1000).toLong())
+    }
     override fun release() = exo.release()
 }
 

@@ -62,6 +62,7 @@ jobs:
               PHONE=false
             fi
           fi
+          if [ "$GITHUB_REF" = refs/heads/fix-native-video-recovery-20261228 ]; then TV=true; PHONE=false; fi
           echo "tv=$TV" >> "$GITHUB_OUTPUT"
           echo "phone=$PHONE" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4

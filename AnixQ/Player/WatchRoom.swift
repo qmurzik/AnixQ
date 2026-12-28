@@ -228,8 +228,7 @@ struct RoomPoll: Identifiable {
 }
 
 /// "Комната по ссылке": everyone with the link watches the same episode; play, pause, seek and
-/// episode changes are relayed through AnixQ ID rooms. Creating requires an account;
-/// guests may enter with the private invite. Each device resolves its own playback source.
+/// episode changes are mirrored through a public MQTT broker. Works on any iPhone / iPad, no FaceTime.
 @MainActor
 final class WatchRoom: ObservableObject {
     static let shared = WatchRoom()
@@ -245,12 +244,10 @@ final class WatchRoom: ObservableObject {
     @Published private(set) var poll: RoomPoll?
     @Published var unread = 0
 
-    private var socket: URLSessionWebSocketTask?
-    private var roomTask: Task<Void, Never>?
-    private let me = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    private let client = MQTTClient()
+    private let me = UUID().uuidString
     private weak var controller: PlayerController?
-    private var host = false
-    private var creation = false
+    private var brokerIndex = 0
     private var heartbeat: Timer?
     private var applyingRemote = false
     /// Joined by link: wait for the others' state instead of announcing our own position.
@@ -264,115 +261,61 @@ final class WatchRoom: ObservableObject {
         ShikiSession.nickname ?? LibSession.username ?? UIDevice.current.name
     }
 
+    private var topic: String? { roomId.map { "anixq/rooms/\($0)" } }
+
     static func link(_ id: String) -> URL { URL(string: "https://qmurzik.github.io/AnixQ/room/#\(id)")! }
+
+    init() {
+        client.onState = { [weak self] ok in
+            Task { @MainActor in self?.stateChanged(ok) }
+        }
+        client.onMessage = { [weak self] _, data in
+            guard let m = try? JSONDecoder().decode(RoomMessage.self, from: data) else { return }
+            Task { @MainActor in self?.received(m) }
+        }
+    }
 
     // MARK: Lifecycle
 
-    /// New room around the episode that is playing now. Server requires ID;
-    /// a 122-bit invite remains compatible with the site's fragment links.
-    func create(with c: PlayerController) -> URL? {
-        guard AnixQID.shared.roomConnection()?.token != nil else {
-            message = "Войдите в AnixQ ID, чтобы создать комнату."
-            return nil
-        }
-        let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    /// New room around the episode that is playing now.
+    func create(with c: PlayerController) -> URL {
+        let alphabet = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        let id = String((0..<10).map { _ in alphabet.randomElement()! })
         controller = c
-        open(id, create: true)
+        open(id)
+        needsSync = false
         return Self.link(id)
     }
 
     func join(_ id: String) {
         guard id != roomId else { return }
-        guard id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
-            message = "Устаревшая ссылка комнаты. Попросите создать новую комнату AnixQ."
-            return
-        }
-        guard AnixQID.shared.roomConnection() != nil else {
-            message = "HTTPS-сервер AnixQ ещё не настроен."
-            return
-        }
-        open(id, create: false)
+        open(id)
+        needsSync = true
     }
 
-    private func open(_ id: String, create: Bool) {
+    private func open(_ id: String) {
         leave(silently: true)
         roomId = id
         participants = [:]
-        needsSync = !create
-        creation = create
-        host = false
-        lastSent = .distantPast
+        brokerIndex = 0
         connect()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.beat() }
         }
+        DebugLog.log("room: open \(id)")
     }
 
     private func connect() {
-        guard let id = roomId, roomTask == nil, let connection = AnixQID.shared.roomConnection() else { return }
-        roomTask = Task { [weak self] in
-            guard let self else { return }
-            var failures = 0
-            while !Task.isCancelled, self.roomId == id, failures < 5 {
-                do {
-                    try await self.listen(id, origin: connection.origin, token: connection.token)
-                } catch {
-                    if Task.isCancelled { return }
-                    failures = self.connected ? 1 : failures + 1
-                }
-                if Task.isCancelled || self.roomId != id { return }
-                self.connected = false
-                self.host = false
-                if failures < 5 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
-            }
-            if !Task.isCancelled, self.roomId == id {
-                self.roomTask = nil
-                self.message = "Не удалось подключиться к серверу AnixQ."
-            }
-        }
-    }
-
-    private func listen(_ id: String, origin: String, token: String?) async throws {
-        guard var components = URLComponents(string: origin) else { throw IDError.badEndpoint }
-        components.scheme = "wss"
-        components.path = "/v1/rooms/live"
-        guard let url = components.url else { throw IDError.badEndpoint }
-        let ws = IDHTTP.socketSession.webSocketTask(with: url)
-        socket = ws
-        ws.maximumMessageSize = 128 * 1024
-        let pings = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 25_000_000_000)
-                guard !Task.isCancelled else { break }
-                ws.sendPing { error in if error != nil { ws.cancel(with: .goingAway, reason: nil) } }
-            }
-        }
-        defer { pings.cancel(); ws.cancel(with: .goingAway, reason: nil); if socket === ws { socket = nil } }
-        ws.resume()
-        var hello: [String: Any] = ["type": "hello", "room": id, "member": me, "name": Self.displayName,
-                                     "mode": creation ? "create" : "join"]
-        if let token { hello["session"] = token }
-        let helloData = try JSONSerialization.data(withJSONObject: hello)
-        try await ws.send(.string(String(decoding: helloData, as: UTF8.self)))
-        while !Task.isCancelled, roomId == id {
-            let frame = try await ws.receive()
-            let data: Data
-            switch frame { case .string(let str): data = Data(str.utf8); case .data(let bytes): data = bytes; @unknown default: continue }
-            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = object["type"] as? String else { continue }
-            if type == "ready" {
-                guard object["room"] as? String == id, let authority = object["host"] as? Bool else { throw IDError.badResponse }
-                connected = true; host = authority
-                send(type: host && controller != nil ? "state" : "join")
-            } else if type == "error" {
-                let reason = object["error"] as? String ?? ""
-                if ["room_expired", "room_full", "unauthorized", "invalid_room"].contains(reason) {
-                    leave(silently: true)
-                    message = reason == "room_full" ? "Комната заполнена." : "Комната недоступна. Проверьте приглашение и аккаунт."
-                    return
-                }
-            } else if connected, let m = try? JSONDecoder().decode(RoomMessage.self, from: data) {
-                received(m)
+        guard let topic else { return }
+        client.subscribe(topic)
+        client.connect(MQTTClient.brokers[brokerIndex % MQTTClient.brokers.count])
+        // No answer in a few seconds: try the next broker.
+        let attempt = brokerIndex
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.roomId != nil, !self.connected, self.brokerIndex == attempt else { return }
+            self.brokerIndex += 1
+            if self.brokerIndex < MQTTClient.brokers.count * 2 { self.connect() } else {
+                self.message = "Не удалось подключиться к серверу комнат. Проверьте интернет."
             }
         }
     }
@@ -380,18 +323,38 @@ final class WatchRoom: ObservableObject {
     func leave(silently: Bool = false) {
         guard roomId != nil else { return }
         if !silently { send(type: "leave") }
-        heartbeat?.invalidate(); heartbeat = nil
-        roomTask?.cancel(); roomTask = nil
-        socket?.cancel(with: .goingAway, reason: nil); socket = nil
-        roomId = nil; connected = false; host = false
-        participants = [:]; chat = []; poll = nil; unread = 0
+        heartbeat?.invalidate()
+        heartbeat = nil
+        client.disconnect()
+        client.clearSubscriptions()
+        roomId = nil
+        connected = false
+        participants = [:]
+        chat = []
+        poll = nil
+        unread = 0
+        DebugLog.log("room: left")
+    }
+
+    private func stateChanged(_ ok: Bool) {
+        connected = ok
+        if ok {
+            DebugLog.log("room: connected via broker \(brokerIndex % MQTTClient.brokers.count)")
+            send(type: controller == nil || needsSync ? "join" : "state")
+        } else if roomId != nil {
+            // Dropped: reconnect shortly.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.roomId != nil, !self.connected else { return }
+                self.connect()
+            }
+        }
     }
 
     // MARK: Player
 
     func attach(_ c: PlayerController) {
         controller = c
-        if isActive { send(type: needsSync || !host ? "join" : "state") }
+        if isActive { send(type: needsSync ? "join" : "state") }
     }
 
     func detach(_ c: PlayerController) {
@@ -400,16 +363,16 @@ final class WatchRoom: ObservableObject {
 
     /// Called by the player after a local play / pause / seek / episode change.
     func localAction(_ c: PlayerController) {
-        guard isActive, host, controller === c, !applyingRemote, !needsSync else { return }
+        guard isActive, controller === c, !applyingRemote, !needsSync else { return }
         send(type: "state")
     }
 
     private func beat() {
         guard isActive else { return }
-        if host, let c = controller, c.isPlaying || Date().timeIntervalSince(lastSent) > 25 {
+        if let c = controller, c.isPlaying || Date().timeIntervalSince(lastSent) > 25 {
             send(type: "state")
-        } else if !host || controller == nil {
-            if Date().timeIntervalSince(lastSent) > 25 { send(type: "join") }
+        } else if controller == nil, Date().timeIntervalSince(lastSent) > 25 {
+            send(type: "join")
         }
     }
 
@@ -460,7 +423,7 @@ final class WatchRoom: ObservableObject {
         guard p.creator == me else { return }
         send(type: "poll") { $0.pollId = p.id; $0.question = p.question; $0.options = p.options; $0.option = p.winner ?? -1 }
         // The creator's player acts on "next episode".
-        if host, p.question == Self.nextEpisodePoll.0, p.winner == 0, let c = controller, c.hasNext {
+        if p.question == Self.nextEpisodePoll.0, p.winner == 0, let c = controller, c.hasNext {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { c.next() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -480,14 +443,15 @@ final class WatchRoom: ObservableObject {
     }
 
     private func send(type: String, _ extra: (inout RoomMessage) -> Void) {
-        guard connected, type != "state" || host else { return }
+        guard let topic, connected else { return }
         var m = RoomMessage(type: type, from: me, name: Self.displayName, sentAt: Date().timeIntervalSince1970)
         extra(&m)
-        publish(m)
+        guard let data = try? JSONEncoder().encode(m) else { return }
+        client.publish(topic, data)
     }
 
     private func send(type: String) {
-        guard connected, type != "state" || host else { return }
+        guard let topic, connected else { return }
         var m = RoomMessage(type: type, from: me, name: Self.displayName, sentAt: Date().timeIntervalSince1970)
         if let c = controller, type == "state" {
             m.slug = c.title.slugURL
@@ -498,16 +462,13 @@ final class WatchRoom: ObservableObject {
             m.playing = c.isPlaying || c.isBuffering
             m.position = c.currentTime
             m.rate = c.rate
-            // Don't relay private signed playback links. Viewers resolve their own source.
+            m.stream = c.webStreamURL?.absoluteString
+            m.kodik = c.webKodikURL?.absoluteString
             m.team = c.teamName
         }
+        guard let data = try? JSONEncoder().encode(m) else { return }
         lastSent = Date()
-        publish(m)
-    }
-
-    private func publish(_ message: RoomMessage) {
-        guard let ws = socket, let data = try? JSONEncoder().encode(message) else { return }
-        Task { try? await ws.send(.string(String(decoding: data, as: UTF8.self))) }
+        client.publish(topic, data)
     }
 
     private func received(_ m: RoomMessage) {
@@ -548,7 +509,7 @@ final class WatchRoom: ObservableObject {
         }
         if m.type == "join" {
             // Someone new: tell them what we are watching.
-            if host && controller != nil && !needsSync { send(type: "state") }
+            if controller != nil && !needsSync { send(type: "state") }
             return
         }
         guard m.type == "state", let slug = m.slug, let eid = m.episodeId, let tid = m.teamId else { return }
@@ -616,20 +577,18 @@ struct IdentifiedURL: Identifiable {
 
 struct RoomInviteSheet: View {
     let url: URL
-    @ObservedObject private var room = WatchRoom.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 18) {
             Image(systemName: "person.2.wave.2.fill").font(.system(size: 44)).foregroundStyle(Theme.accent)
-            Text(room.connected ? "Приглашение в комнату" : "Подключение к серверу…").font(.title2.bold())
-            Text("Отправьте ссылку друзьям с новой версией AnixQ. Ведущий управляет просмотром, а каждый участник открывает серию через свой источник.")
+            Text("Комната создана").font(.title2.bold())
+            Text("Отправьте ссылку друзьям. Пауза, перемотка и смена серии будут общими — в AnixQ на iPhone и iPad или прямо в браузере, без FaceTime и установки.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             Text(url.absoluteString).font(.footnote.monospaced()).padding(10).frame(maxWidth: .infinity)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
             ShareLink(item: url) { Label("Отправить ссылку", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(!room.connected)
             Button("Готово") { dismiss() }
         }
         .padding(24)

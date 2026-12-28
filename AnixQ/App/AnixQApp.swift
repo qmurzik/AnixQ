@@ -94,7 +94,6 @@ struct RootView: View {
     @State private var sharedLaunch: WatchTogether?
     @State private var sharedList: UserCollection?
     @State private var pairRequest: PairRequest?
-    @State private var idPairRequest: IDPairLink?
     /// Existing users (anything in the library) skip the introduction.
     @State private var onboarded = UserDefaults.standard.bool(forKey: "onboarding.done")
         || UserDefaults.standard.string(forKey: "screenshotSlug") != nil
@@ -116,13 +115,9 @@ struct RootView: View {
                     guard url.scheme == "anixq" else { return }
                     if url.host == "title", let slug = url.pathComponents.dropFirst().first {
                         deepLink = DeepLink(slug: slug)
-                    } else if (url.host == "id-pair" || url.host == "pair-id"), let code = url.pathComponents.dropFirst().first,
-                              code.count <= 32 {
-                        idPairRequest = IDPairLink(code: code)
                     } else if url.host == "pair", let req = PairRequest(url: url) {
-                        // Legacy QR remains available only until the ID migration succeeds.
-                        if AnixQID.shared.usingID { idPairRequest = IDPairLink(code: "") }
-                        else { pairRequest = req }
+                        // QR code shown by AnixQ on Android TV.
+                        pairRequest = req
                     } else if url.host == "list", let token = url.pathComponents.dropFirst().first,
                               let list = UserDataStore.decode(token) {
                         sharedList = list
@@ -195,11 +190,6 @@ struct RootView: View {
                 }
                 .sheet(item: $sharedList) { list in SharedCollectionView(collection: list).environmentObject(library) }
                 .sheet(item: $pairRequest) { PairTVView(request: $0) }
-                .sheet(item: $idPairRequest) { request in
-                    NavigationStack { AccountPairView(initialCode: request.code).toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { idPairRequest = nil } }
-                    } }
-                }
                 .fullScreenCover(item: $sharedLaunch) { a in
                     SharePlayLauncher(activity: a).environmentObject(library)
                 }
@@ -356,5 +346,3 @@ struct DebugAutoplayView: View {
         }
     }
 }
-
-private struct IDPairLink: Identifiable { let code: String; var id: String { code } }

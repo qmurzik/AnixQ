@@ -40,7 +40,7 @@ final class RemoteTV: ObservableObject {
     static var channel: String? { UserDefaults.standard.string(forKey: "rc.channel").flatMap { $0.isEmpty ? nil : $0 } }
     static var keyB64: String? { UserDefaults.standard.string(forKey: "rc.key") }
     static var at: Double { UserDefaults.standard.double(forKey: "rc.at") }
-    var isAvailable: Bool { AnixQID.shared.usingID ? !AnixQID.shared.remoteDevices.isEmpty : (Self.channel != nil && key != nil) }
+    var isAvailable: Bool { Self.channel != nil && key != nil }
 
     static func adopt(channel: String, key: String, at: Double) {
         guard channel != Self.channel || key != keyB64 else { return }
@@ -61,11 +61,6 @@ final class RemoteTV: ObservableObject {
     // MARK: Connection
 
     func connect() {
-        if AnixQID.shared.usingID {
-            if let library { AnixQID.shared.start(library: library) }
-            AnixQID.shared.connectLive()
-            return
-        }
         guard client == nil, let ch = Self.channel else { return }
         let c = MQTTClient()
         client = c
@@ -76,7 +71,7 @@ final class RemoteTV: ObservableObject {
         c.subscribe(livePrefix + "#")
         c.onState = { [weak self] ok in
             Task { @MainActor in
-                guard let self, !AnixQID.shared.usingID, self.client === c else { return }
+                guard let self else { return }
                 self.connected = ok
                 if ok {
                     let queued = self.pending; self.pending = []
@@ -91,7 +86,6 @@ final class RemoteTV: ObservableObject {
         }
         c.onMessage = { [weak self] topic, data in
             Task { @MainActor in
-                guard !AnixQID.shared.usingID else { return }
                 if topic == stateTopic { self?.received(data) }
                 else if topic.hasPrefix(livePrefix), topic != mine { self?.receivedLive(data) }
             }
@@ -119,28 +113,12 @@ final class RemoteTV: ObservableObject {
     func startLive(library: LibraryStore) {
         self.library = library
         liveWanted = true
-        if AnixQID.shared.usingID { AnixQID.shared.start(library: library); return }
         if isAvailable { connect() }
     }
 
-    func stopLive() {
-        liveWanted = false
-        if AnixQID.shared.usingID { AnixQID.shared.stopLive(); return }
-        if !showRemote { disconnect() }
-    }
-
-    func switchToID() {
-        disconnect()
-        pending.removeAll()
-        pendingLive = nil
-        tv = nil
-    }
-    func updateIDConnection(_ value: Bool) { connected = value }
-    func clearIDState() { tv = nil }
-    func receiveIDState(_ state: [String: Any]) { readState(state) }
+    func stopLive() { liveWanted = false; if !showRemote { disconnect() } }
 
     func publishLive(_ doc: SyncDoc) {
-        if AnixQID.shared.usingID { AnixQID.shared.changed(); return }
         guard let key, Self.channel != nil, let json = try? JSONEncoder().encode(doc),
               let sealed = try? AES.GCM.seal(json, using: key).combined else { return }
         let msg = Data(sealed.base64EncodedString().utf8)
@@ -161,10 +139,6 @@ final class RemoteTV: ObservableObject {
         guard let key, let b64 = String(data: data, encoding: .utf8), let sealed = Data(base64Encoded: b64.trimmingCharacters(in: .whitespaces)),
               let box = try? AES.GCM.SealedBox(combined: sealed), let plain = try? AES.GCM.open(box, using: key),
               let j = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { return }
-        readState(j)
-    }
-
-    private func readState(_ j: [String: Any]) {
         tv = TVState(state: j["state"] as? String ?? "idle", title: j["title"] as? String ?? "", slug: j["slug"] as? String ?? "",
                      cover: (j["cover"] as? String).flatMap(URL.init(string:)), ep: j["ep"] as? String ?? "",
                      epName: j["epName"] as? String ?? "", team: j["team"] as? String ?? "",
@@ -176,16 +150,11 @@ final class RemoteTV: ObservableObject {
     // MARK: Commands
 
     func send(_ cmd: String, _ extra: [String: Any] = [:]) {
+        guard let ch = Self.channel, let key else { return }
         var m = extra
         m["cmd"] = cmd
         m["id"] = UUID().uuidString
         m["at"] = Date().timeIntervalSince1970
-        if AnixQID.shared.usingID {
-            AnixQID.shared.sendRemote(m)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            return
-        }
-        guard let ch = Self.channel, let key else { return }
         guard let json = try? JSONSerialization.data(withJSONObject: m),
               let sealed = try? AES.GCM.seal(json, using: key).combined else { return }
         let msg = Data(sealed.base64EncodedString().utf8)
@@ -208,7 +177,6 @@ final class RemoteTV: ObservableObject {
 
 struct RemoteTVView: View {
     @ObservedObject private var rc = RemoteTV.shared
-    @ObservedObject private var account = AnixQID.shared
     @Environment(\.dismiss) private var dismiss
     @State private var now = Date()
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -216,12 +184,6 @@ struct RemoteTVView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 22) {
-                if account.usingID, !account.remoteDevices.isEmpty {
-                    Picker("Устройство", selection: Binding(
-                        get: { account.remoteTarget ?? "" }, set: { account.selectRemote($0) })) {
-                        ForEach(account.remoteDevices) { device in Text(device.name).tag(device.id) }
-                    }
-                }
                 if !rc.isAvailable {
                     ContentUnavailableHint()
                 } else if let s = rc.tv, s.isActive {
@@ -239,7 +201,7 @@ struct RemoteTVView: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Circle().fill(rc.connected ? Color.green : Color.orange).frame(width: 8, height: 8)
-                    Text(rc.connected ? (account.usingID ? "Связь через AnixQ ID" : "Связь с ТВ через интернет") : "Подключаемся…").font(.caption).foregroundStyle(.secondary)
+                    Text(rc.connected ? "Связь с ТВ через интернет" : "Подключаемся…").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding()

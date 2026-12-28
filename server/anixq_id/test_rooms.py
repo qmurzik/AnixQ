@@ -39,7 +39,7 @@ class RoomTest(unittest.TestCase):
         ws.send_json(msg)
         first=ws.receive_json()
         if expect_ready:
-            self.assertEqual(first,{"type":"ready","host":mode=="create","room":room})
+            self.assertEqual({k:first[k] for k in ("type","host","room")},{"type":"ready","host":mode=="create","room":room})
         return ws,first
 
     def ping(self,ws):
@@ -151,6 +151,13 @@ class RoomTest(unittest.TestCase):
                 host.receive_json()
                 host.send_json(self.state())
                 self.assertEqual(guest.receive_json()["type"],"state")
+            self.assertEqual(guest.receive_json()["type"],"leave")
+            with ExitStack() as waiting_stack:
+                waiting,ready=self.handshake(waiting_stack,self.code,"waiting-guest","join")
+                self.assertFalse(ready["host_online"])
+                self.assertIsInstance(ready["server_time"],(int,float))
+                self.ping(waiting)
+                self.assertEqual(guest.receive_json()["type"],"join")
             self.assertEqual(guest.receive_json()["type"],"leave")
             # Same authenticated creator and member ID may resume.
             with ExitStack() as host_stack:

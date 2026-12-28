@@ -579,13 +579,14 @@ extension LibraryStore {
                                                 date: Date(timeIntervalSince1970: b.at))
                 removed[slug] = nil
                 changed = true
-            } else if b.status == nil {
-                if bookmarks.removeValue(forKey: slug) != nil { changed = true }
-                if b.at > (removed[slug] ?? 0) { removed[slug] = b.at; changed = true }
+            } else if b.status == nil, bookmarks[slug] != nil {
+                bookmarks[slug] = nil
+                removed[slug] = b.at
+                changed = true
             }
         }
         Self.removedBookmarks = removed
-        if !AnixQID.shared.usingID, let r = d.remote, RemoteTV.channel == nil || r.at > RemoteTV.at { RemoteTV.adopt(channel: r.channel, key: r.key, at: r.at) }
+        if let r = d.remote, RemoteTV.channel == nil || r.at > RemoteTV.at { RemoteTV.adopt(channel: r.channel, key: r.key, at: r.at) }
         if let p = d.prefs, p.at > UserDefaults.standard.double(forKey: "dubs.at") {
             DubPreferences.favorites = p.dubs
             UserDefaults.standard.set(p.at, forKey: "dubs.at")

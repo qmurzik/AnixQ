@@ -232,7 +232,7 @@ class RoomHub:
         if kind in ("join","leave") and not (set(data)-ENVELOPE):
             if kind=="join":
                 self.forward(room,peer,self.envelope(peer,"join"))
-                if room.state and peer.role!="host":
+                if room.state and room.host_gone is None and peer.role!="host":
                     self.enqueue(room,peer,room.state)
             elif peer.role=="host":
                 self.close_room(room)
@@ -243,7 +243,7 @@ class RoomHub:
             if peer.role!="host":
                 self.enqueue(room,peer,{"type":"error","error":"host_only"})
                 # Assist explicit guest resync without adopting guest media authority.
-                if room.state:
+                if room.state and room.host_gone is None:
                     self.enqueue(room,peer,room.state)
                 return
             state=self.envelope(peer,"state",media_state(data))
@@ -338,13 +338,13 @@ class RoomHub:
                 limiter.take("room-create:"+account,10,60)
             room=self.attach(invite,mode,peer)
             try:
-                await asyncio.wait_for(ws.send_json({"type":"ready","host":peer.role=="host","room":invite}),SEND_TIMEOUT)
+                await asyncio.wait_for(ws.send_json({"type":"ready","host":peer.role=="host","room":invite,"host_online":room.host_gone is None,"server_time":time.time()}),SEND_TIMEOUT)
             finally:
                 # The secret invite is never retained in room state or logged.
                 invite=None;hello=None;token=None
             writer=asyncio.create_task(self.sender(room,peer))
             self.forward(room,peer,self.envelope(peer,"join"))
-            if peer.role!="host" and room.state:
+            if peer.role!="host" and room.state and room.host_gone is None:
                 self.enqueue(room,peer,room.state)
             while peer.active and not writer.done():
                 if not self.active(room):

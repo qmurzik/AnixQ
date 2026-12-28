@@ -6,8 +6,9 @@
 <title>Пульт AnixQ</title>
 <meta name="theme-color" content="#141118">
 <meta name="robots" content="noindex">
+<meta name="anixq-id-api" content="https://31.77.157.42:8443">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' wss://public.cloud.shiftr.io; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://31.77.157.42:8443 wss://31.77.157.42:8443; base-uri 'none'; form-action 'none'">
 <style>
 :root {
     color-scheme: dark;
@@ -111,6 +112,16 @@ button:enabled:active { background: #473544; transform: scale(.98); }
 }
 @media (min-height: 740px) { body { padding-top: calc(32px + env(safe-area-inset-top)); } }
 @media (prefers-reduced-motion: reduce) { button:enabled:active { transform: none; } }
+
+.account-panel { margin-bottom: 16px; padding: 16px; border: 1px solid var(--stroke); border-radius: 18px; background: #211b26; }
+.account-panel[hidden], .account-panel [hidden] { display: none !important; }
+.account-panel h2 { margin: 0 0 8px; font-size: 1rem; }
+.account-panel p { color: var(--subtle); margin: 0 0 12px; font-size: .83rem; }
+.account-panel label { color: var(--subtle); font-size: .8rem; display: grid; gap: 4px; margin: 10px 0; }
+.account-panel input,.account-panel select { width: 100%; padding: 12px; border: 1px solid var(--stroke); border-radius: 9px; background: #302635; color: #fff7f9; font: inherit; }
+.account-panel .actions { display: flex; gap: 8px; margin-top: 10px; }
+.account-panel .actions button { flex: 1; min-height: 45px; font-size: .82rem; }
+#pair-code { font-size: 1.7rem; color: var(--accent); letter-spacing: .12em; font-weight: 780; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -122,6 +133,27 @@ button:enabled:active { background: #473544; transform: scale(.98); }
 </div>
 <div class="link-chip"><span id="connection" role="status">Подключение</span></div>
 </header>
+<section class="account-panel" id="account-panel" hidden aria-label="Аккаунт AnixQ">
+    <div id="account-login">
+        <h2>Войти в AnixQ ID</h2>
+        <p>Подключитесь к своим устройствам через единый аккаунт. Можно войти или подтвердить код в уже авторизованном AnixQ.</p>
+        <label>Имя пользователя<input id="account-name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></label>
+        <label>Пароль<input id="account-password" type="password" autocomplete="current-password" maxlength="512"></label>
+        <div class="actions"><button id="account-signin" type="button">Войти</button><button id="account-pair" type="button">Подключить по коду</button></div>
+    </div>
+    <div id="account-code" hidden>
+        <h2>Подтвердите подключение</h2>
+        <p>Введите этот код в настройках AnixQ ID на другом своём устройстве.</p>
+        <p id="pair-code" aria-live="polite"></p>
+        <div class="actions"><button type="button" id="pair-cancel">Отмена</button></div>
+    </div>
+    <div id="account-connected" hidden>
+        <h2>Устройства AnixQ</h2>
+        <label>Управлять<select id="account-target" aria-label="Устройство для управления"></select></label>
+        <div class="actions"><button type="button" id="account-logout">Выйти</button></div>
+    </div>
+    <p id="account-message" aria-live="polite"></p>
+</section>
 <section class="player" aria-label="Сейчас играет">
     <p class="eyebrow">Сейчас играет</p>
     <h1 id="title" aria-live="polite"></h1>
@@ -262,224 +294,205 @@ function startLocal() {
     window.addEventListener('online', refresh);
     void refresh();
 }
-const encode = new TextEncoder();
-const decode = new TextDecoder();
 function hex(bytes) { return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''); }
-function from64(text) { return Uint8Array.from(atob(text), ch => ch.charCodeAt(0)); }
-function mqttString(value) {
-    const bytes = encode.encode(value);
-    return [bytes.length >>> 8, bytes.length & 255, ...bytes];
+// Only the deployment's configured HTTPS origin can receive secrets. Never take it from a QR or query.
+function accountEndpoint() {
+    const raw = document.querySelector('meta[name="anixq-id-api"]')?.content;
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/' || url.hostname.endsWith('.invalid')) {
+        throw new Error('Сервер AnixQ ID пока не настроен.');
+    }
+    return url.origin;
 }
-function packet(type, body) {
-    let length = body.length;
-    const prefix = [type];
-    do {
-        const next = length & 127;
-        length >>>= 7;
-        prefix.push(next | (length ? 128 : 0));
-    } while (length);
-    return Uint8Array.from([...prefix, ...body]);
+function browserCommand(command, role) {
+    if (role !== 'tv') return {cmd: command, kind:'command'};
+    if (command.startsWith('seek:')) return {cmd:'seekTo',to:Number(command.slice(5))};
+    if (command==='back' || command==='forward') return {cmd:'seek',by:command==='back'?-10:10};
+    if (command==='previous') return {cmd:'prev'};
+    if (command==='quieter' || command==='louder') return {cmd:'volume',dir:command==='quieter'?-1:1};
+    if (command==='mute' || command==='fullscreen') return null;
+    return {cmd:command};
 }
-function *unpack(bytes) {
-    let cursor = 0;
-    while (cursor < bytes.length) {
-        const type = bytes[cursor++];
-        let length = 0;
-        for (let shift = 0; ; shift += 7) {
-            if (cursor >= bytes.length || shift > 21) return;
-            const byte = bytes[cursor++];
-            length |= (byte & 127) << shift;
-            if (!(byte & 128)) break;
+function normalizeAccountState(value, role) {
+    if (!value || typeof value !== 'object') return null;
+    if (role !== 'tv') return value.kind === 'state' && value.playback && typeof value.playback==='object' ? value.playback : null;
+    const ready = ['playing','paused'].includes(value.state);
+    return {active:ready, ready, paused:value.state!=='playing', title:value.title||'', episode:value.ep||'',
+        position:Number(value.pos)||0,duration:Number(value.dur)||0,volume:value.volume??null, seek:ready,
+        previous:!!value.hasPrev, next:!!value.hasNext,skip:!!value.inOpening};
+}
+function startAccount() {
+    const panel=byId('account-panel'), login=byId('account-login'), code=byId('account-code'), connected=byId('account-connected');
+    const message=byId('account-message'), selector=byId('account-target');
+    panel.hidden=false;
+    let origin;
+    try { origin=accountEndpoint(); }
+    catch(error) { message.textContent=error.message; login.hidden=true; disconnected(error.message,'offline','AnixQ ID'); return; }
+    if (location.protocol!=='https:') { login.hidden=true; disconnected('Для AnixQ ID необходим HTTPS.','offline','Нет HTTPS'); return; }
+    let session='', sessionId='', socket, retryTimer, pairTimer, generation=0, failures=0, ready=false;
+    let target='', peers=new Map(), lastState=0, pairingDevice='', logoutPending=false;
+    const requestedTarget=new URLSearchParams(location.hash.slice(1)).get('target')||'';
+    const label='Пульт в браузере';
+    function fail(text) { message.textContent=text; }
+    function views(active) { login.hidden=active!=='login'; code.hidden=active!=='code'; connected.hidden=active!=='connected'; }
+    async function request(path,data,token='') {
+        let response;
+        try {
+            response=await fetch(origin+path,{method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
+                referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json',...(token?{'Authorization':'Bearer '+token}:{})},
+                body:JSON.stringify(data),signal:AbortSignal.timeout(8000)});
+        } catch { throw new Error('Не удалось связаться с сервером AnixQ ID.'); }
+        const result=await response.json().catch(()=>({}));
+        if(!response.ok) {
+            const error=new Error(response.status===401?'Проверьте данные для входа.':response.status===429?'Слишком много запросов. Повторите позже.':'Сервер AnixQ ID не принял запрос (HTTP '+response.status+').');
+            error.status=response.status;throw error;
         }
-        if (cursor + length > bytes.length) return;
-        yield [type, bytes.subarray(cursor, cursor + length)];
-        cursor += length;
+        return result;
     }
-}
-async function startInternet(params) {
-    const channel = params.get('c') || '';
-    const secret = params.get('k') || '';
-    if (!/^[0-9a-f]{32}$/.test(channel) || !/^[A-Za-z0-9_-]{43}$/.test(secret) || !crypto.subtle) {
-        disconnected('Откройте ссылку из QR-кода в AnixQ на компьютере.');
-        return;
+    function stopPair() { clearTimeout(pairTimer);pairingDevice='';++generation; }
+    function signin(value) {
+        if (!/^[A-Za-z0-9_-]{43}$/.test(value.session||'')) throw new Error('Сервер вернул неверный сеанс.');
+        stopPair();logoutPending=false;session=value.session;views('connected');fail('');connect();
     }
-    const key = await crypto.subtle.importKey('raw', from64(secret.replace(/-/g,'+').replace(/_/g,'/')), 'AES-GCM', false, ['encrypt','decrypt']);
-    const cmdTopic = 'anixq/windows-remote/' + channel + '/cmd';
-    const stateTopic = 'anixq/windows-remote/' + channel + '/state';
-    let socket, reconnectTimer, failures = 0, terminal = false, recoverTimer, lastPhase = 0;
-    let challenge = '', lastSeen = 0, seek = false;
-    const pending = new Map();
-    function sendPacket(ws, type, body) {
-        if (ws.readyState === WebSocket.OPEN) ws.send(packet(type, body));
+    function resetTarget() {
+        lastState=0;disconnected('Ждём состояние выбранного устройства…','connecting','AnixQ ID');
+        byId('title').textContent='';byId('clock').textContent='';progress.max=1;progress.value=0;drawProgress();
     }
-    function forget() {
-        challenge = '';
-        lastSeen = 0;
-        seek = false;
-        pending.clear();
+    function updatePeers(rows) {
+        peers=new Map(rows.filter(d=>d.session_id!==sessionId && ['desktop','tv'].includes(d.role) && typeof d.session_id==='string').map(d=>[d.session_id,d]));
+        selector.replaceChildren();
+        for(const [id,device] of peers) { const opt=document.createElement('option');opt.value=id;opt.textContent=(device.device||'Устройство')+' · '+(device.role==='tv'?'ТВ':'ПК');selector.append(opt); }
+        const chosen=peers.has(target)?target:peers.has(requestedTarget)?requestedTarget:peers.keys().next().value||'';
+        if(chosen!==target){target=chosen;resetTarget();}
+        selector.value=target; selector.disabled=!target;
+        if(!target) disconnected('Устройства не подключены. Откройте AnixQ на ПК или ТВ.','connecting','Нет устройств');
+        // Device lists may include cached state without a freshness timestamp.
+        // Wait for the chosen device's next real-time state before enabling controls.
     }
-    function scheduleReconnect() {
-        if (terminal || reconnectTimer) return;
-        if (navigator.onLine === false) {
-            disconnected('Подключите телефон к интернету.', 'offline', 'Нет интернета');
-            return;
-        }
-        const delay = Math.min(8000, 300 * 2 ** Math.min(failures++, 5));
-        reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay + Math.random() * 200);
+    function showState(value) {
+        const role=peers.get(target)?.role;const state=normalizeAccountState(value,role);
+        if(!state)return;
+        // TV has its own audio/full-screen controls; unsupported buttons are hidden.
+        byId('status').textContent='';
+        const full=Array.from(buttons).find(b=>b.dataset.command==='fullscreen');
+        if(full)full.hidden=role==='tv';
+        if(role==='tv'&&state.volume===null) state.volume=0;
+        lastState=performance.now();render(state,{seek:state.seek===true,label:'AnixQ ID'});
+        if(role==='tv'&&value.volume==null&&state.active&&state.ready) byId('status').textContent='Серия '+(state.episode||'—');
+    }
+    selector.onchange=()=>{target=selector.value;resetTarget();};
+    function schedule() {
+        if(!session||retryTimer||logoutPending)return;
+        const delay=Math.min(10000,500*2**Math.min(failures++,5));
+        retryTimer=setTimeout(()=>{retryTimer=null;connect()},delay);
     }
     function connect() {
-        if (terminal || navigator.onLine === false) return;
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-        const previous = socket;
-        socket = null;
-        if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
-        forget();
-        disconnected('Ждём ответ от AnixQ…');
+        if(logoutPending)return;
+        if(!session||navigator.onLine===false){schedule();return;}
+        clearTimeout(retryTimer);retryTimer=null;
+        const previous=socket;socket=null;ready=false; if(previous&&previous.readyState<WebSocket.CLOSING)previous.close();
+        disconnected('Подключение к AnixQ ID…','connecting','AnixQ ID');
         let ws;
-        try { ws = new WebSocket('wss://public.cloud.shiftr.io/', 'mqtt'); }
-        catch { scheduleReconnect(); return; }
-        socket = ws;
-        ws.binaryType = 'arraybuffer';
-        let lastPacket = performance.now(), phase = 0, phaseAt = lastPacket, queue = Promise.resolve();
-        let sawState = false;
-        lastPhase = phaseAt;
-        const heartbeat = setInterval(() => {
-            const now = performance.now();
-            if ((!phase || phase < 3) && now - phaseAt > 8000 || now - lastPacket > 26000) ws.close();
-            else sendPacket(ws, 0xc0, []);
-        }, 4000);
-        ws.onopen = () => {
-            phase = 1;
-            phaseAt = performance.now();
-            sendPacket(ws, 0x10, [
-                ...mqttString('MQTT'), 4, 0xc2, 0, 30,
-                ...mqttString('anixq-web-' + hex(crypto.getRandomValues(new Uint8Array(10)))),
-                ...mqttString('public'), ...mqttString('public')
-            ]);
+        try {ws=new WebSocket(origin.replace(/^https:/,'wss:')+'/v1/live');} catch{schedule();return;}
+        socket=ws;
+        const authTimeout=setTimeout(()=>{if(!ready&&socket===ws)ws.close()},10000);
+        ws.onopen=()=>{if(ws===socket)ws.send(JSON.stringify({type:'auth',session,device:label,role:'web'}))};
+        ws.onmessage=event=>{
+            if(socket!==ws||logoutPending||typeof event.data!=='string'||event.data.length>65536)return;
+            try{
+                const packet=JSON.parse(event.data);
+                if(packet.type==='ready'&&typeof packet.session_id==='string'){ready=true;failures=0;sessionId=packet.session_id;clearTimeout(authTimeout);ws.send(JSON.stringify({type:'devices'}));}
+                else if(ready&&packet.type==='devices'&&Array.isArray(packet.devices))updatePeers(packet.devices);
+                else if(ready&&packet.type==='remote-state'&&packet.from===target)showState(packet.state);
+                else if(ready&&packet.type==='error')fail('Команда не доставлена. Проверьте доступность устройства.');
+            }catch{}
         };
-        ws.onerror = () => { if (ws.readyState < WebSocket.CLOSING) ws.close(); };
-        ws.onclose = () => {
-            clearInterval(heartbeat);
-            if (socket !== ws) return;
-            socket = null;
-            forget();
-            if (terminal) return;
-            disconnected('Связь прервалась. Подключаемся снова…', 'connecting', 'Переподключение');
-            scheduleReconnect();
-        };
-        ws.onmessage = event => {
-            lastPacket = performance.now();
-            queue = queue.then(async () => {
-                if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
-                for (const [type, body] of unpack(new Uint8Array(event.data))) {
-                    if (type === 0x20 && phase === 1) {
-                        if (body.length !== 2 || body[1] !== 0) { ws.close(); return; }
-                        phase = 2;
-                        phaseAt = performance.now();
-                        sendPacket(ws, 0x82, [0, 1, ...mqttString(stateTopic), 0]);
-                    } else if (type === 0x90 && phase === 2) {
-                        if (body.length !== 3 || body[0] !== 0 || body[1] !== 1 || body[2] !== 0) { ws.close(); return; }
-                        phase = 3;
-                        phaseAt = lastPhase = performance.now();
-                    } else if ((type & 0xf6) === 0x30 && phase === 3 && body.length >= 2 && body.length <= 8192) {
-                        const length = body[0] * 256 + body[1];
-                        if (length > body.length - 2 || decode.decode(body.subarray(2, 2 + length)) !== stateTopic) continue;
-                        let state;
-                        try {
-                            const bytes = from64(decode.decode(body.subarray(2 + length)));
-                            if (bytes.length < 29) continue;
-                            state = JSON.parse(decode.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12)}, key, bytes.subarray(12))));
-                        } catch { continue; }
-                        if (socket !== ws || ws.readyState !== WebSocket.OPEN || !/^[0-9a-f]{32}$/.test(state?.challenge || '')) continue;
-                        if (state.kind === 'closed') {
-                            if (state.challenge !== challenge) continue;
-                            terminal = state.reason === 'stopped';
-                            if (terminal) disconnected('Пульт отключён на компьютере. Отсканируйте новый QR-код.', 'offline', 'Сеанс завершён');
-                            else disconnected('Связь с компьютером прервана. Ждём восстановления…', 'connecting', 'Переподключение');
-                            ws.close();
-                            return;
-                        }
-                        if (state.kind === 'ack' && pending.has(state.id)) {
-                            const since = pending.get(state.id);
-                            pending.delete(state.id);
-                            if (state.challenge === challenge) connection('connected', 'Интернет · ' + Math.round(performance.now() - since) + ' мс');
-                        } else if (state.kind === 'state' && state.playback && typeof state.playback === 'object') {
-                            const showLatency = seek && state.playback.seek === true &&
-                                document.documentElement.dataset.connection === 'connected' &&
-                                byId('connection')?.textContent?.startsWith('Интернет ·');
-                            challenge = state.challenge;
-                            lastSeen = performance.now();
-                            sawState = true;
-                            failures = 0;
-                            seek = state.playback.seek === true;
-                            render(state.playback, {seek, label: showLatency ? byId('connection').textContent : 'Через интернет'});
-                        }
-                    }
-                }
-            }).catch(() => { /* Ignore malformed frames from the relay. */ });
-        };
-        recoverTimer = () => {
-            if (socket !== ws || phase !== 3) return;
-            const now = performance.now();
-            if (lastSeen && now - lastSeen > 6500) {
-                challenge = '';
-                disconnected('Ретранслятор на связи, но AnixQ не отвечает.', 'connecting', 'Ждём компьютер');
-            }
-            if (sawState && now - lastSeen > 12000 || !sawState && now - phaseAt > 18000) ws.close();
+        ws.onerror=()=>{if(ws.readyState<WebSocket.CLOSING)ws.close()};
+        ws.onclose=event=>{
+            clearTimeout(authTimeout);if(socket!==ws)return;socket=null;ready=false;lastState=0;peers.clear();selector.replaceChildren();
+            if([4001,4003,4401,4403,1008].includes(event.code)){session='';views('login');disconnected('Сеанс завершён. Войдите заново.','offline','Нет входа');return;}
+            disconnected('Связь потеряна. Подключаемся снова…','connecting','Переподключение');schedule();
         };
     }
-    wireControls(async cmd => {
-        const ws = socket;
-        const activeChallenge = challenge;
-        if (!activeChallenge || ws?.readyState !== WebSocket.OPEN || performance.now() - lastSeen > 6500) return;
-        const nonce = crypto.getRandomValues(new Uint8Array(12));
-        const id = hex(crypto.getRandomValues(new Uint8Array(16)));
-        try {
-            const command = {kind:'command', challenge:activeChallenge, id, cmd};
-            const data = await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},key,encode.encode(JSON.stringify(command)));
-            if (ws !== socket || !challenge || ws.readyState !== WebSocket.OPEN) return;
-            const sealed = btoa(String.fromCharCode(...nonce,...new Uint8Array(data)));
-            if (seek) pending.set(id, performance.now());
-            sendPacket(ws, 0x30, [...mqttString(cmdTopic), ...encode.encode(sealed)]);
-        } catch {
-            pending.delete(id);
-            if (ws === socket) byId('status').textContent = 'Команда не отправлена';
-        }
+    wireControls(command=>{
+        if(!ready||socket?.readyState!==WebSocket.OPEN||!target||!lastState||performance.now()-lastState>15000)return;
+        const data=browserCommand(command,peers.get(target)?.role);if(!data)return;
+        data.id=hex(crypto.getRandomValues(new Uint8Array(16)));data.at=Date.now()/1000;
+        socket.send(JSON.stringify({type:'remote-command',target,command:data}));
     });
-    setInterval(() => {
-        recoverTimer?.();
-        const now = performance.now();
-        for (const [id, since] of pending) {
-            if (now - since > 3500) {
-                pending.delete(id);
-                const badge = byId('connection');
-                if (badge) badge.textContent = 'Нет ответа на команду';
+    byId('account-signin').onclick=async()=>{
+        const button=byId('account-signin'), pairButton=byId('account-pair');
+        button.disabled=pairButton.disabled=true;fail('');
+        const password=byId('account-password'), username=byId('account-name').value.trim();
+        const secret=password.value;password.value='';
+        try{signin(await request('/v1/login',{username,password:secret,device:label}))}
+        catch(error){fail(error.message)}finally{button.disabled=pairButton.disabled=false;}
+    };
+    byId('account-pair').onclick=async()=>{
+        const ticket=++generation, button=byId('account-pair'), signButton=byId('account-signin');
+        button.disabled=signButton.disabled=true;fail('');
+        try{
+            const data=await request('/v1/pair/init',{device:label,role:'web'});if(ticket!==generation)return;
+            if(typeof data.device_code!=='string'||typeof data.user_code!=='string')throw new Error('Сервер не вернул код.');
+            pairingDevice=data.device_code;byId('pair-code').textContent=data.user_code;views('code');
+            const deadline=Date.now()+Math.min(300,Number(data.expires_in)||300)*1000;
+            async function poll() {
+                if(ticket!==generation||!pairingDevice)return;
+                if(Date.now()>=deadline){stopPair();views('login');fail('Код истёк. Начните подключение заново.');return;}
+                try{
+                    const result=await request('/v1/pair/poll',{device_code:pairingDevice});if(ticket!==generation)return;
+                    if(result.status==='approved'){signin(result);return;}
+                    if(result.status!=='pending')throw new Error('Код больше не действует.');
+                }catch(error){if(ticket===generation){stopPair();views('login');fail(error.message)}return;}
+                pairTimer=setTimeout(poll,Math.max(3,Number(data.interval)||3)*1000);
             }
-        }
-    }, 750);
-    function wake(force = false) {
-        if (terminal || document.hidden) return;
-        if (force || !socket || socket.readyState >= WebSocket.CLOSING ||
-            (lastSeen ? performance.now() - lastSeen > 6500 : performance.now() - lastPhase > 8000)) connect();
-    }
-    document.addEventListener('visibilitychange', () => wake());
-    window.addEventListener('pageshow', () => wake());
-    window.addEventListener('online', () => wake(true));
-    window.addEventListener('offline', () => {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-        const previous = socket;
-        socket = null;
-        if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
-        forget();
-        if (!terminal) disconnected('Подключите телефон к интернету.', 'offline', 'Нет интернета');
-    });
-    if (navigator.onLine === false) scheduleReconnect();
-    else connect();
+            pairTimer=setTimeout(poll,3000);
+        }catch(error){if(ticket===generation)fail(error.message);}
+        finally{button.disabled=signButton.disabled=false;}
+    };
+    byId('pair-cancel').onclick=()=>{stopPair();views('login');fail('');};
+    byId('account-logout').onclick=async()=>{
+        const button=byId('account-logout'), old=session;
+        if(!old)return;
+        button.disabled=true;logoutPending=true;ready=false;target='';peers.clear();
+        clearTimeout(retryTimer);retryTimer=null;const previous=socket;socket=null;previous?.close();
+        selector.replaceChildren();selector.disabled=true;resetTarget();fail('Завершаем сеанс на сервере…');
+        try{
+            try{await request('/v1/logout',{},old);}
+            catch(error){if(error.status!==401)throw error;}
+            session='';sessionId='';logoutPending=false;views('login');fail('');
+            disconnected('Войдите в AnixQ ID.','offline','Без входа');
+        }catch{
+            // Retain the authorization only in memory to retry revocation; no commands may be sent.
+            fail('Не удалось подтвердить завершение сеанса. Повторите «Выйти» после восстановления сети.');
+            disconnected('Сеанс требует завершения на сервере.','offline','Выход не подтверждён');
+        }finally{button.disabled=false;}
+    };
+    setInterval(()=>{if(ready&&lastState&&performance.now()-lastState>15000)resetTarget()},2000);
+    window.addEventListener('online',()=>{if(session&&!logoutPending)connect()});
+    window.addEventListener('offline',()=>{ready=false;socket?.close();disconnected('Нет интернета.','offline','Нет связи')});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session&&(!socket||socket.readyState>=WebSocket.CLOSING))connect()});
+    disconnected('Войдите в AnixQ ID.','offline','Без входа');
 }
 if (location.protocol === 'http:' && !location.hash) startLocal();
-else startInternet(new URLSearchParams(location.hash.slice(1))).catch(() => disconnected('Не удалось открыть пульт. Отсканируйте новый QR-код.'));
+else {
+    const params=new URLSearchParams(location.hash.slice(1));
+    if(params.has('c')||params.has('k')) {
+        // The old invitation was for the public broker. It must not be reused
+        // with this relay or forwarded as an AnixQ ID login.
+        history.replaceState(null,'',location.pathname+location.search);
+        disconnected('Старая ссылка больше не действует. Войдите в AnixQ ID или создайте новое подключение в приложении.','offline','Обновите QR');
+        byId('account-panel').hidden=false;
+        byId('account-login').hidden=true;
+        byId('account-code').hidden=true;
+        byId('account-connected').hidden=true;
+        const renew=document.createElement('button');
+        renew.textContent='К подключению AnixQ ID';renew.type='button';
+        renew.onclick=()=>{renew.remove();byId('account-login').hidden=false;startAccount();};
+        byId('account-panel').append(renew);
+    }
+    else startAccount();
+}
 </script>
 </body>
 </html>

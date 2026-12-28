@@ -246,7 +246,18 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         android.util.Log.w("AnixQ", "upscaler off: $why")
         upscale = 0; Store.upscale = 0; compare = false; Upscaler.split = 0f
         say("Апскейлер не заработал на этой приставке и выключен ($why)")
-        load(index, keepPos = maxOf(pos, exo?.position ?: 0.0), qualityKey = quality)
+        load(index, keepPos = exo?.videoSafePosition ?: pos, qualityKey = quality)
+    }
+
+    fun restorePicture() {
+        val e = exo ?: return
+        if (!native || loading) return
+        pos = e.videoSafePosition
+        if (e.recoverPicture(manual = true)) {
+            upscale = 0; compare = false; Upscaler.split = 0f
+            failed = false; message = null
+            say("Восстанавливаем изображение без видеоэффектов")
+        }
     }
 
     private var announced = ""
@@ -519,7 +530,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         val p = player ?: return
         if (exo?.effectsActive == true && exo?.effectFailure == true) { upscaleFailed("ошибка обработки видео: $err"); return }
         if (p.isExternalEmbed) {
-            val at = exo?.position?.takeIf { it > 0 } ?: pos
+            val at = exo?.videoSafePosition ?: pos
             pos = at
             val key = "${episode?.id}:${p.team.id}"
             val count = refreshAttempts[key] ?: 0
@@ -533,11 +544,11 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
             avoidLibria = true
             ru.qmods.anixq.tv.data.Libria.markFailed()
             say("AniLibria не отвечает — берём видео с AnimeLib")
-            load(index, teamId = players.firstOrNull { it.source == "animelib" && it.team.name == p.team.name }?.team?.id, keepPos = exo?.position ?: pos)
+            load(index, teamId = players.firstOrNull { it.source == "animelib" && it.team.name == p.team.name }?.team?.id, keepPos = exo?.videoSafePosition ?: pos)
             return
         }
         val href = quality?.let { p.hrefs[it] } ?: return
-        val at = exo?.position ?: pos
+        val at = exo?.videoSafePosition ?: pos
         if (servers.size>1) Api.failedMirror(networkKey,servers[serverIdx])
         if (serverIdx + 1 < servers.size) {
             serverIdx += 1
@@ -560,9 +571,20 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         exo?.let { x ->
             if (native && !x.firstFrame && x.loadedAt > 0 && x.loadedAt != startWatchdog && x.exo.playWhenReady && System.currentTimeMillis() - x.loadedAt > 9_000) {
                 startWatchdog = x.loadedAt
+                pos = x.videoSafePosition
+                if (x.recoverPicture()) {
+                    upscale = 0; compare = false; Upscaler.split = 0f
+                    say("Восстанавливаем изображение без видеоэффектов")
+                    return
+                }
                 onNativeError("нет картинки 9 с")
                 return
             }
+        }
+        // A ticking audio clock is not proof of video playback: don't auto-skip or mark unseen frames watched.
+        if (native && exo?.firstFrame != true) {
+            if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; e.pause(); playing = false; say("Таймер сна: пауза") }
+            return
         }
         // Once we know the length, look up community opening/ending times if AnimeLib has none.
         val ep0 = episode
@@ -578,11 +600,6 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
         if (native && upscale > 0) {
             val info = Upscaler.lastInfo
             if (info.isNotEmpty() && info != announced && exo?.firstFrame == true) { announced = info; say("Апскейлер работает: $info") }
-            // No picture 15 s after loading with the upscaler on: it's the upscaler — fall back.
-            val e2 = exo
-            if (e2 != null && !e2.firstFrame && e2.loadedAt > 0 && System.currentTimeMillis() - e2.loadedAt > 15_000 && e2.exo.playbackState == androidx.media3.common.Player.STATE_READY && message == null) {
-                upscaleFailed("видео не запускалось 15 с")
-            }
         }
         if (upscaleMode(upscale).chain.any { it != "lanczos" && it != "rcas" && it != "easu" && it != "sgsr" } && Anime4K.supported == false) {
             say("Нейросеть не поддерживается этой приставкой — включён FSR 1")
@@ -714,6 +731,7 @@ class PlayerModel(private val context: Context, private val scope: CoroutineScop
     }
 
     fun saveProgress(force: Boolean = false) {
+        if (native && exo?.firstFrame != true) return
         if (loading) return
         val ep = episode ?: return
         val p = player ?: return
@@ -1123,6 +1141,7 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
                     if (m.opening == null) add("skip85" to Choice("Пропустить 85 секунд"))
                     if (m.pos > 60) add("restart" to Choice("Начать серию сначала"))
                 }
+                if (m.native) add("restorePicture" to Choice("Восстановить изображение", hint = "Перезапустить видео без эффектов"))
                 if (m.native) add("speed" to Choice("Скорость", hint = speedLabel(m.speed)))
                 if (m.native && m.player?.subtitles?.isNotEmpty() == true)
                     add("subs" to Choice("Субтитры", hint = if (m.subtitlesOn) "включены" else "выключены"))
@@ -1142,6 +1161,7 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
             }
             menu("Ещё", opts.map { it.second }) { i ->
                 when (val k = opts[i].first) {
+                    "restorePicture" -> { setDialog(null); m.restorePicture() }
                     "skip85" -> { setDialog(null); m.seekBy(85.0) }
                     "restart" -> { setDialog(null); m.seekBy(-m.pos) }
                     "subs" -> { setDialog(null); m.toggleSubtitles() }

@@ -39,7 +39,7 @@ object YummyAccount {
             String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
         }.getOrNull() }
         AnimeSources.yummy.restoreUserToken(token, tokenFile?.lastModified() ?: 0L)
-        AnimeSources.yummy.onTokenChanged = ::save
+        AnimeSources.yummy.onTokenChanged = { token -> save(token); ru.qmods.anixq.tv.data.AnixqId.providerChanged("yummy",token!=null) }
     }
     private fun save(token: String?) {
         val storage = tokenFile ?: return
@@ -63,6 +63,7 @@ object YummyAccount {
         save(token)
         ru.qmods.anixq.tv.data.Store.setYummyApplication(connection.publicToken, connection.managedOwnerId)
         AnimeSources.yummy.userToken = token
+        ru.qmods.anixq.tv.data.AnixqId.providerChanged("yummy",true)
     }
     /** Allows only the user's own token, verified against the official profile API before storing. */
     suspend fun usePersonalToken(token: String) {
@@ -72,6 +73,7 @@ object YummyAccount {
     suspend fun logout() {
         try { AnimeSources.yummy.logout() } finally {
             save(null); AnimeSources.yummy.userToken = null
+            ru.qmods.anixq.tv.data.AnixqId.providerChanged("yummy",false)
             if (AnimeSources.yummy.managedApplicationOwner != null) ru.qmods.anixq.tv.data.Store.setYummyApplication(null, null)
         }
     }

@@ -225,7 +225,7 @@ class MainActivity : ComponentActivity() {
         }
         val u = i?.data ?: return
         when (u.host) {
-            "pair" -> { nav.closePlayer(); nav.push(SettingsRoute); PairFlow.run(u.toString(), lifecycleScope) }
+            "pair", "pair-id", "id-pair" -> { nav.closePlayer(); nav.push(SettingsRoute); PairFlow.run(u.toString(), lifecycleScope) }
             "title" -> u.pathSegments.firstOrNull()?.let { slug -> nav.open(Title(id = SourceIds.localTitleId(slug), slug = slug)) }
             "continue" -> PlaybackHistory.continueEntries().firstOrNull()?.let { e -> nav.play(PlayerRoute(e.title, resume = true)) }
             "home" -> { nav.stack.clear(); nav.tab = Tab.HOME }

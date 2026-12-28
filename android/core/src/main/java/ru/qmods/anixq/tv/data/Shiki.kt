@@ -139,6 +139,7 @@ object Shiki {
         }
         Api.http.newCall(rb.build()).execute().use { r ->
             if (r.code == 401 && !retried && refresh()) return call(method, path, body, true)
+            if (r.code == 401) AnixqId.providerChanged("shikimori",false)
             if (!r.isSuccessful) throw Exception("Shikimori ${r.code}")
             val text = r.body?.string().orEmpty()
             return if (text.trimStart().startsWith("[")) JSONArray(text) else if (text.isBlank()) null else JSONObject(text)

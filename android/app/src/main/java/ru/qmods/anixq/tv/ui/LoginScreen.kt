@@ -130,13 +130,14 @@ fun LoginScreen(nav: Nav) {
             onCredentials = { l, p -> pending = l to p; status = "Получили данные с телефона…"; inject(web); web.requestFocus() },
         )
     }
-    DisposableEffect(pairing) { pairing.start(); onDispose { pairing.stop() } }
+    val legacyPair = !ru.qmods.anixq.tv.data.AnixqId.bound
+    DisposableEffect(pairing,legacyPair) { if(legacyPair) pairing.start(); onDispose { pairing.stop() } }
     LaunchedEffect(Unit) { delay(400); web.requestFocus() }
 
     BackHandler { if (web.canGoBack() && !done) web.goBack() else nav.pop() }
 
     if (apertureSystemActive()) {
-        ApertureLoginLayout(web, pairing.webUrl, status, done) {
+        ApertureLoginLayout(web, if(legacyPair) pairing.webUrl else "", status, done) {
             if (web.canGoBack() && !done) web.goBack() else nav.pop()
         }
         return
@@ -151,7 +152,7 @@ fun LoginScreen(nav: Nav) {
                 AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
             }
         }
-        Column(Modifier.width(400.dp).fillMaxHeight().padding(top = 8.dp)) {
+        if(legacyPair) Column(Modifier.width(400.dp).fillMaxHeight().padding(top = 8.dp)) {
             Text("Удобнее с телефона", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             QrCode(pairing.webUrl, Modifier.size(230.dp))
@@ -193,7 +194,7 @@ private fun ApertureLoginLayout(web: WebView, qrUrl: String, status: String, don
                     AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
                 }
             }
-            ApertureTextPanel(Modifier.weight(1f).fillMaxHeight(), radius = 26.dp) {
+            if(qrUrl.isNotEmpty()) ApertureTextPanel(Modifier.weight(1f).fillMaxHeight(), radius = 26.dp) {
                 Column(Modifier.padding(if (compact) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Вход с телефона", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(if (compact) 8.dp else 14.dp))

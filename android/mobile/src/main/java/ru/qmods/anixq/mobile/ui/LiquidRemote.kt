@@ -1,4 +1,5 @@
 package ru.qmods.anixq.mobile.ui
+import ru.qmods.anixq.tv.data.Remote
 
 import ru.qmods.anixq.mobile.ui.icons.AnixIcon as Icon
 
@@ -35,14 +36,14 @@ import ru.qmods.anixq.tv.data.Store
 @Composable
 internal fun LiquidRemote(nav: Nav, tv: TvNow?, online: Boolean, send: (String, JSONObject) -> Unit) {
     val ctx = LocalContext.current
-    val channel = Store.remoteChannel.isNotEmpty()
+    val channel = Remote.available
     val pairedLabel = if (!channel) "Подключение устройств" else if (online) "Канал подключён" else "Ожидание связи"
     val orbit = Looks.design == Looks.Design.ORBIT
     // Independent destinations keep a one-handed transport short; A is a continuous programme.
     var panel by rememberSaveable { mutableStateOf(0) }
     val section = if (channel) panel else 2
     SecondaryGlassFrame("Пульт", pairedLabel, nav::pop, {
-        IconButton(onClick = { scanWindowsRemote(ctx) }) { Icon(Icons.Default.QrCodeScanner, "Подключить пульт Windows по QR-коду", tint = Pal.text) }
+        if(!ru.qmods.anixq.tv.data.AnixqId.bound) IconButton(onClick = { scanWindowsRemote(ctx) }) { Icon(Icons.Default.QrCodeScanner, "Подключить пульт Windows по QR-коду", tint = Pal.text) }
     }) { inset ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = inset, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -54,6 +55,7 @@ internal fun LiquidRemote(nav: Nav, tv: TvNow?, online: Boolean, send: (String, 
                     }
                 }
             }
+            if(channel && ru.qmods.anixq.tv.data.AnixqId.active) AccountDevicePicker()
             if (channel && tv != null && (!orbit || section == 0)) RemoteTransport(nav, tv, send)
             if ((!channel || tv == null) && (!orbit || section == 0 || !channel)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(if (orbit) 24.dp else 8.dp))
@@ -78,7 +80,7 @@ internal fun LiquidRemote(nav: Nav, tv: TvNow?, online: Boolean, send: (String, 
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Связанные устройства", fontSize = 19.sp, color = Pal.text,
                         fontFamily = if (orbit) FontFamily.Default else FontFamily.Serif)
-                    OutlinedButton(onClick = { scanWindowsRemote(ctx) }) {
+                    if(!ru.qmods.anixq.tv.data.AnixqId.bound) OutlinedButton(onClick = { scanWindowsRemote(ctx) }) {
                         Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Пульт Windows по QR")
                     }
                     PhonePeers(nav)

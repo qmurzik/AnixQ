@@ -39,6 +39,10 @@ object Room {
     /** A room was joined before any player was open: the first state tells what to open. */
     @Volatile var onStateWithoutPlayer: ((JSONObject) -> Unit)? = null
     private var joining = false
+    private var newTransport = false
+    @Volatile private var roomHost = false
+    private var roomProfile = ""
+    val status = MutableStateFlow<String?>(null)
 
     data class ChatLine(val name: String, val text: String, val at: Long = System.currentTimeMillis())
     data class Poll(val id: String, val question: String, val options: List<String>, val votes: Map<String, Int> = emptyMap(), val closed: Boolean = false)
@@ -56,8 +60,11 @@ object Room {
 
     fun create(): String {
         val abc = "abcdefghjkmnpqrstuvwxyz23456789"
-        val id = (1..10).map { abc.random() }.joinToString("")
+        val server=AnixqId.configured
+        if(server && !AnixqId.active) { status.value="Войдите в AnixQ ID в настройках, чтобы создать комнату"; return "" }
+        val id=if(server) ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) } else (1..10).map { abc.random() }.joinToString("")
         leave(silently = true)
+        newTransport=server; roomProfile=AnixqId.profile(); status.value="Подключаемся…"
         roomId.value = id
         joining = false
         connect()
@@ -68,7 +75,11 @@ object Room {
     /** Join a friend's room (link qmurzik.github.io/AnixQ/room/#id or anixq://room/id). */
     fun join(id: String) {
         if (roomId.value == id) return
+        if(AnixqId.configured && !id.matches(Regex("[0-9a-f]{32}"))) {
+            status.value="Старая ссылка комнаты больше не поддерживается. Попросите новую."; return
+        }
         leave(silently = true)
+        newTransport=AnixqId.configured; roomProfile=AnixqId.profile(); status.value="Подключаемся…"
         roomId.value = id
         joining = true
         connect()
@@ -107,7 +118,8 @@ object Room {
                 val now = System.currentTimeMillis()
                 people.value = people.value.filterValues { now - it.second < 45_000 }
                 val playing = player?.roomState()?.optBoolean("playing") == true
-                if (playing || now - lastSent > 25_000) sendState()
+                if(newTransport && !roomHost && now-lastSent>25_000) send(JSONObject().put("type","join"))
+                else if (playing || now - lastSent > 25_000) sendState()
             }
         }
     }
@@ -116,10 +128,11 @@ object Room {
         if (roomId.value == null) return
         if (!silently) send(JSONObject().put("type", "leave"))
         beat?.cancel(); ws?.close(1000, null); ws = null; connected = false
-        roomId.value = null; people.value = emptyMap(); chat.value = emptyList(); reactions.value = emptyList(); poll.value = null
+        roomHost=false; status.value=null; roomId.value = null; people.value = emptyMap(); chat.value = emptyList(); reactions.value = emptyList(); poll.value = null
     }
 
     private fun connect() {
+        if(newTransport) { connectAccountRoom(); return }
         val req = Request.Builder().url("wss://public.cloud.shiftr.io").header("Sec-WebSocket-Protocol", "mqtt").build()
         ws = Api.http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -145,6 +158,45 @@ object Room {
                 connected = false; ws = null
                 if (roomId.value != null) scope.launch { delay(3000); if (roomId.value != null && ws == null) connect() }
             }
+        })
+    }
+
+    private fun connectAccountRoom() {
+        val id=roomId.value ?: return
+        val account=AnixqId.session
+        val request=Request.Builder().url(AnixqId.url("/v1/rooms/live")).build()
+        ws=AnixqId.http.newWebSocket(request,object:WebSocketListener() {
+            private fun valid(w:WebSocket) = w===ws && roomId.value==id && roomProfile==AnixqId.profile()
+            override fun onOpen(webSocket:WebSocket,response:Response) {
+                if(!valid(webSocket))return
+                val hello=JSONObject().put("type","hello").put("room",id).put("member",me)
+                    .put("name",myName.take(80)).put("mode",if(joining)"join" else "create")
+                account?.let { hello.put("session",it.token) }
+                webSocket.send(hello.toString())
+            }
+            override fun onMessage(webSocket:WebSocket,text:String) {
+                if(!valid(webSocket) || text.length>128*1024)return
+                val m=runCatching { JSONObject(text) }.getOrNull() ?: return
+                when(m.optString("type")) {
+                    "ready" -> { connected=true;roomHost=m.optBoolean("host");status.value=null
+                        if(roomHost)sendState() else send(JSONObject().put("type","join"))
+                    }
+                    "error" -> {
+                        val error=m.optString("error")
+                        if(error in setOf("room_expired","room_full","invalid_room","host_only","unauthorized")) {
+                            leave(silently=true);status.value="Комната недоступна"
+                        } else status.value="Сообщение не принято сервером"
+                    }
+                    else -> if(connected)received(m)
+                }
+            }
+            private fun dropped(w:WebSocket) {
+                if(!valid(w))return
+                connected=false;ws=null;status.value="Восстанавливаем связь…"
+                scope.launch{delay(3000);if(roomId.value==id && ws==null && roomProfile==AnixqId.profile())connect()}
+            }
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) { dropped(webSocket) }
+            override fun onClosed(webSocket:WebSocket,code:Int,reason:String) { dropped(webSocket) }
         })
     }
 
@@ -185,8 +237,9 @@ object Room {
 
     /** Our position after a local action (play/pause/seek/episode change). */
     fun sendState() {
-        if (applying || roomId.value == null) return
+        if (applying || roomId.value == null || (newTransport && !roomHost)) return
         val s = player?.roomState() ?: return
+        if(newTransport) { s.remove("stream"); s.remove("kodik") }
         send(s.put("type", "state"))
     }
 
@@ -196,6 +249,6 @@ object Room {
         if (!connected) return
         m.put("from", me).put("name", myName).put("sentAt", System.currentTimeMillis() / 1000.0 + Sync.serverClockOffset)
         lastSent = System.currentTimeMillis()
-        w.send(Mqtt.publish(t, m.toString().toByteArray()).toByteString())
+        if(newTransport) w.send(m.toString()) else w.send(Mqtt.publish(t, m.toString().toByteArray()).toByteString())
     }
 }

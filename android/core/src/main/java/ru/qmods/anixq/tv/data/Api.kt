@@ -109,6 +109,7 @@ object Api {
                 }
                 if (status == 401 && token != null && !retried) {
                     if (refresh()) return@withContext request(path, query, method, body, auth, true)
+                    AnixqId.providerChanged("animelib",false)
                     throw ApiException("Войдите в AnimeLib заново")
                 }
                 if (status >= 500 || html) {

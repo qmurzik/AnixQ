@@ -85,11 +85,12 @@ fun RemoteScreen(nav: Nav) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) Pal.green else Pal.gold))
             Text(if (online) " на связи" else " связь…", fontSize = 12.sp, color = Pal.muted, modifier = Modifier.padding(end = 14.dp))
         }
-        androidx.compose.material3.TextButton({ scanWindowsRemote(view.context) }) {
+        if (!ru.qmods.anixq.tv.data.AnixqId.bound) androidx.compose.material3.TextButton({ scanWindowsRemote(view.context) }) {
             Text("Подключить пульт Windows по QR", color = Pal.pink)
         }
+        AccountDevicePicker()
         PhonePeers(nav)
-        if (Store.remoteChannel.isEmpty()) {
+        if (!Remote.available) {
             Centered {
                 Text("Включите синхронизацию: Медиатека → Настройки → «Войти через GitHub» (тот же аккаунт, что на ТВ) или «Взять вход с телевизора». Пульт найдёт ТВ сам.",
                     color = Pal.muted, textAlign = TextAlign.Center)

@@ -37,6 +37,7 @@ fun PanoramaLibrary(nav: Nav) {
     val counts by EpisodeCounts.after.collectAsState()
     val aperture = LocalCrystal.current
     var featured by remember { mutableStateOf<Title?>(null) }
+    val continueMenu = rememberContinueMenu(nav) { if (featured?.id == it.title.id) featured = null }
     var shiki by remember { mutableStateOf(Shiki.totals) }
     LaunchedEffect(Unit) { if (Store.shikiJson != null) shiki = Shiki.loadTotals() }
     val stats = remember(version, shiki) {
@@ -86,9 +87,9 @@ fun PanoramaLibrary(nav: Nav) {
                 else nav.play(e.title, e.episodeId, e.teamId, next = e.progress > .92, resume = true)
             }
             val keyModifier = Modifier.memo("panorama:library", "history/${e.title.id}")
-            if (aperture) ApertureHistoryCard(e, counts[e.title.id], onClick = play, onLongClick = { nav.open(e.title) },
+            if (aperture) ApertureHistoryCard(e, counts[e.title.id], onClick = play, onLongClick = { continueMenu(e) },
                 modifier = keyModifier.onFocusChanged { if (it.isFocused) featured = e.title })
-            else PContinue(e, counts[e.title.id], onClick = play, onLongClick = { nav.open(e.title) }, modifier = keyModifier)
+            else PContinue(e, counts[e.title.id], onClick = play, onLongClick = { continueMenu(e) }, modifier = keyModifier)
         } else items(titles, key = { it.id }) { t ->
             val key = Modifier.memo("panorama:library", "title/${t.id}")
             if (aperture) AperturePoster(t, { nav.open(t) }, key, onFocus = { featured = t })

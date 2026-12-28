@@ -154,7 +154,7 @@ fun TitleScreen(nav: Nav, route: TitleRoute) {
             shown.map { n -> async { ru.qmods.anixq.tv.data.Franchise.title(n)?.let { n to it } } }.mapNotNull { it.await() }
         }
     }
-    val hasTv = Store.remoteChannel.isNotEmpty()
+    val hasTv = Remote.available
 
     var sourceGenres by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     LaunchedEffect(start.slug) {

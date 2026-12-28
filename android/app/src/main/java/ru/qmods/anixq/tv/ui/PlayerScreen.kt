@@ -1855,6 +1855,7 @@ private fun RoomOverlay(modifier: Modifier) {
 private fun RoomDialog(onClose: () -> Unit) {
     val id by ru.qmods.anixq.tv.data.Room.roomId.collectAsState()
     val people by ru.qmods.anixq.tv.data.Room.people.collectAsState()
+    val roomStatus by ru.qmods.anixq.tv.data.Room.status.collectAsState()
     LaunchedEffect(Unit) { if (ru.qmods.anixq.tv.data.Room.roomId.value == null) ru.qmods.anixq.tv.data.Room.create() }
     val glass = tvPlayerGlass()
     val body: @Composable () -> Unit = {
@@ -1862,6 +1863,7 @@ private fun RoomDialog(onClose: () -> Unit) {
         Column(style.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Смотреть вместе", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
+            roomStatus?.let { Text(it,fontSize=16.sp,color=C.muted) }
             id?.let { rid ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     QrCode(ru.qmods.anixq.tv.data.Room.link(rid), Modifier.size(210.dp))
@@ -1869,7 +1871,7 @@ private fun RoomDialog(onClose: () -> Unit) {
                         Text("Друзья сканируют код — откроется AnixQ на iPhone или страница в браузере. Пауза и перемотка общие.", fontSize = 15.sp)
                         Spacer(Modifier.height(12.dp))
                         Text("Код комнаты", fontSize = 13.sp, color = C.muted)
-                        Text(rid, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = C.pink, letterSpacing = 2.sp)
+                        Text(rid, fontSize = if(rid.length>10) 14.sp else 26.sp, fontWeight = FontWeight.Bold, color = C.pink, letterSpacing = 1.sp)
                         Spacer(Modifier.height(10.dp))
                         Text(if (people.isEmpty()) "Ждём участников…" else "В комнате: " + people.values.joinToString { it.first },
                             fontSize = 15.sp, color = if (people.isEmpty()) C.muted else Color(0xFF5BE08F))

@@ -1,4 +1,5 @@
 package ru.qmods.anixq.mobile.ui
+import ru.qmods.anixq.tv.data.Remote
 
 import ru.qmods.anixq.mobile.ui.cinema.CinemaControls
 import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
@@ -697,7 +698,7 @@ internal fun Controls(
                     Text("Серия ${m.episode?.number ?: ""}" + (m.player?.team?.name?.let { " · $it" } ?: ""), color = Dim, fontSize = 12.sp, maxLines = 1)
                 } else Spacer(Modifier.weight(1f))
                 if (land) BarIcon(Icons.Default.Groups, "Смотреть вместе", onRoom, if (roomActive) Pal.green else Color.White)
-                if (Store.remoteChannel.isNotEmpty()) BarIcon(Icons.Default.Tv, "Смотреть на ТВ", onTv)
+                if (Remote.available) BarIcon(Icons.Default.Tv, "Смотреть на ТВ", onTv)
                 if (Build.VERSION.SDK_INT >= 26) BarIcon(Icons.Default.PictureInPictureAlt, "Картинка в картинке", onPip)
                 if (land) BarIcon(Icons.Default.Lock, "Заблокировать экран", onLock)
                 BarIcon(Icons.Default.MoreHoriz, "Ещё", onMore, if (m.sleepLabel != null) Pal.pink else Color.White)

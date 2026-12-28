@@ -86,6 +86,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import ru.qmods.anixq.mobile.BuildConfig
 import ru.qmods.anixq.mobile.data.PairSender
+import ru.qmods.anixq.tv.data.AnixqId
 import ru.qmods.anixq.tv.data.Api
 import ru.qmods.anixq.tv.data.LibAuth
 import ru.qmods.anixq.tv.data.Remote
@@ -117,6 +118,12 @@ object PairFlow {
 
     fun run(text: String, scope: CoroutineScope) {
         if (busy) return
+        val uri=runCatching { Uri.parse(text) }.getOrNull()
+        if (uri?.scheme=="anixq" && uri.host in setOf("pair-id","id-pair")) {
+            val code=uri.lastPathSegment ?: return
+            IdPairFlow.inspect(code,scope); return
+        }
+        if(AnixqId.bound) { message="Для AnixQ ID используйте новый код подключения устройства"; return }
         val t = PairSender.parse(text) ?: run { message = "Это не QR-код AnixQ"; return }
         if (t.windows) { windowsApproval = t; return }
         start(t, scope)
@@ -151,6 +158,7 @@ object PairFlow {
 
 @Composable
 internal fun WindowsPairApproval() {
+    IdPairApproval()
     val scope = rememberCoroutineScope()
     if (PairFlow.windowsApproval == null) return
     androidx.compose.material3.AlertDialog(
@@ -208,6 +216,12 @@ fun SettingsScreen(nav: Nav) {
         } }, confirmButton = { androidx.compose.material3.TextButton(enabled = !authBusy, onClick = {
             auth { if (tokenLogin) ru.qmods.anixq.tv.data.sources.YummyAccount.usePersonalToken(personalToken) else ru.qmods.anixq.tv.data.sources.YummyAccount.login(authEmail, authPassword) }
         }) { Text(if (authBusy) "Подключаем аккаунт…" else "Войти") } }, dismissButton = { androidx.compose.material3.TextButton(onClick = { authJob?.cancel(); authOpen = false; authPassword = ""; personalToken = "" }) { Text("Отмена") } })
+    var idPairCode by remember { mutableStateOf("") }
+    var idPairDialog by remember { mutableStateOf(false) }
+    if (idPairDialog) androidx.compose.material3.AlertDialog(onDismissRequest={idPairDialog=false},
+        title={Text("Подключить устройство")},text={ androidx.compose.material3.OutlinedTextField(idPairCode,{idPairCode=it.take(32)},singleLine=true,label={Text("Код с ТВ или ПК")}) },
+        confirmButton={androidx.compose.material3.TextButton(onClick={idPairDialog=false;IdPairFlow.inspect(idPairCode,authScope);idPairCode=""}) {Text("Проверить код")}},
+        dismissButton={androidx.compose.material3.TextButton(onClick={idPairDialog=false}){Text("Отмена")}})
     var yummyConfig by remember { mutableStateOf(false) }
     var yummyToken by remember { mutableStateOf(Store.yummyApplicationToken.orEmpty()) }
     if (yummyConfig) androidx.compose.material3.AlertDialog(onDismissRequest = { yummyConfig = false },
@@ -221,6 +235,7 @@ fun SettingsScreen(nav: Nav) {
     val version by Store.version.collectAsState()
     val status by Sync.status.collectAsState()
     val online by Remote.online.collectAsState()
+    val linkedProviders by AnixqId.providers.collectAsState()
     val update by Updater.state.collectAsState()
     val liquid = Looks.interfaceMode == Looks.Interface.CINEMA
     var section by androidx.compose.runtime.saveable.rememberSaveable {
@@ -242,13 +257,35 @@ fun SettingsScreen(nav: Nav) {
             authMessage?.let { Text(it, color = Pal.muted, modifier = Modifier.padding(16.dp)) }
         }
 
-        if (shows(PrefSection.DEVICES)) Group("Синхронизация", if (Sync.isOn) null else "Прогресс, закладки и озвучки — общие для телефона, телевизора и iPhone. Хранятся в вашем приватном GitHub Gist.") {
+        if (shows(PrefSection.DEVICES) && (AnixqId.configured || AnixqId.bound)) Group("AnixQ ID",
+            "Личный аккаунт: история, закладки и пульт. Доступы к внешним сервисам настраиваются отдельно.") {
+            if(AnixqId.active) {
+                GroupRow(AnixqId.session?.username ?: "", status, Icons.Default.AccountCircle, Pal.purple)
+                GroupRow("Синхронизировать сейчас",icon=Icons.Default.Refresh,iconColor=Pal.green){Sync.syncNow()}
+                linkedProviders.forEach { provider ->
+                    val name=when(provider.provider) { "yummy"->"YummyAnime"; "shikimori"->"Shikimori"; else->"AnimeLib" }
+                    GroupRow(name,when {
+                        provider.localConnected -> "Подключено на этом устройстве"
+                        provider.reauthRequired -> "Войдите в сервис на этом устройстве (ниже)"
+                        else -> "Не подключено"
+                    },Icons.Default.AccountCircle,Pal.muted)
+                }
+                GroupRow("Подключить по коду", "Введите код с ТВ или ПК", Icons.Default.QrCodeScanner, Pal.blue){idPairDialog=true}
+                GroupRow("Выйти из AnixQ ID","Локальная история сохранится",Icons.AutoMirrored.Filled.Logout,Pal.red) {
+                    auth { AnixqId.logout() }
+                }
+                authMessage?.let { Text(it,color=Pal.muted,modifier=Modifier.padding(14.dp)) }
+            } else GroupRow(if(AnixqId.bound) "Войти в AnixQ ID снова" else "Войти или создать аккаунт",
+                "Перенести текущую медиатеку",Icons.Default.CloudSync,Pal.blue,chevron=true){nav.push(SyncRoute)}
+        }
+        if(shows(PrefSection.DEVICES)) IdPairFlow.error?.let { Text(it,color=Pal.muted,modifier=Modifier.padding(12.dp)) }
+        if (shows(PrefSection.DEVICES) && !AnixqId.bound) Group("Синхронизация", if (Sync.isOn) null else "Прогресс, закладки и озвучки — общие для телефона, телевизора и iPhone. Хранятся в вашем приватном GitHub Gist.") {
             if (Sync.isOn) {
                 GroupRow("GitHub · ${Store.githubLogin ?: "подключено"}", status, Icons.Default.CloudSync, Pal.blue)
                 GroupRow("Синхронизировать сейчас", icon = Icons.Default.Refresh, iconColor = Pal.green) { Sync.syncNow() }
                 GroupRow("Выйти из GitHub", icon = Icons.AutoMirrored.Filled.Logout, iconColor = Pal.red, titleColor = Pal.red, divider = false) { Sync.signOut(); Remote.stop() }
             } else {
-                GroupRow("Войти через GitHub", "Тот же аккаунт, что на ТВ и iPhone", Icons.Default.CloudSync, Pal.blue, chevron = true) { nav.push(SyncRoute) }
+                if (!AnixqId.configured) GroupRow("Войти через GitHub", "Тот же аккаунт, что на ТВ и iPhone", Icons.Default.CloudSync, Pal.blue, chevron = true) { nav.push(SyncRoute) }
                 GroupRow("Взять вход с телевизора", "Отсканируйте QR на ТВ: Настройки → «Связать с телефоном»", Icons.Default.QrCodeScanner, Pal.purple, divider = false) {
                     PairFlow.scan(context, scope)
                 }
@@ -257,12 +294,12 @@ fun SettingsScreen(nav: Nav) {
         if (shows(PrefSection.DEVICES)) PairFlow.message?.let { Text(it, color = Pal.gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) }
 
         if (shows(PrefSection.APPEARANCE)) PersonalSettings(nav)
-        if (shows(PrefSection.DEVICES)) Group("Телевизор и компьютер", "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
-            GroupRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
-                Icons.Default.SettingsRemote, Pal.pink, chevron = Store.remoteChannel.isNotEmpty()) { if (Store.remoteChannel.isNotEmpty()) nav.push(RemoteRoute) }
+        if (shows(PrefSection.DEVICES)) Group("Телевизор и компьютер", if(AnixqId.bound) "Войдите на ТВ или ПК в тот же AnixQ ID либо подтвердите новый код." else "На ТВ: Настройки → «Связать с телефоном» и отсканируйте QR. Телефон передаст свои входы или попросит вход с ТВ.") {
+            GroupRow("Пульт ТВ", when { !Remote.available -> "Появится после синхронизации"; online -> "На связи"; else -> "Подключаемся…" },
+                Icons.Default.SettingsRemote, Pal.pink, chevron = Remote.available) { if (Remote.available) nav.push(RemoteRoute) }
             GroupRow("Подключить ТВ или ПК по QR", icon = Icons.Default.Tv, iconColor = Pal.indigo,
                 trailing = { if (PairFlow.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Pal.pink, strokeWidth = 2.dp) }) { PairFlow.scan(context, scope) }
-            GroupRow("Пульт Windows", "На ПК включите пульт через интернет и отсканируйте QR",
+            if (!AnixqId.bound) GroupRow("Пульт Windows", "На ПК включите пульт через интернет и отсканируйте QR",
                 Icons.Default.SettingsRemote, Pal.blue) { scanWindowsRemote(context) }
             NearTvRows()
         }
@@ -409,6 +446,7 @@ fun openInBrowser(context: Context, url: String) {
 /** GitHub sign-in by code (device flow): same account as on the TV and iPhone → one library everywhere. */
 @Composable
 fun SyncLoginScreen(nav: Nav) {
+    if(AnixqId.configured || AnixqId.bound) { AccountIdLoginScreen(nav); return }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val login by Sync.deviceLogin.collectAsState()

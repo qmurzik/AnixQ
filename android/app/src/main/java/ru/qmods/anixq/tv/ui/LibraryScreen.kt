@@ -34,6 +34,7 @@ import ru.qmods.anixq.tv.data.Store
 
 @Composable
 fun LibraryScreen(nav: Nav) {
+    val continueMenu = rememberContinueMenu(nav)
     val version by Store.version.collectAsState()
     var section by rememberSaveable { mutableStateOf(-1) } // -1 = history
     val history = remember(version) { tvContinueEntries() }
@@ -73,7 +74,7 @@ fun LibraryScreen(nav: Nav) {
         }
         if (section < 0) {
             items(history, key = { "h" + it.title.id }) { e ->
-                ContinueCard(e, counts[e.title.id], onClick = { nav.play(e.title, e.episodeId, e.teamId, next = e.progress > 0.92, resume = true) }, onLongClick = { nav.open(e.title) },
+                ContinueCard(e, counts[e.title.id], onClick = { nav.play(e.title, e.episodeId, e.teamId, next = e.progress > 0.92, resume = true) }, onLongClick = { continueMenu(e) },
                     modifier = Modifier.memo("library", "h${e.title.id}"))
             }
         } else {

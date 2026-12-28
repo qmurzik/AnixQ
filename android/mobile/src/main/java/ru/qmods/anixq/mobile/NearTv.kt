@@ -37,7 +37,7 @@ object NearTv {
     /** Start or stop the background watch to match the setting (and the current pairing). */
     fun sync(context: Context) {
         val ctx = context.applicationContext
-        val on = Store.nearbyTv && Store.remoteChannel.isNotEmpty()
+        val on = Store.nearbyTv && Remote.available
         if (on) Nearby.startScan(ctx, scanIntent(ctx)) else Nearby.stopScan(ctx, scanIntent(ctx))
         // Re-armed every 15 minutes: Android slows a scan down after 30 minutes and drops it after updates.
         val wm = androidx.work.WorkManager.getInstance(ctx)
@@ -98,7 +98,7 @@ object NearTv {
     // MARK: calls
 
     fun callState(context: Context, state: String?) {
-        if (!Store.callPause || Store.remoteChannel.isEmpty()) return
+        if (!Store.callPause || !Remote.available) return
         Remote.isTv = false
         Remote.start(context.applicationContext)
         when (state) {

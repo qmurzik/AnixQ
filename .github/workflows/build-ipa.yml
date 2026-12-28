@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main" ]
     # Documentation, Android and CI-only changes do not produce an iOS app release.
-    paths-ignore: [ "site/**", "scripts/build_site.py", ".github/workflows/pages.yml", ".github/workflows/preview.yml", "README.md", "docs/**", "android/**", ".github/workflows/android-*.yml", ".github/workflows/build-ipa.yml" ]
+    paths-ignore: [ "site/**", "scripts/build_site.py", ".github/workflows/pages.yml", ".github/workflows/preview.yml", "README.md", "docs/**", "android/**", "server/**", ".github/workflows/android-*.yml", ".github/workflows/build-ipa.yml" ]
     tags: [ "v*" ]
   workflow_dispatch:
 

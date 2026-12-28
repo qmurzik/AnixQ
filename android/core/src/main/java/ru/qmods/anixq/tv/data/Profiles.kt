@@ -59,6 +59,7 @@ object Profiles {
         prefs.edit().putString("current", p.id).apply()
         current.value = p
         Sync.stopLoop()
+        Room.leave(silently=true)
         Store.init(ctx, prefsName(p))
         Remote.restart()
         Sync.start()

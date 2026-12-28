@@ -86,8 +86,8 @@ fun LibraryScreen(nav: Nav) {
             Tile("Синхронизация", if (Sync.isOn) syncStatus else "Телефон ↔ ТВ ↔ iPhone", Icons.Default.CloudSync, listOf(Pal.blue, Pal.teal), Modifier.weight(1f)) {
                 nav.push(if (Sync.isOn) SettingsRoute else SyncRoute)
             }
-            Tile("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Нужна синхронизация"; online -> "На связи"; else -> "Подключаемся…" },
-                Icons.Default.SettingsRemote, listOf(Pal.pink, Pal.purple), Modifier.weight(1f)) { nav.push(if (Store.remoteChannel.isEmpty()) SyncRoute else RemoteRoute) }
+            Tile("Пульт ТВ", when { !Remote.available -> "Нужна синхронизация"; online -> "На связи"; else -> "Подключаемся…" },
+                Icons.Default.SettingsRemote, listOf(Pal.pink, Pal.purple), Modifier.weight(1f)) { nav.push(if (!Remote.available) SyncRoute else RemoteRoute) }
         }
         Row(Modifier.padding(horizontal = 16.dp).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("Статистика", "$eps ${plural(eps, "серия", "серии", "серий")} · $hours ч", Icons.Default.BarChart, listOf(Pal.orange, Pal.gold), Modifier.weight(1f)) { nav.push(StatsRoute) }

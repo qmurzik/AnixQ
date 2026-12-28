@@ -1,4 +1,5 @@
 package ru.qmods.anixq.tv.ui
+import ru.qmods.anixq.tv.data.Remote
 
 import ru.qmods.anixq.tv.data.playbackSourceLabel
 import androidx.compose.animation.core.animateFloatAsState
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Text
 import ru.qmods.anixq.tv.BuildConfig
+import ru.qmods.anixq.tv.data.AnixqId
 import ru.qmods.anixq.tv.data.Pairing
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Sync
@@ -82,6 +84,7 @@ fun SettingsScreen(nav: Nav) {
     val version by Store.version.collectAsState()
     val status by Sync.status.collectAsState()
     val last by Sync.lastSync.collectAsState()
+    val linkedProviders by AnixqId.providers.collectAsState()
     val device by Sync.deviceLogin.collectAsState()
     var pairing by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -120,7 +123,23 @@ fun SettingsScreen(nav: Nav) {
             }
         }
 
-        item {
+        if (AnixqId.configured || AnixqId.bound) item {
+            Section("AnixQ ID") {
+                Text(if(AnixqId.active) "${AnixqId.session?.username} · $status" else "Единый аккаунт для ваших устройств. История этого профиля объединится с облаком; старые данные не удаляются.",fontSize=18.sp,color=C.muted)
+                Spacer(Modifier.height(12.dp))
+                linkedProviders.forEach { provider ->
+                    val name=when(provider.provider) { "yummy"->"YummyAnime"; "shikimori"->"Shikimori"; else->"AnimeLib" }
+                    Text("$name · "+when { provider.localConnected->"подключено";provider.reauthRequired->"войдите на ТВ";else->"не подключено" },fontSize=16.sp,color=C.muted)
+                }
+                SettingsActions {
+                    if(AnixqId.active) {
+                        PillButton("Синхронизировать",Icons.Rounded.Sync){Sync.syncNow()}
+                        PillButton("Выйти из AnixQ ID"){dialog="idSignout"}
+                    } else PillButton("Подключить AnixQ ID",Icons.Rounded.PhoneIphone,primary=true){dialog="idPair"}
+                }
+            }
+        }
+        if(!AnixqId.bound) item {
             Section("Синхронизация между устройствами") {
                 Text(
                     if (Store.githubToken != null) "Подключено${Store.githubLogin?.let { " · GitHub $it" } ?: ""} · $status" +
@@ -132,13 +151,13 @@ fun SettingsScreen(nav: Nav) {
                 SettingsActions {
                     PillButton("Связать с телефоном (AnixQ)", Icons.Rounded.PhoneIphone, primary = Store.githubToken == null && Store.libToken != null,
                         modifier = Modifier.memo("settings", "pair")) { pairing = true }
-                    if (Store.githubToken == null) PillButton("Войти через GitHub на ТВ") { Sync.signInOnTv(); dialog = "device" }
-                    else {
+                    if (Store.githubToken == null && !AnixqId.configured) PillButton("Войти через GitHub на ТВ") { Sync.signInOnTv(); dialog = "device" }
+                    else if(Store.githubToken!=null) {
                         PillButton("Синхронизировать", Icons.Rounded.Sync) { Sync.syncNow() }
                         PillButton("Выйти") { dialog = "signout" }
                     }
                 }
-                if (Store.remoteChannel.isNotEmpty()) BeaconRow()
+                if (Remote.available) BeaconRow()
             }
         }
 
@@ -201,7 +220,7 @@ fun SettingsScreen(nav: Nav) {
             Section("Пульт с телефона") {
                 val online by ru.qmods.anixq.tv.data.Remote.online.collectAsState()
                 Text(when {
-                    Store.githubToken == null -> "Включите синхронизацию выше — и телефон сможет включать серии на этом ТВ и управлять ими из любого места."
+                    !Sync.isOn -> "Включите синхронизацию выше — и телефон сможет включать серии на этом ТВ и управлять ими из любого места."
                     online -> "Готово: на телефоне откройте серию → «На ТВ» — она включится здесь."
                     else -> "Подключаемся… (нужна синхронизация и интернет)"
                 }, fontSize = 18.sp, color = if (online) Color(0xFF5BE08F) else C.muted)
@@ -226,7 +245,7 @@ fun SettingsScreen(nav: Nav) {
                     "↑" to "панель управления",
                     "↓" to "список серий",
                     "Назад" to "скрыть панель, потом выйти",
-                    "Долгое OK на «Продолжить»" to "страница тайтла",
+                    "Долгое OK на «Продолжить»" to "меню: открыть или убрать тайтл",
                 ).forEachIndexed { index, (k, v) ->
                     Row(Modifier.fillMaxWidth().testTag("tv-settings-help-$index")
                         .settingsInfoFocus().padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -248,6 +267,11 @@ fun SettingsScreen(nav: Nav) {
         ApertureSystemBackdrop(Modifier.fillMaxSize()) { page() }
     } else page()
 
+    if(dialog=="idPair") AccountIdDialog(onClose={dialog=null})
+    if(dialog=="idSignout") ChoiceDialog("Выйти из AnixQ ID? Локальная история сохранится.",listOf(Choice("Выйти"),Choice("Отмена")),{dialog=null}) {
+        if(it==0) auth { AnixqId.logout() }
+        dialog=null
+    }
     if (glass && dialog == "playerConstructor") PlayerConstructorDialog(onClose = { dialog = null })
     if (pairing) PairDialog { pairing = false }
     if (dialog == "defaultCatalog") ChoiceDialog("Каталог по умолчанию",

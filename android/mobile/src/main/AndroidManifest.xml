@@ -58,6 +58,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="anixq" android:host="pair" />
+                <data android:scheme="anixq" android:host="pair-id" />
+                <data android:scheme="anixq" android:host="id-pair" />
             </intent-filter>
             <!-- Title links from the site / shared lists. -->
             <intent-filter>

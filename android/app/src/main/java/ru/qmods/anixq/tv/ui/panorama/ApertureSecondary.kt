@@ -163,7 +163,7 @@ internal fun ApertureHistoryCard(
         finished -> "Следующая серия"
         else -> "Серия ${entry.ep} · ${fmt(entry.pos)} / ${fmt(entry.dur)}"
     }
-    PSurface(onClick, modifier.fillMaxWidth(), onLongClick = onLongClick, radius = 14.dp, artCard = true) {
+    PSurface(onClick, modifier.fillMaxWidth(), onLongClick = continueNavigationLongClick(onLongClick), radius = 14.dp, artCard = true) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(P.panel)) {
             Cover(entry.title.poster, Modifier.fillMaxSize())
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color.Black.copy(alpha = .16f), 1f to Color.Black.copy(alpha = .92f))))

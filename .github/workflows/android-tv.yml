@@ -2,7 +2,7 @@ name: Android TV
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix-native-video-recovery-20261228" ]
     paths: [ "android/**", ".github/workflows/android-tv.yml" ]
   # Keeps the cached signing key alive (caches expire after 7 days without use).
   schedule:
@@ -174,7 +174,7 @@ jobs:
         if: steps.targets.outputs.phone == 'true'
         with: { name: android-apk, path: AnixQ.apk }
       - name: Publish TV release
-        if: github.event_name == 'push' && steps.targets.outputs.tv == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.targets.outputs.tv == 'true'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=${{ steps.v.outputs.version }}
@@ -188,7 +188,7 @@ jobs:
             "${{ github.run_number }}" "$V" "$NOTES"
           gh release upload tv AnixQ-TV.apk tv-version.json --clobber
       - name: Publish Android release
-        if: github.event_name == 'push' && steps.targets.outputs.phone == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.targets.outputs.phone == 'true'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=${{ steps.v.outputs.version }}

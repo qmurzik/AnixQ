@@ -1,35 +1,81 @@
-# AnixQ
+<p align="center">
+  <img src="./anixq-banner.jpg" alt="AnixQ — Anime · Any Screen" width="100%">
+</p>
 
-Нативный iOS-клиент для просмотра аниме: каталог и плеер AnimeLib, расписание и синхронизация с Shikimori.
+<p align="center">
+  <strong>Одно аниме-приложение для телефона, телевизора и компьютера.</strong><br>
+  Каталог, удобный плеер, расписание и синхронизация прогресса.
+</p>
+<p align="center">
+  <a href="https://qmurzik.github.io/AnixQ/"><strong>Официальный сайт</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/qmurzik/AnixQ/releases"><strong>Релизы</strong></a>
+  &nbsp; · &nbsp; <a href="https://t.me/qmurzik_modding"><strong>Telegram</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/qmurzik/AnixQ/issues"><strong>Обратная связь</strong></a>
+</p>
 
-**Сайт:** https://qmurzik.github.io/AnixQ/
+## ✦ Скачать AnixQ
 
-## Возможности
+| Платформа | Установка |
+| :-- | :-- |
+| **Android** | [AnixQ.apk](https://github.com/qmurzik/AnixQ/releases/download/android-v1.0.138/AnixQ.apk) · [Все версии](https://github.com/qmurzik/AnixQ/releases) |
+| **Android TV / Google TV** | [AnixQ-TV.apk](https://github.com/qmurzik/AnixQ/releases/download/tv-v1.0.144/AnixQ-TV.apk) · [Установка через Downloader](https://qmurzik.github.io/AnixQ/tv/) |
+| **iPhone / iPad (iOS 16.1+)** | [AnixQ.ipa](https://github.com/qmurzik/AnixQ/releases/download/v1.0.96/AnixQ.ipa) · GBox / AltStore / SideStore |
+| **Windows x64** | [AnixQ Windows (ZIP)](https://github.com/qmurzik/AnixQ/releases/download/windows-qt-v1.1.12/AnixQ-Qt-Windows-x64.zip) |
 
-- Каталог с фильтрами, поиск, расписание выхода серий
-- Плеер без рекламы: жесты, пропуск опенинга, автопереход к следующей серии, субтитры, картинка в картинке, AirPlay
-- Загрузка серий для просмотра офлайн, автозагрузка новых серий по Wi-Fi
-- Синхронизация закладок и прогресса с AnimeLib и Shikimori
-- Поиск аниме по скриншоту (в том числе из TikTok / Shorts) — по персонажам
-- Виджеты, Live Activity, команды Siri, уведомления о новых сериях в вашей озвучке
+<sub>Ссылки на проверенные опубликованные сборки на 28.12.2026. Новые версии появляются в разделе <a href="https://github.com/qmurzik/AnixQ/releases">Releases</a>.</sub>
 
-## Установка
+## ✦ Что умеет AnixQ
 
-Через **GBox**: добавьте источник
+- **Каталог и медиатека:** поиск, фильтры, расписание выхода, закладки и продолжение просмотра.
+- **Плеер:** выбор озвучки и источника, жесты, субтитры, пропуск опенинга, автопереход к следующей серии.
+- **Оформление:** варианты Liquid Glass, адаптация управления к телефону и ТВ, настройки интерфейса.
+- **Синхронизация:** прогресс и закладки AnimeLib и Shikimori.
+- **Офлайн:** загрузка серий, автоматическая загрузка новых серий по Wi-Fi на поддерживаемых платформах.
+- **iOS:** поиск тайтла по кадру, PiP, AirPlay, виджеты, Live Activity, команды Siri и уведомления о сериях.
+
+Набор возможностей и источников может зависеть от платформы, версии и доступности сервиса.
+
+## ✦ Установка
+
+<details>
+<summary><strong>Android и Android TV</strong></summary>
+
+Скачайте соответствующий APK и откройте файл на устройстве. На телевизоре можно использовать Downloader с адресом:
+
+```
+qmurzik.github.io/AnixQ/tv.apk
+```
+
+</details>
+
+<details>
+<summary><strong>iPhone и iPad</strong></summary>
+
+Добавьте источник в GBox:
 
 ```
 https://raw.githubusercontent.com/qmurzik/AnixQ/gbox-source/gbox.json
 ```
 
-Или скачайте IPA из [последнего релиза](https://github.com/qmurzik/AnixQ/releases/latest) и установите любым удобным способом (AltStore, SideStore, Sideloadly, TrollStore).
+Или скачайте IPA из релизов и установите через подходящий для вашего устройства инструмент (AltStore, SideStore, Sideloadly, TrollStore). Требуется iOS 16.1 или новее.
 
-Требуется iOS 16.1 или новее.
+</details>
 
-## Сборка
+<details>
+<summary><strong>Windows</strong></summary>
 
-Каждый push в `main` собирается в GitHub Actions: выходит релиз `v1.0.N` с `AnixQ.ipa`, источник GBox обновляется автоматически.
+Распакуйте архив Windows x64 в отдельную папку и запустите приложение. Для обновления используйте соответствующий релиз Windows.
 
-Локально (macOS):
+</details>
+
+## ✦ Разработка
+
+<details>
+<summary><strong>Сборка iOS и структура репозитория</strong></summary>
+
+Сборки iOS выпускаются через GitHub Actions, источник GBox обновляется автоматически.
+
+Локально на macOS:
 
 ```bash
 brew install xcodegen
@@ -37,18 +83,28 @@ xcodegen generate
 open AnixQ.xcodeproj
 ```
 
-## Структура
-
 ```
 AnixQ/          приложение (SwiftUI)
 AnixQWidget/    виджеты и Live Activity
-AnixQShare/     расширение «Что за аниме?» для меню «Поделиться»
+AnixQShare/     расширение «Что за аниме?»
 Shared/         общий код приложения и расширений
+android/        Android и Android TV
 site/           сайт на GitHub Pages
 scripts/        генерация источника GBox
+docs/           документация
 ```
 
-AnixQ не хранит и не распространяет видео — он показывает содержимое сторонних сервисов.
+</details>
+
+## ✦ Обратная связь и поддержка
+
+Если нашли ошибку, создайте [Issue](https://github.com/qmurzik/AnixQ/issues/new) и укажите платформу, версию приложения, шаги воспроизведения и скриншот или лог (без приватных данных).
+
+[Telegram-канал qmurzik_modding](https://t.me/qmurzik_modding) · [Добровольно поддержать разработку](https://spasibomir.ru/pay/19038)
+
+## Лицензии и источники
+
+AnixQ не хранит и не распространяет видео. Приложение показывает содержимое сторонних сервисов; доступность определяется соответствующими сервисами.
 
 ### YummyAnime (Android / Android TV)
 
@@ -73,3 +129,9 @@ No third-party application or user tokens are bundled.
 
 See [Android integration and verification](docs/yummyanime-android.md) for behavior,
 source limitations and reproducible checks.
+
+
+---
+
+<p align="center"><sub>Made by qmurzik · AnixQ</sub></p>
+

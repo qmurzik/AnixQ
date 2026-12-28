@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import ru.qmods.anixq.tv.BuildConfig
+import ru.qmods.anixq.tv.data.TvUpdateTrack
 import ru.qmods.anixq.tv.data.UpdateState
 import ru.qmods.anixq.tv.data.Updater
 
@@ -48,7 +49,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                     is UpdateState.Downloading -> UpdateProgress("Скачиваем ${r.name}…", s.progress)
                     is UpdateState.Installing -> Text("Устанавливаем ${r.name}…", fontSize = 19.sp)
                     else -> {
-                        PillButton("Обновить до ${r.name}", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
+                        PillButton("Обновить до ${r.name}${if (r.isBeta) " · Бета" else ""}", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
                         if (s is UpdateState.Failed) Text(s.message, fontSize = 17.sp, color = Color(0xFFFFBCA9), modifier = Modifier.weight(1f))
                         else if (r.notes.isNotBlank()) Text(r.notes, fontSize = 17.sp, color = ApertureMuted,
                             maxLines = 1, modifier = Modifier.weight(1f))
@@ -63,7 +64,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
             is UpdateState.Downloading -> UpdateProgress("Скачиваем ${r.name}…", s.progress)
             is UpdateState.Installing -> Text("Устанавливаем ${r.name}…", fontSize = 19.sp)
             else -> {
-                PillButton("Обновить до ${r.name}", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
+                PillButton("Обновить до ${r.name}${if (r.isBeta) " · Бета" else ""}", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
                 if (s is UpdateState.Failed) Text(s.message, fontSize = 17.sp, color = C.pink, modifier = Modifier.width(560.dp))
                 else if (r.notes.isNotBlank()) Text(r.notes, fontSize = 17.sp, color = C.muted, maxLines = 1, modifier = Modifier.width(560.dp))
             }
@@ -77,21 +78,40 @@ fun UpdateSection() {
     val state by Updater.state.collectAsState()
     val context = LocalContext.current
     val glass = apertureSystemActive()
+    val track by Updater.tvTrack.collectAsState()
+    val changingAllowed = state !is UpdateState.Downloading && state !is UpdateState.Installing
+    val muted = if (glass) ApertureMuted else C.muted
     Column {
         Text("Установлена версия ${BuildConfig.VERSION_NAME}", fontSize = 18.sp, color = if (glass) ApertureMuted else C.muted)
+        Spacer(Modifier.height(12.dp))
+        Text("Канал обновлений", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        if (changingAllowed) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                PillButton(if (track == TvUpdateTrack.STABLE) "✓ Стабильный" else "Стабильный", primary = track == TvUpdateTrack.STABLE) {
+                    Updater.selectTvTrack(context, TvUpdateTrack.STABLE)
+                }
+                PillButton(if (track == TvUpdateTrack.BETA) "✓ Бета" else "Бета", primary = track == TvUpdateTrack.BETA) {
+                    Updater.selectTvTrack(context, TvUpdateTrack.BETA)
+                }
+            }
+        } else Text(if (track == TvUpdateTrack.BETA) "Бета" else "Стабильный", color = muted)
+        Text(if (track == TvUpdateTrack.BETA) "Тестовые версии могут содержать ошибки. Если стабильная версия новее, она тоже будет доступна."
+            else "Только стабильные релизы. После беты дождитесь стабильной версии с большим номером — Android не устанавливает старый APK поверх нового.",
+            fontSize = 16.sp, color = muted, modifier = Modifier.padding(vertical = 8.dp))
         Spacer(Modifier.height(12.dp))
         when (val s = state) {
             is UpdateState.Downloading -> UpdateProgress("Скачиваем ${s.release.name}…", s.progress)
             is UpdateState.Installing -> Text("Открываем установщик…", fontSize = 19.sp)
             is UpdateState.Available -> Column {
-                Text("Доступна версия ${s.release.name}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Доступна версия ${s.release.name}${if (s.release.isBeta) " · Бета" else " · Стабильная"}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (s.release.notes.isNotBlank()) Text(s.release.notes, fontSize = 17.sp, color = C.muted, modifier = Modifier.padding(vertical = 6.dp))
                 PillButton("Установить", Icons.Rounded.SystemUpdate, primary = true) { Updater.install(context) }
             }
             else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 PillButton(if (s is UpdateState.Checking) "Проверяем…" else "Проверить обновления") { Updater.check() }
                 when (s) {
-                    UpdateState.UpToDate -> Text("У вас последняя версия", fontSize = 18.sp, color = Color(0xFF5BE08F))
+                    UpdateState.UpToDate -> Text("Нет более новых версий в выбранном канале", fontSize = 18.sp, color = Color(0xFF5BE08F))
                     is UpdateState.Failed -> Column {
                         Text(s.message, fontSize = 17.sp, color = C.pink, modifier = Modifier.width(620.dp))
                         if (s.release != null) PillButton("Повторить") { Updater.install(context) }

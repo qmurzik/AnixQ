@@ -46,7 +46,8 @@ object Sync {
     /** Device-flow sign-in on the TV itself: code + URL to show. */
     val deviceLogin = MutableStateFlow<Pair<String, String>?>(null)
 
-    val isOn get() = Store.githubToken != null && Store.gistId != null
+    val isOn get() = AnixqId.active || legacyOn
+    private val legacyOn get() = !AnixqId.bound && Store.githubToken != null && Store.gistId != null
 
     fun start() {
         if (!isOn) { status.value = "Выключено"; return }
@@ -54,7 +55,7 @@ object Sync {
         loop = scope.launch {
             while (isActive) {
                 sync()
-                delay(120_000)   // live channel carries the real-time part
+                delay(if (AnixqId.active) 30_000 else 120_000)   // live channel carries the real-time part
             }
         }
     }
@@ -69,8 +70,8 @@ object Sync {
         if (pushJob?.isActive == true) return
         // Real-time progress goes over the live channel (Remote); the gist is only durable storage:
         // write it at most every 10 minutes (and at once when leaving the app / the player).
-        val wait = maxOf(10_000L, 600_000L - (System.currentTimeMillis() - lastPushAt), backoffUntil - System.currentTimeMillis())
-        pushJob = scope.launch { delay(wait); sync() }
+        val wait = if (AnixqId.active) 350L else maxOf(10_000L, 600_000L - (System.currentTimeMillis() - lastPushAt), backoffUntil - System.currentTimeMillis())
+        pushJob = scope.launch { delay(wait); sync(); pushJob = null; if (AnixqId.active && Store.dirty && status.value.endsWith("синхронизировано")) changed() }
     }
 
     private var lastPushAt = 0L
@@ -82,19 +83,19 @@ object Sync {
     fun syncNow() { scope.launch { sync() } }
 
     /** Profile switch: stop syncing the old profile's gist. */
-    fun stopLoop() { loop?.cancel(); loop = null; pushJob?.cancel(); etag = null; lastHash = ""; status.value = "Выключено" }
+    fun stopLoop() { loop?.cancel(); loop = null; pushJob?.cancel(); pushJob = null; etag = null; lastHash = ""; lastPull = 0L; backoffUntil = 0L; status.value = "Выключено" }
 
     /** Push right away (leaving the player, app going to background). */
     fun flush() {
         // At most one extra gist write a minute (the live channel already carries the exact position).
-        if (!isOn || System.currentTimeMillis() - lastPushAt < 60_000) return
+        if (!isOn || (!AnixqId.active && System.currentTimeMillis() - lastPushAt < 60_000)) return
         pushJob?.cancel(); scope.launch { sync() }
     }
 
     /** Make sure we have the other devices' latest position before starting playback (≤ 3 s wait). */
     suspend fun pullFresh() {
         if (!isOn || System.currentTimeMillis() - lastPull < 4_000) return
-        if (Remote.online.value && System.currentTimeMillis() - lastPull < 300_000) return   // live channel is up to date
+        if (Remote.online.value && System.currentTimeMillis() - lastPull < (if (AnixqId.active) 10_000 else 300_000)) return   // live channel is up to date
         kotlinx.coroutines.withTimeoutOrNull(3_000) { sync() }
     }
 
@@ -108,6 +109,7 @@ object Sync {
     private var loginJob: Job? = null
 
     fun signInOnTv() {
+        if (AnixqId.bound) return
         if (loginJob?.isActive == true) return
         loginJob = scope.launch {
             try {
@@ -145,6 +147,7 @@ object Sync {
     }
 
     suspend fun finishLogin(token: String, gist: String?) {
+        if (AnixqId.bound) return
         Store.setGithub(token, gist)
         try {
             val me = api("GET", "/user") as? JSONObject
@@ -158,6 +161,7 @@ object Sync {
     }
 
     fun signOut() {
+        if (AnixqId.active) { scope.launch { runCatching { AnixqId.logout() }.onFailure { status.value = "Не удалось отключить аккаунт" } }; return }
         loop?.cancel(); loop = null
         Store.setGithub(null, null, null)
         lastHash = ""
@@ -179,7 +183,48 @@ object Sync {
 
     // MARK: Pull → merge → push
 
-    suspend fun sync() = lock.withLock {
+    /** The user explicitly opted in to migrating this local profile. Fetch old data first; do not discard it. */
+    internal suspend fun activateAccount(candidate: AnixqId.Session, profile: String) {
+        check(AnixqId.profile() == profile && !AnixqId.active) { "Профиль изменился" }
+        if (legacyOn) {
+            val started=System.currentTimeMillis()
+            sync()
+            check(status.value == "Синхронизировано" && lastPull >= started) { "Не удалось получить старую историю GitHub. Повторите позже." }
+        }
+        withContext(Dispatchers.Main) { stopLoop() }
+        try {
+            lock.withLock {
+                AnixqId.migrate(candidate,profile)
+                lastSync.value=System.currentTimeMillis(); lastPull=lastSync.value
+                status.value="AnixQ ID · синхронизировано"
+            }
+        } finally {
+            withContext(Dispatchers.Main) { Remote.restart(); start(); if (AnixqId.active) { syncNow(); Remote.ensureConnected() } }
+        }
+    }
+
+    suspend fun sync(): Unit = lock.withLock {
+        val account=AnixqId.session
+        if (account != null) {
+            val profile=AnixqId.profile()
+            try {
+                AnixqId.sync(account,profile)
+                if (AnixqId.same(account,profile)) {
+                    lastSync.value=System.currentTimeMillis(); lastPull=lastSync.value
+                    status.value="AnixQ ID · синхронизировано"
+                    AnixqId.refreshProviders()
+                }
+            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+            catch(e: Exception) {
+                if (!AnixqId.same(account,profile)) return@withLock
+                if(e is AnixqId.Failure && e.status==401) {
+                    withContext(Dispatchers.Main) { AnixqId.expired(account); Remote.restart() }
+                    status.value="Войдите в AnixQ ID заново"
+                } else status.value="AnixQ ID · офлайн"
+            }
+            return@withLock
+        }
+        if (!legacyOn) return@withLock
         val gist = Store.gistId ?: return@withLock
         if (System.currentTimeMillis() < backoffUntil) return@withLock
         try {
@@ -281,6 +326,7 @@ object Sync {
 
     /** Adds text to a separate file of the sync gist (crash reports); true when written. */
     suspend fun appendFile(name: String, text: String): Boolean {
+        if (AnixqId.bound) return false // do not send a migrated user's crash reports to the old transport
         val gist = Store.gistId ?: return false
         return runCatching {
             val g = api("GET", "/gists/$gist") as? JSONObject

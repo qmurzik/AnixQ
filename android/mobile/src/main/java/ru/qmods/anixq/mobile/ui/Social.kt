@@ -79,12 +79,14 @@ fun RoomPanel(onClose: () -> Unit) {
     val id by Room.roomId.collectAsState()
     val people by Room.people.collectAsState()
     val chat by Room.chat.collectAsState()
+    val roomStatus by Room.status.collectAsState()
     var text by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)).clickable(onClick = onClose)) {
         Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(340.dp).background(Pal.bg.copy(alpha = 0.95f))
             .safeDrawingPadding().clickable(enabled = false) {}.padding(16.dp)) {
             Text("Смотреть вместе", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             val rid = id
+            roomStatus?.let { Text(it,color=Pal.muted,fontSize=14.sp,modifier=Modifier.padding(top=8.dp)) }
             if (rid == null) {
                 Text("Пауза, перемотка и смена серии — у всех сразу. Друзья заходят по ссылке: в AnixQ на iPhone, Android, ТВ или прямо в браузере.",
                     fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(vertical = 10.dp))
@@ -94,7 +96,7 @@ fun RoomPanel(onClose: () -> Unit) {
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Код комнаты", fontSize = 12.sp, color = Pal.muted)
-                    Text(rid, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Pal.pink, letterSpacing = 2.sp)
+                    Text(rid, fontSize = if(rid.length>10) 14.sp else 22.sp, fontWeight = FontWeight.Bold, color = Pal.pink, letterSpacing = 1.sp)
                 }
                 IconButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")

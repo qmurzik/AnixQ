@@ -48,6 +48,18 @@ object Remote {
     private val seen = LinkedHashSet<String>()
 
     val online = MutableStateFlow(false)
+    val available get() = AnixqId.active || (!AnixqId.bound && Store.remoteChannel.isNotEmpty())
+    data class Device(val id:String,val name:String,val role:String,val state:JSONObject?)
+    val devices = MutableStateFlow<List<Device>>(emptyList())
+    val selectedTarget = MutableStateFlow<String?>(null)
+    private var ownSessionId: String? = null
+    fun chooseDevice(id:String) { if (devices.value.any { it.id==id && it.role in setOf("tv","desktop") }) { selectedTarget.value=id; tvState.value=devices.value.firstOrNull { it.id==id }?.state; send("ping") } }
+    private fun chosen(): String? {
+        val candidates=devices.value.filter { it.role in setOf("tv","desktop") }
+        return selectedTarget.value?.takeIf { id -> candidates.any { it.id==id } } ?: candidates.singleOrNull()?.id
+    }
+    private fun wsJson(doc:JSONObject) = ws?.send(doc.toString()) == true
+
     /** true on the TV (receives commands, publishes what's on screen); false on a phone (the opposite). */
     @Volatile var isTv = true
     /** Phone side: what the TV shows now (decrypted state document), null until it answers. */
@@ -67,8 +79,9 @@ object Remote {
     private val mobileTopic get() = "anixq/rc/${Store.remoteChannel}/phones"
     val phoneMessages = kotlinx.coroutines.flow.MutableSharedFlow<JSONObject>(extraBufferCapacity = 16)
     fun sendPhone(doc: JSONObject): Boolean {
-        if (isTv || !connected || Store.remoteChannel.isBlank()) return false
+        if (isTv || !connected || !available) return false
         doc.put("sender", Store.deviceId).put("sent", System.currentTimeMillis())
+        if (AnixqId.active) return wsJson(JSONObject().put("type","phone").put("message",doc))
         return ws?.send(Mqtt.publish(mobileTopic, seal(doc).toByteArray(), retain = false).toByteString()) == true
     }
     private val myLiveTopic get() = livePrefix + Store.deviceId
@@ -77,18 +90,21 @@ object Remote {
         app = context.applicationContext
         wanted = true
         // The channel is created only after the first sync (so a second TV adopts nothing by accident).
-        if (ws == null && Store.remoteChannel.isNotEmpty()) connect()
+        if (ws == null && available) connect()
     }
 
     /** Called after each sync: connect once a channel exists. */
-    fun ensureConnected() { if (wanted && ws == null && Store.remoteChannel.isNotEmpty()) connect() }
+    fun ensureConnected() { if (wanted && ws == null && available) connect() }
 
     /** Channel changed (adopted from another device): reconnect on the new topics. */
     fun restart() { pendingLive = null; pendingCmds.clear(); if (wanted) { val c = app; stop(); c?.let { start(it) } } }
 
-    fun stop() { wanted = false; tvState.value = null; pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
+    fun stop() { wanted = false; devices.value=emptyList(); selectedTarget.value=null; ownSessionId=null; tvState.value = null; pinger?.cancel(); ws?.close(1000, null); ws = null; connected = false; online.value = false }
 
     private fun connect() {
+        val account=AnixqId.session
+        if (account != null) { connectAccount(account); return }
+        if (AnixqId.bound || !available) return
         val req = Request.Builder().url("wss://public.cloud.shiftr.io").header("Sec-WebSocket-Protocol", "mqtt").build()
         ws = Api.http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -129,8 +145,51 @@ object Remote {
         })
     }
 
+    private fun connectAccount(account:AnixqId.Session) {
+        val profile=AnixqId.profile()
+        val req=Request.Builder().url(AnixqId.url("/v1/live")).build()
+        ws=AnixqId.http.newWebSocket(req,object:WebSocketListener() {
+            private fun valid(w:WebSocket)=w===ws && AnixqId.same(account,profile)
+            override fun onOpen(webSocket:WebSocket,response:Response) {
+                if (!valid(webSocket)) return
+                webSocket.send(JSONObject().put("type","auth").put("session",account.token)
+                    .put("device",(Store.deviceName+" · "+android.os.Build.MODEL).take(80)).put("role",if(isTv)"tv" else "phone").toString())
+            }
+            override fun onMessage(webSocket:WebSocket,text:String) {
+                if (!valid(webSocket) || text.length>128*1024) return
+                val event=runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (event.optString("type")) {
+                    "ready" -> {
+                        if(event.optString("account_id")!=account.accountId) { webSocket.close(1008,null); return }
+                        ownSessionId=event.optString("session_id")
+                        connected=true; online.value=true; Sync.syncNow()
+                        wsJson(JSONObject().put("type","devices"))
+                        if(isTv) publishState()
+                    }
+                    "library" -> if(connected) Sync.syncNow()
+                    "devices" -> if(connected) {
+                        val array=event.optJSONArray("devices") ?: return
+                        devices.value=(0 until array.length()).mapNotNull { i ->
+                            val d=array.optJSONObject(i) ?: return@mapNotNull null
+                            val id=d.optString("session_id")
+                            if(id.isBlank() || id==ownSessionId) null else Device(id,d.optString("device"),d.optString("role"),d.optJSONObject("state"))
+                        }
+                        if(!isTv) { tvState.value=devices.value.firstOrNull { it.id==chosen() }?.state; flushAccountCmds() }
+                    }
+                    "remote-command" -> if(connected && isTv) event.optJSONObject("command")?.let { handle(it) }
+                    "remote-state" -> if(connected && !isTv && event.optString("from")==chosen()) tvState.value=event.optJSONObject("state")
+                    "phone" -> if(connected && !isTv) event.optJSONObject("message")?.takeIf {
+                        it.optString("sender")!=Store.deviceId && it.optLong("sent") in
+                            (System.currentTimeMillis()-45000)..(System.currentTimeMillis()+45000)
+                    }?.let { phoneMessages.tryEmit(it) }
+                }
+            }
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) { if(valid(webSocket)) dropped() }
+            override fun onClosed(webSocket:WebSocket,code:Int,reason:String) { if(valid(webSocket)) dropped() }
+        })
+    }
     private fun dropped() {
-        connected = false; online.value = false; pinger?.cancel(); ws = null
+        connected = false; online.value = false; pinger?.cancel(); ws = null; devices.value=emptyList(); tvState.value=null; ownSessionId=null
         if (wanted) scope.launch { delay(4_000); if (wanted && ws == null) connect() }
     }
 
@@ -199,7 +258,8 @@ object Remote {
 
     /** Our latest change (a small sync document for one title) to the other devices — instant, no GitHub. */
     fun publishLive(doc: JSONObject) {
-        if (Store.remoteChannel.isEmpty()) return
+        if (AnixqId.active) { Sync.changed(); return }
+        if (!available) return
         if (connected) publishLiveNow(doc) else pendingLive = doc
     }
 
@@ -211,13 +271,34 @@ object Remote {
 
     /** Phone → TV command (play, toggle, seek {by}, seekTo {to}, next, prev, skip, volume {dir}, stop, ping). */
     fun send(cmd: String, extra: JSONObject = JSONObject()) {
-        if (Store.remoteChannel.isEmpty()) return
+        if (!available) return
         val m = JSONObject(extra.toString()).put("cmd", cmd).put("id", java.util.UUID.randomUUID().toString())
             .put("at", System.currentTimeMillis() / 1000.0 + Sync.serverClockOffset)
+        if(AnixqId.active) {
+            val target=chosen()
+            if(connected && target!=null) wsJson(JSONObject().put("type","remote-command").put("target",target).put("command",m))
+            else if (!connected || devices.value.none { it.role in setOf("tv","desktop") }) {
+                selectedTarget.value?.let { m.put("_target",it) }
+                if(pendingCmds.size<20) pendingCmds.add(m)
+                ensureConnected()
+            }
+            return
+        }
         pendingCmds.add(m)
         if (connected) flushCmds() else ensureConnected()
     }
 
+    private fun flushAccountCmds() {
+        val dest=chosen() ?: return
+        while(true) {
+            val m=pendingCmds.poll() ?: break
+            val intended=m.optString("_target")
+            m.remove("_target")
+            if(intended.isNotBlank() && intended!=dest) continue
+            if(System.currentTimeMillis()/1000.0+Sync.serverClockOffset-m.optDouble("at")>60)continue
+            wsJson(JSONObject().put("type","remote-command").put("target",dest).put("command",m))
+        }
+    }
     private fun flushCmds() {
         val w = ws ?: return
         while (true) {
@@ -241,6 +322,7 @@ object Remote {
         if (!connected) return
         val s = (target?.remoteState() ?: JSONObject().put("state", "idle"))
             .put("at", System.currentTimeMillis() / 1000.0 + Sync.serverClockOffset).put("device", android.os.Build.MODEL)
+        if(AnixqId.active) { wsJson(JSONObject().put("type","remote-state").put("state",s)); return }
         w.send(Mqtt.publish(stateTopic, seal(s).toByteArray(), retain = true).toByteString())
     }
 }

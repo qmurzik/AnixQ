@@ -173,7 +173,7 @@ fun HomeScreen(nav: Nav) {
                 }
             }
         }
-        if (Store.remoteChannel.isNotEmpty()) item(key = "remote") { RemoteBanner(nav) }
+        if (Remote.available) item(key = "remote") { RemoteBanner(nav) }
         if (rows.isEmpty()) {
             item { HomeData.error?.let { ErrorState(it) { scope.launch { HomeData.load(catalogSource, force = true) } } } ?: Column { ShelfSkeleton(); ShelfSkeleton() } }
         }

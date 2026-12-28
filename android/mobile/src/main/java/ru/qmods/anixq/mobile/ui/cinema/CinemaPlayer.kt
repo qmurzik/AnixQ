@@ -1,4 +1,5 @@
 package ru.qmods.anixq.mobile.ui.cinema
+import ru.qmods.anixq.tv.data.Remote
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -95,7 +96,7 @@ internal fun CinemaControls(
         DockAction.QUALITY -> m.qualities.size > 1
         DockAction.SOURCE -> m.sourceOptions.size > 1
         DockAction.BALANCER -> m.balancerOptions.size > 1
-        DockAction.TV -> Store.remoteChannel.isNotEmpty()
+        DockAction.TV -> Remote.available
         DockAction.PIP -> Build.VERSION.SDK_INT >= 26
         else -> true
     }

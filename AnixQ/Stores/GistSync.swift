@@ -95,6 +95,7 @@ final class GistSync: ObservableObject {
 
     func start(library: LibraryStore) {
         self.library = library
+        if AnixQID.shared.usingID { stop(); AnixQID.shared.start(library: library); return }
         guard isOn else { status = "Выключено"; return }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
@@ -107,11 +108,13 @@ final class GistSync: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        pushTask?.cancel(); pushTask = nil
     }
 
     /// Local data changed: push within ~4 s. Further changes don't postpone it (the player saves every 5 s,
     /// so a reset-on-every-change debounce never fired while watching).
     func changed() {
+        if AnixQID.shared.usingID { AnixQID.shared.changed(); return }
         guard isOn, pushTask == nil else { return }
         // GitHub allows ~500 gist writes an hour: while watching, push at most every 30 s
         // (pause, leaving the player and backgrounding still push at once via flush()).
@@ -120,6 +123,7 @@ final class GistSync: ObservableObject {
         let wait = max(10, 600 - Date().timeIntervalSince(lastPush), backoffUntil.timeIntervalSinceNow)
         pushTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
             pushTask = nil
             await sync()
         }
@@ -133,6 +137,7 @@ final class GistSync: ObservableObject {
 
     /// Push now — leaving the player or the app. Keeps running briefly in the background so the TV gets it.
     func flush() {
+        if AnixQID.shared.usingID { AnixQID.shared.flush(); return }
         // Shade / Control Center / app switcher also land here: at most one extra gist write a minute.
         guard isOn, Date().timeIntervalSince(lastPush) > 60 else { return }
         pushTask?.cancel(); pushTask = nil
@@ -148,6 +153,7 @@ final class GistSync: ObservableObject {
 
     /// Before starting an episode: get the TV's latest position (waits at most ~3 s).
     func pullFresh() async {
+        if AnixQID.shared.usingID { await AnixQID.shared.pullFresh(); return }
         guard isOn, Date().timeIntervalSince(lastSync ?? .distantPast) > 4 else { return }
         // The live channel already brings the TV's position instantly.
         if RemoteTV.shared.connected, Date().timeIntervalSince(lastSync ?? .distantPast) < 300 { return }
@@ -246,12 +252,14 @@ final class GistSync: ObservableObject {
 
     /// Pull → merge into the library → push the merged result if anything is new.
     func sync() async {
+        if AnixQID.shared.usingID { await AnixQID.shared.sync(); return }
         guard isOn, !busy, let library, let gist = gistId, Date() >= backoffUntil else { return }
         busy = true
         defer { busy = false }
         do {
             var remote: SyncDoc?
             let (data, code, newTag) = try await raw("GET", "/gists/\(gist)", etag: etag)
+            guard !AnixQID.shared.usingID else { return }
             if code == 404 {
                 // Gist deleted on GitHub: start a new one.
                 UserDefaults.standard.removeObject(forKey: "github.gist")
@@ -267,13 +275,14 @@ final class GistSync: ObservableObject {
                 remote = try? JSONDecoder().decode(SyncDoc.self, from: Data(content.utf8))
                 etag = newTag
             }
+            guard !AnixQID.shared.usingID else { return }
             if let remote, library.importSync(remote) {
                 DebugLog.log("sync: merged changes from \(remote.device)")
             }
             var doc = library.exportSync()
             doc.device = UIDevice.current.model
             let hash = SHA256.hash(data: try encode(doc)).map { String(format: "%02x", $0) }.joined()
-            if hash != lastPushedHash {
+            if hash != lastPushedHash, !AnixQID.shared.usingID {
                 doc.updated = Date().timeIntervalSince1970
                 let body: [String: Any] = ["files": [Self.fileName: ["content": String(decoding: try encode(doc), as: UTF8.self)]]]
                 _ = try await api("PATCH", "/gists/\(gist)", body: body)
@@ -298,6 +307,35 @@ final class GistSync: ObservableObject {
                 DebugLog.log("sync: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Read-only migration: no Gist creation/update, no legacy sign-out on failure.
+    /// Use the no-redirect session so private credentials cannot leave api.github.com.
+    func readLegacyForMigration() async throws -> [String: Any] {
+        guard let token, let gistId,
+              gistId.range(of: "^[a-fA-F0-9]{1,100}$", options: .regularExpression) != nil,
+              let url = URL(string: "https://api.github.com/gists/" + gistId) else { throw IDError.badResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let (data, response) = try await IDHTTP.session.data(for: request)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, code == 200,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let file = (object["files"] as? [String: Any])?[Self.fileName] as? [String: Any],
+              let content = file["content"] as? String else { throw IDError.badResponse }
+        var bytes = Data(content.utf8)
+        if file["truncated"] as? Bool == true {
+            guard let raw = (file["raw_url"] as? String).flatMap(URL.init(string:)),
+                  raw.scheme == "https", raw.host == "gist.githubusercontent.com" else { throw IDError.badResponse }
+            // No GitHub bearer token is forwarded to the Gist's raw URL.
+            let (rawData, rawResponse) = try await IDHTTP.session.data(from: raw)
+            guard (rawResponse as? HTTPURLResponse)?.statusCode == 200 else { throw IDError.badResponse }
+            bytes = rawData
+        }
+        guard bytes.count < 4 * 1024 * 1024, let doc = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              (doc["v"] as? Int) == 1 else { throw IDError.badResponse }
+        return IDDocument.clean(doc)
     }
 
     // MARK: HTTP
@@ -343,7 +381,7 @@ final class GistSync: ObservableObject {
         }
         let code = http?.statusCode ?? 0
         if code == 401 {
-            signOut()
+            if !AnixQID.shared.usingID { signOut() }
             status = "Вход в GitHub истёк — войдите снова"
             throw LibError.unauthorized
         }
@@ -447,6 +485,7 @@ struct PairTVView: View {
     }
 
     private func send() {
+        guard !AnixQID.shared.usingID else { state = "Используйте код подключения AnixQ ID на телевизоре."; return }
         guard let sealed = try? AES.GCM.seal(payload(), using: request.key).combined else { state = "Не удалось зашифровать"; return }
         let message = Data(sealed.base64EncodedString().utf8)
         state = "Подключаемся…"
@@ -468,7 +507,7 @@ struct PairTVView: View {
 
 // MARK: - Settings screen
 
-struct DeviceSyncView: View {
+struct LegacyDeviceSyncView: View {
     @ObservedObject private var sync = GistSync.shared
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.openURL) private var openURL

@@ -28,7 +28,7 @@ class RemoteService : Service() {
             if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(1, n)
         }
-        if (Store.githubToken == null) { stopForegroundCompat(); stopSelf(); return START_NOT_STICKY }
+        if (!ru.qmods.anixq.tv.data.Sync.isOn) { stopForegroundCompat(); stopSelf(); return START_NOT_STICKY }
         Remote.start(applicationContext)
         ru.qmods.anixq.tv.data.Nearby.advertise(applicationContext)
         return START_STICKY
@@ -41,7 +41,7 @@ class RemoteService : Service() {
 
     companion object {
         fun start(context: Context) {
-            if (Store.githubToken == null) return
+            if (!ru.qmods.anixq.tv.data.Sync.isOn) return
             val i = Intent(context, RemoteService::class.java)
             runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i) }
         }

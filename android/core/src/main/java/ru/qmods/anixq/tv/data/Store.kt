@@ -122,6 +122,7 @@ object Store {
             .putInt("lib.userId", userId ?: 0).apply()
         Api.clearCache()
         bump()
+        if(token==null || userId!=null) AnixqId.providerChanged("animelib",token!=null && userId!=null)
     }
 
     fun setGithub(token: String?, gist: String?, login: String? = githubLogin) {
@@ -132,6 +133,7 @@ object Store {
     fun setShiki(json: JSONObject?) {
         prefs.edit().putString("shiki.json", json?.toString()).putString("shiki.nickname", json?.str("nickname")).apply()
         bump()
+        AnixqId.providerChanged("shikimori",json?.optInt("userId")?.let { it>0 }==true)
     }
 
     /** Home rows from the last run: shown instantly at start, refreshed in the background. */
@@ -323,6 +325,7 @@ object Store {
         positions.clear(); episodeReferences.clear(); referenceIdsByTitle.clear(); history.clear(); watched.clear(); bookmarks.clear(); removedBookmarks.clear(); hiddenHistory.clear()
         dubs = emptyList(); dubsAt = 0.0
         prefs = context.getSharedPreferences(n, Context.MODE_PRIVATE)
+        AnixqId.init(context, n, prefs)
         ru.qmods.anixq.tv.data.sources.YummyAccount.init(context, n)
         ru.qmods.anixq.tv.data.sources.AnimeSources.yummy.applicationToken = yummyApplicationToken
             ?: ru.qmods.anixq.core.BuildConfig.YANI_APPLICATION_TOKEN.takeIf { it.isNotEmpty() }
@@ -627,6 +630,7 @@ object Store {
                 val at = h.optDouble(k, 0.0)
                 if (at > (hiddenHistory[tid] ?: 0.0)) {
                     hiddenHistory[tid] = at
+                    changed = true
                     if (history.removeAll { it.title.id == tid && it.at <= at }) changed = true
                 }
             }
@@ -677,6 +681,7 @@ object Store {
                 } else if (x.isNull("status")) {
                     if (bookmarks.remove(slug) != null) changed = true
                     removedBookmarks[slug] = at
+                    changed = true
                 }
             }
         }

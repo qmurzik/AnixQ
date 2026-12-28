@@ -27,7 +27,7 @@ object Nearby {
     val SERVICE: ParcelUuid = ParcelUuid(UUID.fromString("0000a7e1-0000-1000-8000-00805f9b34fb"))
 
     /** The beacon payload for this account's TV. */
-    fun tag(channel: String = Store.remoteChannel): ByteArray? {
+    fun tag(channel: String = AnixqId.session?.accountId ?: if (!AnixqId.bound) Store.remoteChannel else ""): ByteArray? {
         if (channel.isEmpty()) return null
         return MessageDigest.getInstance("SHA-256").digest("anixq-near:$channel".toByteArray()).copyOf(6)
     }

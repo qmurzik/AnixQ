@@ -350,7 +350,7 @@ internal fun CinemaTitle(nav: Nav, route: TitleRoute) {
                                     dismiss()
                                     nav.push(CommentsRoute(ep.id, "episodes", "${title.title} · серия ${ep.number}"))
                                 })
-                                if (Store.remoteChannel.isNotEmpty()) DropdownMenuItem({ Text("Смотреть на ТВ", color = Film.paper) }, {
+                                if (Remote.available) DropdownMenuItem({ Text("Смотреть на ТВ", color = Film.paper) }, {
                                     dismiss()
                                     Remote.playOnTv(title, ep.id, team, Store.resumeEpisode(title, ep))
                                     nav.push(RemoteRoute)

@@ -216,8 +216,8 @@ internal fun LiquidLibrary(nav: Nav) {
                 CinemaRow("Синхронизация", if (Sync.isOn) sync else "Общий прогресс и закладки", Icons.Default.CloudSync) {
                     nav.push(if (Sync.isOn) AdvancedSettingsRoute else SyncRoute)
                 }
-                CinemaRow("Пульт ТВ", when { Store.remoteChannel.isEmpty() -> "Настроить синхронизацию"; online -> "На связи"; else -> "Подключаемся…" },
-                    Icons.Default.SettingsRemote) { nav.push(if (Store.remoteChannel.isEmpty()) SyncRoute else RemoteRoute) }
+                CinemaRow("Пульт ТВ", when { !Remote.available -> "Настроить синхронизацию"; online -> "На связи"; else -> "Подключаемся…" },
+                    Icons.Default.SettingsRemote) { nav.push(if (!Remote.available) SyncRoute else RemoteRoute) }
                 if (Store.libToken == null) CinemaRow("Войти в AnimeLib", "Озвучки и отметки на сайте", Icons.Default.PersonAdd) { nav.push(LibLoginRoute) }
             }
         }

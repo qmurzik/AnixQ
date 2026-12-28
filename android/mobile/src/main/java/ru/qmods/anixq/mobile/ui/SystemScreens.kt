@@ -1,4 +1,5 @@
 package ru.qmods.anixq.mobile.ui
+import ru.qmods.anixq.tv.data.Remote
 
 import android.Manifest
 import android.content.ClipData
@@ -326,7 +327,7 @@ object Shortcuts {
         val list = listOfNotNull(
             last?.let { s("continue", "Продолжить: ${it.title.title}".take(25), "anixq://continue", android.R.drawable.ic_media_play) },
             s("search", "Поиск", "anixq://search", android.R.drawable.ic_menu_search),
-            if (Store.remoteChannel.isNotEmpty()) s("remote", "Пульт ТВ", "anixq://remote", android.R.drawable.ic_menu_slideshow) else null,
+            if (Remote.available) s("remote", "Пульт ТВ", "anixq://remote", android.R.drawable.ic_menu_slideshow) else null,
             s("schedule", "Расписание", "anixq://schedule", android.R.drawable.ic_menu_my_calendar),
         )
         runCatching { sm.dynamicShortcuts = list.take(sm.maxShortcutCountPerActivity) }

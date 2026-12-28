@@ -293,6 +293,7 @@ struct SettingsView: View {
     @AppStorage(CloudSync.enabledKey) private var cloudOn = true
     @ObservedObject private var updates = UpdateChecker.shared
     @ObservedObject private var cloud = CloudSync.shared
+    @ObservedObject private var accountID = AnixQID.shared
 
     var body: some View {
         NavigationStack {
@@ -305,6 +306,7 @@ struct SettingsView: View {
                             LibSession.clear()
                             LibAPI.clearCache()
                             libLoggedIn = false
+                            Task { await accountID.providerDisconnected("animelib") }
                         }
                     } else {
                         Button("Войти в AnimeLib") { showLibLogin = true }
@@ -318,6 +320,7 @@ struct SettingsView: View {
                         Button("Выйти из Shikimori", role: .destructive) {
                             ShikiSession.clear()
                             shiki.refreshState()
+                            Task { await accountID.providerDisconnected("shikimori") }
                         }
                     } else {
                         Button("Подключить Shikimori") { showShikiLogin = true }
@@ -521,7 +524,7 @@ struct SettingsView: View {
                     }
                     NavigationLink { DeviceSyncView() } label: {
                         LabeledContent {
-                            Text(GistSync.shared.isOn ? "Вкл." : "Выкл.")
+                            Text(accountID.usingID ? (accountID.signedIn ? "AnixQ ID" : "Войдите") : (GistSync.shared.isOn ? "Вкл." : "Выкл."))
                         } label: {
                             Label("Синхронизация устройств (iPhone ↔ ТВ)", systemImage: "tv.and.mediabox")
                         }
@@ -536,8 +539,11 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Синхронизация через iCloud", isOn: $cloudOn)
+                        .disabled(accountID.usingID)
                         .onChange(of: cloudOn) { on in if on { cloud.start(library: library) } }
-                    if cloudOn {
+                    if accountID.usingID {
+                        Text("После перехода синхронизация выполняется через AnixQ ID. Копия iCloud сохранена.").font(.caption).foregroundStyle(.secondary)
+                    } else if cloudOn {
                         LabeledContent("Состояние", value: cloud.status)
                     }
                 } header: {
@@ -592,11 +598,11 @@ struct SettingsView: View {
             .sheet(isPresented: $showLibLogin) {
                 LibLoginView { ok in
                     libLoggedIn = LibSession.isLoggedIn
-                    if ok { Task { await library.syncBookmarks(force: true) } }
+                    if ok { Task { await library.syncBookmarks(force: true); await accountID.refreshProviders(force: true) } }
                 }
             }
             .sheet(isPresented: $showShikiLogin) {
-                ShikiLoginView { Task { await library.importShikimori(force: true) } }
+                ShikiLoginView { Task { await library.importShikimori(force: true); await accountID.refreshProviders(force: true) } }
             }
             .onAppear { appIcon = UIApplication.shared.alternateIconName ?? AppIconChoice.standard.rawValue }
             .alert("Иконка", isPresented: Binding(get: { iconError != nil }, set: { if !$0 { iconError = nil } })) {

@@ -328,7 +328,7 @@ final class CloudSync: ObservableObject {
     private static let settingsKey = "settings.v1"
 
     /// Settings that follow the user between devices.
-    private static let settingKeys = [
+    static let settingKeys = [
         "accent", AppStyle.storageKey, "adblock", "subs.alwaysOn", "subs.size", "subs.background",
         DubPreferences.key, DubPreferences.autoLearnKey, "autodl.enabled", "autodl.count", "download.quality",
         "gesture.brightness", "gesture.seek", "gesture.volume", "player.autoNext", "player.autoSkip",
@@ -342,7 +342,7 @@ final class CloudSync: ObservableObject {
     private var started = false
     private var applying = false
 
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var isEnabled: Bool { !AnixQID.shared.usingID && (UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true) }
 
     func start(library: LibraryStore) {
         self.library = library
@@ -366,6 +366,43 @@ final class CloudSync: ObservableObject {
         status = ok ? "включено" : "недоступно для этой подписи"
         pull()
         libraryChanged()
+    }
+
+    /// Snapshot the previously cached iCloud library/settings without changing
+    /// the cloud copy or the device's library. Used only during explicit ID migration.
+    func readLegacyForMigration() throws -> IDDocument.Object? {
+        guard UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true,
+              FileManager.default.ubiquityIdentityToken != nil else { return nil }
+        var snapshot = SyncDoc()
+        if let data = store.data(forKey: Self.libraryKey) {
+            let raw = try (data as NSData).decompressed(using: .lzfse) as Data
+            let old = try JSONDecoder().decode(CloudLibrary.self, from: raw)
+            for entry in old.history { snapshot.titles[String(entry.title.id)] = entry.title }
+            for bookmark in old.bookmarks.values { snapshot.titles[String(bookmark.title.id)] = bookmark.title }
+            for (id, point) in old.positions {
+                snapshot.progress[String(id)] = SyncDoc.Prog(pos: point.position, dur: point.duration, at: point.date.timeIntervalSince1970)
+            }
+            for entry in old.history {
+                let key = String(entry.episodeId)
+                var progress = snapshot.progress[key] ?? SyncDoc.Prog(pos: entry.position, dur: entry.duration, at: entry.date.timeIntervalSince1970)
+                progress.at = max(progress.at, entry.date.timeIntervalSince1970)
+                progress.title = entry.title.id; progress.ep = entry.episodeNumber; progress.epName = entry.episodeName
+                progress.team = entry.teamId; progress.teamName = entry.teamName
+                snapshot.progress[key] = progress
+            }
+            for (id, eps) in old.watched {
+                snapshot.watched[String(id)] = SyncDoc.Watched(eps: eps.sorted(), at: old.history.first { $0.title.id == id }?.date.timeIntervalSince1970 ?? 0)
+            }
+            for (slug, bookmark) in old.bookmarks {
+                snapshot.bookmarks[slug] = SyncDoc.Bookmark(title: bookmark.title.id, status: bookmark.status.rawValue, at: bookmark.date.timeIntervalSince1970)
+            }
+        }
+        var result = try IDDocument.encode(snapshot)
+        if let raw = store.dictionary(forKey: Self.settingsKey), let at = raw["_date"] as? Double {
+            let values = raw.filter { Self.settingKeys.contains($0.key) && ($0.value is String || $0.value is NSNumber || $0.value is [String]) }
+            result["prefs"] = ["iosSettings": ["at": at, "values": values]]
+        }
+        return result
     }
 
     private func pull() {
@@ -395,7 +432,7 @@ final class CloudSync: ObservableObject {
         pushTask?.cancel()
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, Self.isEnabled else { return }
             guard let json = try? JSONEncoder().encode(library.cloudSnapshot()),
                   let packed = try? (json as NSData).compressed(using: .lzfse) as Data else { return }
             guard packed.count < 900_000 else {

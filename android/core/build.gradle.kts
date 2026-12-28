@@ -11,6 +11,9 @@ android {
     defaultConfig {
         minSdk = 23
         val yaniToken = System.getenv("YANI_APPLICATION_TOKEN").orEmpty().replace("\\", "\\\\").replace("\"", "\\\"")
+        val idBase = providers.gradleProperty("ANIXQ_ID_BASE_URL").orElse(providers.environmentVariable("ANIXQ_ID_BASE_URL")).orElse("https://31.77.157.42:8443").get().trim()
+        require(idBase.isEmpty() || (idBase.startsWith("https://") && !idBase.contains("\"") && !idBase.contains("\\"))) { "ANIXQ_ID_BASE_URL must use HTTPS" }
+        buildConfigField("String", "ANIXQ_ID_BASE_URL", "\"$idBase\"")
         buildConfigField("String", "YANI_APPLICATION_TOKEN", "\"$yaniToken\"")
     }
     buildFeatures { buildConfig = true }

@@ -63,7 +63,10 @@ final class NearTV: NSObject, ObservableObject, CBCentralManagerDelegate {
 
     static var tag: Data? {
         // Read directly: RemoteTV lives on the main actor, the Bluetooth callbacks may not.
-        guard let ch = UserDefaults.standard.string(forKey: "rc.channel"), !ch.isEmpty else { return nil }
+        let defaults = UserDefaults.standard
+        let tagSource = defaults.string(forKey: "anixq.id.profileBinding") != nil
+            ? defaults.string(forKey: "anixq.id.bleAccountID") : defaults.string(forKey: "rc.channel")
+        guard let ch = tagSource, !ch.isEmpty else { return nil }
         return Data(SHA256.hash(data: Data("anixq-near:\(ch)".utf8)).prefix(6))
     }
 

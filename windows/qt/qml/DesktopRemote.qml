@@ -26,7 +26,7 @@ Dialog {
         FilmButton {text:"Закрыть";Layout.rightMargin:12;Layout.bottomMargin:12;onClicked:remote.close()}
     }
 
-    onAboutToShow: addresses=nativeService.localAddresses()
+    onAboutToShow: {addresses=nativeService.localAddresses();if(host.accounts.id)connectionMode="internet"}
     function start() {
         busy=true
         error=""
@@ -74,7 +74,7 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: 12
         Text {
-            text:remote.connectionMode==="internet" ? "Телефон и компьютер могут быть в разных сетях. Наведите камеру телефона на QR-код."
+            text:remote.host.accounts.id ? "AnixQ ID: откройте пульт с телефона и войдите в тот же аккаунт или подтвердите код." : remote.connectionMode==="internet" ? "Телефон и компьютер могут быть в разных сетях. Наведите камеру телефона на QR-код."
                 : "Подключите телефон к той же сети, что и ПК, и наведите камеру на QR-код."
             color:remote.host.muted;wrapMode:Text.WordWrap;Layout.fillWidth:true
         }
@@ -82,7 +82,7 @@ Dialog {
             Layout.fillWidth:true;visible:!remote.url
             FilmButton {text:"Через интернет";Layout.fillWidth:true;chosen:remote.connectionMode==="internet"
                 enabled:!remote.busy;onClicked:{remote.connectionMode="internet";remote.error=""}}
-            FilmButton {text:"По Wi-Fi";Layout.fillWidth:true;chosen:remote.connectionMode==="local"
+            FilmButton {text:"По Wi-Fi";visible:!remote.host.accounts.id;Layout.fillWidth:true;chosen:remote.connectionMode==="local"
                 enabled:!remote.busy;onClicked:{remote.connectionMode="local";remote.error=""}}
         }
         RowLayout {
@@ -112,7 +112,7 @@ Dialog {
         }
         FilmButton {
             text:"Перейти на Wi-Fi"
-            visible:!!remote.url && remote.connectionMode==="internet" && !remote.online && remote.waitSeconds>=8
+            visible:!remote.host.accounts.id && !!remote.url && remote.connectionMode==="internet" && !remote.online && remote.waitSeconds>=8
             Layout.alignment:Qt.AlignHCenter
             onClicked:{remote.stop();remote.connectionMode="local"}
         }

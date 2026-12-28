@@ -165,7 +165,21 @@ pub fn export(library: &Library) -> Value {
             );
         }
     }
-    json!({"v":1,"titles":titles,"progress":progress,"bookmarks":bookmarks,"watched":watched})
+    let mut hidden = Map::new();
+    for row in library.progress.values() {
+        if let Some((id, _, _)) = wire_title(&row.title) {
+            if let Some(at) = library.hidden.get(&row.title.key()) {
+                if library
+                    .restored_history
+                    .get(&row.title.key())
+                    .is_none_or(|r| r <= at)
+                {
+                    hidden.insert(id.to_string(), json!(at));
+                }
+            }
+        }
+    }
+    json!({"v":1,"titles":titles,"progress":progress,"bookmarks":bookmarks,"watched":watched,"hidden":hidden})
 }
 pub fn import(doc: &Value, library: &mut Library) {
     for (episode, row) in section(doc, "progress") {
@@ -279,6 +293,18 @@ pub fn merge(remote: &Value, local: &Value) -> Value {
         if !result.is_empty() || remote.get(key).is_some() {
             output[key] = Value::Object(result);
         }
+    }
+    let mut hidden = section(remote, "hidden");
+    for (key, value) in section(local, "hidden") {
+        if value
+            .as_f64()
+            .is_some_and(|n| n >= hidden.get(&key).and_then(Value::as_f64).unwrap_or(0.0))
+        {
+            hidden.insert(key, value);
+        }
+    }
+    if !hidden.is_empty() || remote.get("hidden").is_some() {
+        output["hidden"] = Value::Object(hidden);
     }
     output
 }
@@ -435,4 +461,84 @@ pub fn exchange(github: &Github, library: &Library) -> Result<(Github, Value)> {
 
 fn valid_gist(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Read old private Gist for an explicitly requested AnixQ ID migration. Never create,
+/// update or delete the Gist here, and never include its credential in the new library.
+pub fn legacy_snapshot(github: &Github) -> Result<Option<Value>> {
+    let client = Client::builder()
+        .user_agent("AnixQ-Windows")
+        .https_only(true)
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let get = |path: &str| {
+        client
+            .get(format!("{API}{path}"))
+            .bearer_auth(&github.token)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+    };
+    let mut gist = github.gist.clone().filter(|id| valid_gist(id));
+    if gist.is_none() {
+        let list: Value = checked(get("/gists?per_page=100"), "поиск Gist")?.json()?;
+        gist = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|g| {
+                g["public"] == false
+                    && g["description"] == "AnixQ sync"
+                    && g["files"].get(FILE).is_some()
+            })
+            .and_then(|g| {
+                g["id"]
+                    .as_str()
+                    .filter(|id| valid_gist(id))
+                    .map(str::to_string)
+            });
+    }
+    let Some(gist) = gist else { return Ok(None) };
+    let response = get(&format!("/gists/{gist}"));
+    if response
+        .as_ref()
+        .is_ok_and(|r| r.status() == reqwest::StatusCode::NOT_FOUND)
+    {
+        return Ok(None);
+    }
+    let wrapper: Value = checked(response, "чтение Gist для миграции")?.json()?;
+    ensure!(
+        wrapper["public"] == false,
+        "Для миграции нужен приватный Gist."
+    );
+    let file = &wrapper["files"][FILE];
+    let content = if file["truncated"] == true {
+        let url = url::Url::parse(
+            file["raw_url"]
+                .as_str()
+                .context("GitHub не вернул полный файл")?,
+        )?;
+        ensure!(
+            url.scheme() == "https"
+                && url.host_str() == Some("gist.githubusercontent.com")
+                && url.username().is_empty()
+                && url.password().is_none(),
+            "Неверный адрес файла GitHub"
+        );
+        checked(client.get(url).send(), "загрузка истории")?.text()?
+    } else {
+        file["content"]
+            .as_str()
+            .context("Приватный Gist не содержит файла AnixQ")?
+            .to_owned()
+    };
+    ensure!(
+        content.len() <= 2 * 1024 * 1024,
+        "Архив истории слишком велик для миграции"
+    );
+    let doc: Value =
+        serde_json::from_str(&content).context("Повреждён файл синхронизации AnixQ")?;
+    ensure!(doc["v"] == 1, "Неизвестный формат синхронизации AnixQ");
+    Ok(Some(doc))
 }

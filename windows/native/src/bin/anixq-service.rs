@@ -2,6 +2,7 @@
 use anixq::pairing::Pairing;
 use anixq::{
     catalog::{Accounts, CatalogOptions, CatalogSort, Episode, Services, Source, Title},
+    identity::{self, Identity, Live},
     library::{self, Bookmark, Library, PinnedTitle, PlaybackPreference, Progress, now},
     playback::{Choice, Quality, probe_mirrors, rank_mirrors, select_quality},
     remote::Remote,
@@ -31,6 +32,10 @@ struct State {
     choices: Mutex<BTreeMap<u64, EpisodeChoices>>,
     pair: Mutex<Option<Arc<AtomicBool>>>,
     remote: Mutex<Option<Remote>>,
+    live: Mutex<Option<Live>>,
+    id_remote: AtomicBool,
+    library_path: Mutex<PathBuf>,
+    transition: Mutex<()>,
     output: Output,
     directory: PathBuf,
     syncing: AtomicBool,
@@ -97,7 +102,11 @@ impl State {
         std::fs::create_dir_all(&directory)?;
         let accounts = library::load_accounts(&directory.join("accounts.dpapi"))?;
         let services = Services::new(accounts.clone())?;
-        let library = Library::load(&directory.join("library.json"));
+        let library_path = match accounts.anixq_id.as_ref() {
+            Some(id) => id.path(&directory)?,
+            None => directory.join("library.json"),
+        };
+        let library = Library::load(&library_path);
         Ok(Self {
             accounts: Mutex::new(accounts),
             library: Mutex::new(library),
@@ -105,6 +114,10 @@ impl State {
             choices: Mutex::new(BTreeMap::new()),
             pair: Mutex::new(None),
             remote: Mutex::new(None),
+            live: Mutex::new(None),
+            id_remote: AtomicBool::new(false),
+            library_path: Mutex::new(library_path),
+            transition: Mutex::new(()),
             output: Mutex::new(std::io::stdout()),
             directory,
             syncing: AtomicBool::new(false),
@@ -142,10 +155,160 @@ impl State {
     fn accounts_status(&self) -> Value {
         let accounts = self.accounts.lock().unwrap();
         json!({"github":accounts.github.is_some(),"animelib":accounts.animelib.is_some(),
-            "shiki":accounts.shiki.is_some(),"yummy":accounts.yummy.is_some()})
+            "shiki":accounts.shiki.is_some(),"yummy":accounts.yummy.is_some(),
+            "id":accounts.anixq_id.is_some(),"idName":accounts.anixq_id.as_ref().map(|id|id.username.clone()),"idSession":accounts.anixq_id.as_ref().map(|id|id.session_id.clone()),"idAvailable":identity::available()})
+    }
+
+    fn save_library(&self, library: &Library) -> Result<()> {
+        library.save(&self.library_path.lock().unwrap())
+    }
+    fn start_live(state: &Arc<State>) {
+        let id = state.accounts.lock().unwrap().anixq_id.clone();
+        let mut live = state.live.lock().unwrap();
+        if let Some(id) = id.filter(|_| identity::available()) {
+            let weak = Arc::downgrade(state);
+            let expected = id.clone();
+            *live = Some(Live::start(id, move |event| {
+                if let Some(state) = weak.upgrade() {
+                    let valid = state
+                        .accounts
+                        .lock()
+                        .unwrap()
+                        .anixq_id
+                        .as_ref()
+                        .is_some_and(|active| active.same_session(&expected));
+                    if valid {
+                        emit(&state.output, event);
+                    }
+                }
+            }));
+        } else {
+            live.take();
+        }
+    }
+    fn id_login(state: &Arc<State>, args: &Value, register: bool, recover: bool) -> Result<Value> {
+        let _transition = state.transition.lock().unwrap();
+        let old = state.accounts.lock().unwrap().clone();
+        ensure!(
+            old.anixq_id.is_none(),
+            "Сначала выйдите из текущего AnixQ ID."
+        );
+        // Old provider pairing must not finish while changing identity.
+        if let Some(pair) = state.pair.lock().unwrap().take() {
+            pair.store(true, Ordering::Release);
+        }
+        let username = field::<String>(args, "username")?;
+        let password = field::<String>(args, "password")?;
+        let migrate = args["migrate"] == true;
+        let recovery_code = if recover {
+            Some(field::<String>(args, "recoveryCode")?)
+        } else {
+            None
+        };
+        let (id, recovery) =
+            Identity::sign_in(&username, &password, register, recovery_code.as_deref())?;
+        let result = (|| -> Result<Value> {
+            let path = id.path(&state.directory)?;
+            let guest = state.library.lock().unwrap().clone();
+            let mut candidate = if path.exists() {
+                Library::load(&path)
+            } else if migrate {
+                guest.clone()
+            } else {
+                Library::default()
+            };
+            let legacy = if migrate {
+                old.github
+                    .as_ref()
+                    .map(sync::legacy_snapshot)
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            let imported = if migrate {
+                Some(match legacy {
+                    Some(doc) => sync::merge(&doc, &sync::export(&guest)),
+                    None => sync::export(&guest),
+                })
+            } else {
+                None
+            };
+            let doc = id.exchange(&candidate, imported.as_ref())?;
+            sync::import(&doc, &mut candidate);
+            // Source-specific and local state are retained in the untouched guest
+            // library; add changes made locally during the initial HTTP exchange too.
+            let mut library = state.library.lock().unwrap();
+            if migrate {
+                sync::import(&sync::export(&library), &mut candidate);
+            }
+            candidate.save(&path)?;
+            {
+                let mut accounts = state.accounts.lock().unwrap();
+                ensure!(accounts.anixq_id.is_none(), "Аккаунт изменился.");
+                let mut next = accounts.clone();
+                next.anixq_id = Some(id.clone());
+                library::save_accounts(&state.directory.join("accounts.dpapi"), &next)?;
+                *accounts = next;
+            }
+            *state.library_path.lock().unwrap() = path;
+            *library = candidate;
+            drop(library);
+            state.remote.lock().unwrap().take();
+            state.id_remote.store(false, Ordering::Release);
+            Self::start_live(state);
+            Ok(
+                json!({"accounts":state.accounts_status(),"library":state.snapshot(),"recoveryCode":recovery.clone(),"migrated":migrate}),
+            )
+        })();
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let _ = id.logout();
+                // Registration was accepted even if importing the library failed.
+                if let Some(code) = recovery {
+                    return Ok(
+                        json!({"error":format!("Аккаунт {}. Перенос не завершён: {error}",if recover{"восстановлен"}else{"создан"}),"recoveryCode":code}),
+                    );
+                }
+                Err(error)
+            }
+        }
+    }
+    fn id_logout(state: &Arc<State>) -> Result<Value> {
+        let _transition = state.transition.lock().unwrap();
+        let id = state
+            .accounts
+            .lock()
+            .unwrap()
+            .anixq_id
+            .clone()
+            .context("Нет входа в AnixQ ID")?;
+        id.logout()?;
+        let mut library = state.library.lock().unwrap();
+        state.save_library(&library)?;
+        {
+            let mut accounts = state.accounts.lock().unwrap();
+            let mut next = accounts.clone();
+            next.anixq_id = None;
+            library::save_accounts(&state.directory.join("accounts.dpapi"), &next)?;
+            *accounts = next;
+        }
+        let path = state.directory.join("library.json");
+        *library = Library::load(&path);
+        *state.library_path.lock().unwrap() = path;
+        drop(library);
+        state.id_remote.store(false, Ordering::Release);
+        state.live.lock().unwrap().take();
+        state.remote.lock().unwrap().take();
+        Ok(json!({"accounts":state.accounts_status(),"library":state.snapshot()}))
     }
 
     fn settings_pair(state: &Arc<Self>) -> Result<Value> {
+        ensure!(
+            state.accounts.lock().unwrap().anixq_id.is_none(),
+            "Для AnixQ ID используйте подтверждение кода."
+        );
         #[cfg(not(windows))]
         {
             let _ = state;
@@ -199,8 +362,67 @@ impl State {
                 return Ok(json!({"library":state.snapshot(), "accounts":state.accounts_status()}));
             }
             "library" => return Ok(state.snapshot()),
+            "idRegister" | "idLogin" | "idRecover" => {
+                return Self::id_login(state, args, method == "idRegister", method == "idRecover");
+            }
+            "idLogout" => return Self::id_logout(state),
+            "idSessions" | "idRevoke" => {
+                let id = state
+                    .accounts
+                    .lock()
+                    .unwrap()
+                    .anixq_id
+                    .clone()
+                    .context("Войдите в AnixQ ID.")?;
+                if method == "idSessions" {
+                    return id.sessions();
+                }
+                id.revoke(&field::<String>(args, "sessionId")?)?;
+                return id.sessions();
+            }
+            "idProviders" => {
+                let id = state
+                    .accounts
+                    .lock()
+                    .unwrap()
+                    .anixq_id
+                    .clone()
+                    .context("Войдите в AnixQ ID.")?;
+                return id.providers();
+            }
+            "idPairInspect" | "idPairConfirm" => {
+                let id = state
+                    .accounts
+                    .lock()
+                    .unwrap()
+                    .anixq_id
+                    .clone()
+                    .context("Войдите в AnixQ ID.")?;
+                let code = field::<String>(args, "code")?;
+                if method == "idPairInspect" {
+                    return id.pair_inspect(&code);
+                }
+                id.pair_confirm(&code)?;
+                return Ok(json!({"ok":true}));
+            }
             "pair" => return Self::settings_pair(state),
             "remoteStart" => {
+                if let Some(id) = state.accounts.lock().unwrap().anixq_id.clone() {
+                    ensure!(
+                        args["mode"] != "local",
+                        "В аккаунте AnixQ ID выберите интернет-пульт."
+                    );
+                    let live = state.live.lock().unwrap();
+                    let live = live.as_ref().context("Нет соединения AnixQ ID")?;
+                    state.remote.lock().unwrap().take();
+                    state.id_remote.store(true, Ordering::Release);
+                    live.remote(true);
+                    let url = format!(
+                        "https://qmurzik.github.io/AnixQ/remote/#target={}",
+                        id.session_id
+                    );
+                    return Ok(json!({"qr":qr_png(&url)?,"url":url}));
+                }
                 let weak = Arc::downgrade(state);
                 let mut slot = state.remote.lock().unwrap();
                 let command = move |cmd: &str| {
@@ -218,10 +440,26 @@ impl State {
                 return Ok(result);
             }
             "remoteStop" => {
+                state.id_remote.store(false, Ordering::Release);
+                if let Some(live) = state.live.lock().unwrap().as_ref() {
+                    live.remote(false);
+                }
                 state.remote.lock().unwrap().take();
                 return Ok(Value::Null);
             }
             "remoteState" => {
+                if state.accounts.lock().unwrap().anixq_id.is_some() {
+                    let active = state.id_remote.load(Ordering::Acquire);
+                    let live = state.live.lock().unwrap();
+                    if active {
+                        if let Some(live) = live.as_ref() {
+                            live.update(args.clone());
+                        }
+                    }
+                    return Ok(
+                        json!({"active":active,"online":live.as_ref().is_some_and(Live::online)}),
+                    );
+                }
                 let slot = state.remote.lock().unwrap();
                 let active = slot
                     .as_ref()
@@ -239,7 +477,7 @@ impl State {
             "source" => {
                 let mut library = state.library.lock().unwrap();
                 library.source = field(args, "source")?;
-                library.save(&state.directory.join("library.json"))?;
+                state.save_library(&library)?;
                 return Ok(Value::Null);
             }
             "rememberPlayback" | "autoSkipOpening" => {
@@ -255,7 +493,7 @@ impl State {
                 } else {
                     library.auto_skip_opening = field(args, "enabled")?;
                 }
-                library.save(&state.directory.join("library.json"))?;
+                state.save_library(&library)?;
                 return Ok(Value::Null);
             }
             "record" | "bookmark" | "hideHistory" | "restoreHistory" | "pinTitle" => {
@@ -301,7 +539,7 @@ impl State {
                         },
                     );
                 }
-                library.save(&state.directory.join("library.json"))?;
+                state.save_library(&library)?;
                 drop(library);
                 return Ok(if method != "record" {
                     state.snapshot()
@@ -320,6 +558,17 @@ impl State {
                     }
                 }
                 let _reset = Reset(&state.syncing);
+                let _transition = state.transition.lock().unwrap();
+                let id = state.accounts.lock().unwrap().anixq_id.clone();
+                if let Some(id) = id {
+                    let local = state.library.lock().unwrap().clone();
+                    let document = id.exchange(&local, None)?;
+                    let mut library = state.library.lock().unwrap();
+                    sync::import(&document, &mut library);
+                    state.save_library(&library)?;
+                    drop(library);
+                    return Ok(state.snapshot());
+                }
                 let Some(account) = state.accounts.lock().unwrap().github.clone() else {
                     return Ok(Value::Null);
                 };
@@ -339,7 +588,7 @@ impl State {
                 }
                 let mut library = state.library.lock().unwrap();
                 sync::import(&document, &mut library);
-                library.save(&state.directory.join("library.json"))?;
+                state.save_library(&library)?;
                 drop(library);
                 return Ok(state.snapshot());
             }
@@ -668,6 +917,7 @@ fn main() -> Result<()> {
             .context("Укажите рабочий каталог")?
     };
     let state = Arc::new(State::new(directory)?);
+    State::start_live(&state);
     // Slow stream probes must not starve navigation, synchronization or the phone remote.
     let start_workers = |count, capacity| {
         let (writer, queue) = mpsc::sync_channel::<Value>(capacity);

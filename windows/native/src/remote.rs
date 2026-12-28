@@ -322,7 +322,7 @@ fn relay_session(
     Ok(())
 }
 
-fn valid_command(command: &str) -> bool {
+pub(crate) fn valid_command(command: &str) -> bool {
     if let Some(position) = command.strip_prefix("seek:") {
         return !position.is_empty()
             && position.len() <= 6

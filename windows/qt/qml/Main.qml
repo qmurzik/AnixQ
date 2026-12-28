@@ -142,6 +142,34 @@ ApplicationWindow {
     property var home: []
     property var library: ({recent: [], bookmarks: [], volume: 80, quality: 0})
     property var accounts: ({})
+    property bool idBusy: false
+    property string idMessage: ""
+    property string idRecovery: ""
+    property var idPairPreview: null
+    property string idPairVerifiedCode: ""
+    property var idProviderRows: []
+    property var idSessions: []
+    property bool idRecoverMode:false
+    function loadIdSessions(){
+        idSessions=[]
+        if(!accounts.id)return
+        const current=accounts.idSession
+        rpc("idSessions",{},(data,error)=>{
+            if(!accounts.id||accounts.idSession!==current||error||!Array.isArray(data?.sessions))return
+            idSessions=data.sessions
+        })
+    }
+    function loadIdProviders() {
+        idProviderRows=[]
+        if(!accounts.id) return
+        const username=accounts.idName
+        rpc("idProviders",{},(data,error)=>{
+            if(!accounts.id||accounts.idName!==username||error||!Array.isArray(data?.providers))return
+            idProviderRows=data.providers
+        })
+    }
+    onSettingsPageChanged: if(settingsPage==="Аккаунты") {loadIdProviders();loadIdSessions()}
+    readonly property bool cloudSyncEnabled: !!accounts.id || !!accounts.github
     property bool syncing: false
     property string syncStatus: ""
     property double lastWriteSync: 0
@@ -569,14 +597,16 @@ ApplicationWindow {
     }
     function playSuggested() { if (detail && detail.episodes.length) player.openTitle(detail,suggested()) }
     function syncLibrary(interactive) {
-        if (!accounts.github || syncing) return
+        if (!cloudSyncEnabled || syncing) return
         writeSyncClock.stop()
         syncScheduled=false
         const revision=libraryChanges
+        const identity=accounts.id ? "id:"+accounts.idName : "github"
         syncing=true
         syncStatus="Синхронизация…"
         rpc("sync", {}, (data,error) => {
             syncing=false
+            if(identity!==(accounts.id ? "id:"+accounts.idName : "github")) return
             if (error) {
                 ++syncFailures
                 syncStatus="Обновление в облаке отложено. " + error
@@ -592,14 +622,14 @@ ApplicationWindow {
         })
     }
     function scheduleSync(delay) {
-        if (!accounts.github || syncing || syncScheduled) return
+        if (!cloudSyncEnabled || syncing || syncScheduled) return
         syncScheduled=true
         writeSyncClock.interval=delay
         writeSyncClock.start()
     }
     function syncAfterPlayback() {
         ++libraryChanges
-        scheduleSync(Math.max(1000,60000-(Date.now()-lastWriteSync)))
+        scheduleSync(accounts.id ? 1200 : Math.max(1000,60000-(Date.now()-lastWriteSync)))
     }
 
     Connections {
@@ -611,6 +641,10 @@ ApplicationWindow {
         }
         function onEvent(data) {
             if(data.event==="remote" && remotePanel.url) player.remoteCommand(data.command)
+            if(data.event==="idLive" && accounts.id && (data.ready===true || data.revision!==undefined)) {
+                ++libraryChanges
+                if(!syncing) scheduleSync(300)
+            }
             if (data.event === "pair" && settings.opened) pairStatus = data.message
             if (data.event === "accounts") {
                 accounts=data.data;pairImage=""
@@ -638,7 +672,7 @@ ApplicationWindow {
             player.setInitialVolume(desktopPreferences.startVolume<0?library.volume:desktopPreferences.startVolume)
             if(!initialVideo.toString()) resumeOffer=DesktopState.readSession(desktopPreferences.savedSession)
             showBrowse()
-            if (accounts.github) syncLibrary()
+            if (cloudSyncEnabled) syncLibrary()
         })
         if (initialVideo.toString()) player.openFile(initialVideo)
     }
@@ -662,7 +696,7 @@ ApplicationWindow {
     Timer { id: searchDelay; interval: 310; onTriggered: {if(tab==="search") root.showBrowse()} }
     Timer { id: toastClock; interval: 4600; onTriggered: toastMessage = "" }
     Timer { id:writeSyncClock; onTriggered:{syncScheduled=false;syncLibrary(false)} }
-    Timer { interval: 120000; running: accounts.github === true; repeat: true; onTriggered: syncLibrary() }
+    Timer { interval: 120000; running: cloudSyncEnabled; repeat: true; onTriggered: syncLibrary() }
     Timer {
         interval: 8000; repeat: true; running: desktopPreferences.heroRotation && !desktopPreferences.reduceMotion && tab === "home" && !seed && !heroHover.hovered && home.length > 1 && player.mode !== "window"
         onTriggered: shiftHero(1)
@@ -1362,7 +1396,8 @@ ApplicationWindow {
         standardButtons:Dialog.Close
         palette.windowText:ink
         background:Rectangle {radius:19;color:"#201c24"}
-        onClosed:{if (pairing || pairImage) rpc("cancelPair");pairing=false;pairImage="";pairStatus=""}
+        onOpened: if(settingsPage==="Аккаунты") {loadIdProviders();loadIdSessions()}
+        onClosed:{if (pairing || pairImage) rpc("cancelPair");pairing=false;pairImage="";pairStatus="";idPass.clear();idRecoveryInput.clear();idRecoverMode=false;idRecovery="";idPairPreview=null;idPairVerifiedCode=""}
         contentItem:ColumnLayout {
             spacing:13
             RowLayout {
@@ -1489,10 +1524,109 @@ ApplicationWindow {
                     }
                     Column {
                         width:parent.width;spacing:10;visible:settingsPage==="Аккаунты"
-                        Text {text:"Подключить телефон";color:ink;font.pixelSize:20;font.weight:Font.Bold}
-                        Text {width:parent.width;text:"Отсканируйте QR-код в настройках AnixQ на Android.";color:muted;wrapMode:Text.Wrap}
+                        Text {text:"AnixQ ID";color:ink;font.pixelSize:20;font.weight:Font.Bold}
+                        Text {width:parent.width;text:accounts.id ? "Аккаунт: "+accounts.idName : "Облачная история и пульт на ваших устройствах.";color:muted;wrapMode:Text.Wrap}
+                        Text {width:parent.width;visible:!accounts.idAvailable;text:"Сервер AnixQ ID ещё не настроен в этой сборке.";color:"#ffb2c5";wrapMode:Text.Wrap}
+                        Column {
+                            visible:!accounts.id && !!accounts.idAvailable
+                            width:parent.width;spacing:8
+                            TextField {id:idName;width:parent.width;placeholderText:"Имя пользователя";maximumLength:40;enabled:!idBusy}
+                            TextField {id:idPass;width:parent.width;placeholderText:idRecoverMode?"Новый пароль (от 12 символов)":"Пароль (для нового аккаунта от 12 символов)";echoMode:TextInput.Password;maximumLength:512;enabled:!idBusy}
+                            TextField {id:idRecoveryInput;visible:idRecoverMode;width:parent.width;placeholderText:"Код восстановления";echoMode:TextInput.Password;maximumLength:128;enabled:!idBusy}
+                            FilmButton {text:idRecoverMode?"Назад ко входу":"Не помню пароль";enabled:!idBusy;onClicked:{idRecoverMode=!idRecoverMode;idPass.clear();idRecoveryInput.clear()}}
+                            CheckBox {id:idMigrate;text:"Импортировать текущую историю и приватный GitHub Gist";checked:false;enabled:!idBusy;width:parent.width}
+                            Text {width:parent.width;text:"Старый Gist и локальные данные останутся без изменений. Без выбора импорта будет отдельная медиатека.";color:muted;wrapMode:Text.Wrap}
+                            RowLayout {
+                                width:parent.width
+                                function sign(register) {
+                                    idBusy=true;idMessage="Подключаемся…";idRecovery=""
+                                    const credentials={username:idName.text.trim(),password:idPass.text,migrate:idMigrate.checked}
+                                    if(idRecoverMode)credentials.recoveryCode=idRecoveryInput.text.trim()
+                                    idPass.clear();idRecoveryInput.clear()
+                                    rpc(idRecoverMode?"idRecover":register?"idRegister":"idLogin",credentials,(data,error)=>{
+                                        idBusy=false
+                                        if(error||!data){idMessage=error||"Не удалось подключиться.";return}
+                                        idRecovery=data.recoveryCode||""
+                                        if(data.error){idMessage=data.error;return}
+                                        accounts=data.accounts;library=data.library;idMessage="AnixQ ID подключён";idRecoverMode=false;loadIdProviders();loadIdSessions()
+                                        remotePanel.stop()
+                                        syncLibrary(true)
+                                    })
+                                }
+                                FilmButton {text:idRecoverMode?"Восстановить":"Войти";primary:true;Layout.fillWidth:true;enabled:!idBusy && !!idName.text.trim() && (idRecoverMode ? idPass.text.length>=12&&!!idRecoveryInput.text.trim() : !!idPass.text);onClicked:parent.sign(false)}
+                                FilmButton {visible:!idRecoverMode;text:"Создать аккаунт";Layout.fillWidth:true;enabled:!idBusy && !!idName.text.trim() && idPass.text.length>=12;onClicked:parent.sign(true)}
+                            }
+                        }
+                        Column {
+                            width:parent.width;visible:!!idRecovery;spacing:6
+                            Text {width:parent.width;wrapMode:Text.Wrap;color:ink;text:"Сохраните код восстановления сейчас. Он показывается один раз."}
+                            Text {width:parent.width;wrapMode:Text.WrapAnywhere;text:idRecovery;color:"#ffb2c5";font.family:"monospace"}
+                            FilmButton {text:"Копировать код";onClicked:copyDesktopText(idRecovery)}
+                        }
+                        Column {
+                            visible:!!accounts.id;width:parent.width;spacing:8
+                            FilmButton {text:"Выйти из AnixQ ID";enabled:!idBusy;onClicked:{
+                                idBusy=true;idMessage="Выход…"
+                                rpc("idLogout",{},(data,error)=>{
+                                    idBusy=false
+                                    if(error||!data){idMessage=error||"Не удалось выйти.";return}
+                                    accounts=data.accounts;library=data.library;idRecovery="";idMessage="Вы вышли";idProviderRows=[];idSessions=[]
+                                    remotePanel.stop();syncLibrary()
+                                })
+                            }}
+                            Text {text:"Активные устройства";color:ink;font.pixelSize:15;font.weight:Font.DemiBold}
+                            Repeater {
+                                model:idSessions
+                                RowLayout {
+                                    required property var modelData
+                                    width:parent.width
+                                    Text {Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:modelData.device+(modelData.id===accounts.idSession?" · это устройство":"")}
+                                    FilmButton {visible:modelData.id!==accounts.idSession;text:"Отключить";enabled:!idBusy;onClicked:{
+                                        idBusy=true
+                                        rpc("idRevoke",{sessionId:modelData.id},(data,error)=>{
+                                            idBusy=false
+                                            if(error){idMessage=error;return}
+                                            idSessions=data.sessions||[];idMessage="Сеанс отключён"
+                                        })
+                                    }}
+                                }
+                            }
+                            Text {text:"Подключить пульт или другое устройство";color:ink;font.pixelSize:15;font.weight:Font.DemiBold}
+                            TextField {id:idDeviceCode;width:parent.width;placeholderText:"Код с другого устройства";maximumLength:20;enabled:!idBusy;onTextChanged:{idPairPreview=null;idPairVerifiedCode=""}}
+                            FilmButton {text:"Проверить код";enabled:!idBusy&&!!idDeviceCode.text.trim();onClicked:{
+                                const code=idDeviceCode.text.trim();idBusy=true;idPairPreview=null
+                                rpc("idPairInspect",{code},(data,error)=>{
+                                    idBusy=false
+                                    if(error){idMessage=error;return}
+                                    if(code!==idDeviceCode.text.trim())return
+                                    idPairPreview=data;idPairVerifiedCode=code;idMessage=""
+                                })
+                            }}
+                            Text {width:parent.width;visible:!!idPairPreview;color:ink;wrapMode:Text.Wrap;text:idPairPreview ? "Разрешить вход: "+idPairPreview.device+" · "+idPairPreview.role+"?" : ""}
+                            FilmButton {text:"Подтвердить вход";visible:!!idPairPreview;primary:true;enabled:!idBusy&&idPairVerifiedCode===idDeviceCode.text.trim();onClicked:{
+                                idBusy=true
+                                rpc("idPairConfirm",{code:idPairVerifiedCode},(data,error)=>{
+                                    idBusy=false
+                                    if(error){idMessage=error;return}
+                                    idDeviceCode.clear();idPairPreview=null;idMessage="Вход устройства подтверждён"
+                                })
+                            }}
+                        }
+                        Text {width:parent.width;text:idMessage;color:muted;wrapMode:Text.Wrap;visible:!!text}
+                        Text {text:"Привязки сервисов";color:ink;font.pixelSize:20;font.weight:Font.Bold}
+                        Text {width:parent.width;text:accounts.id ? "Уже подключённые сервисы продолжают работать локально. Новый способ привязки сервисов пока не перенесён." : "Старый QR доступен для существующих аккаунтов провайдеров.";color:muted;wrapMode:Text.Wrap}
+                        Repeater {
+                            model:accounts.id ? idProviderRows : []
+                            Text {
+                                required property var modelData
+                                width:parent.width;wrapMode:Text.Wrap;color:muted
+                                text:({shikimori:"Шикимори",yummy:"YummyAnime",animelib:"AnimeLib"}[modelData.provider]||modelData.provider)+": "+
+                                     (modelData.local_connected?"подключено на этом устройстве":modelData.reauth_required?"нужен вход на этом устройстве":modelData.configured?"настроено в аккаунте":"не подключено")
+                            }
+                        }
                         FilmButton {
-                            text:pairImage?"Новый QR-код":"Показать QR";primary:true;enabled:!pairing
+                            visible:!accounts.id
+                            text:pairImage?"Новый QR-код":"Показать старый QR";primary:true;enabled:!pairing&&!idBusy
                             onClicked:{
                                 pairing=true;pairStatus="Открываем канал…"
                                 rpc("pair",{},(data,error)=>{
@@ -1503,15 +1637,15 @@ ApplicationWindow {
                                 })
                             }
                         }
-                        Image {source:pairImage;visible:!!pairImage;width:210;height:210;anchors.horizontalCenter:parent.horizontalCenter}
-                        Text {width:parent.width;text:pairStatus;color:muted;wrapMode:Text.Wrap;visible:!!text}
+                        Image {source:pairImage;visible:!!pairImage&&!accounts.id;width:210;height:210;anchors.horizontalCenter:parent.horizontalCenter}
+                        Text {width:parent.width;text:pairStatus;color:muted;wrapMode:Text.Wrap;visible:!!text&&!accounts.id}
                         Text {
                             width:parent.width;color:ink;wrapMode:Text.Wrap
-                            text:["GitHub","AnimeLib","YummyAnime","Шикимори"].filter((_,i)=>[accounts.github,accounts.animelib,accounts.yummy,accounts.shiki][i]).join(" · ") || "Аккаунты не подключены"
+                            text:["GitHub","AnimeLib","YummyAnime","Шикимори"].filter((_,i)=>[accounts.github,accounts.animelib,accounts.yummy,accounts.shiki][i]).join(" · ") || "Сервисы не подключены"
                         }
                         Text {width:parent.width;text:syncStatus;color:muted;wrapMode:Text.Wrap;visible:!!text}
                         Text {text:lastWriteSync?"Последняя синхронизация "+new Date(lastWriteSync).toLocaleTimeString(Qt.locale(),"HH:mm"):"";color:muted;visible:!!text}
-                        FilmButton {text:"Синхронизировать";enabled:!!accounts.github&&!syncing;onClicked:syncLibrary(true)}
+                        FilmButton {text:"Синхронизировать";enabled:cloudSyncEnabled&&!syncing&&!idBusy;onClicked:syncLibrary(true)}
                     }
                 }
             }

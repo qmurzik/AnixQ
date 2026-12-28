@@ -1,3 +1,4 @@
+pub mod identity;
 pub mod catalog;
 pub mod library;
 pub mod pairing;

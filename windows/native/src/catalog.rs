@@ -133,6 +133,8 @@ pub struct ShelfEntry {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Accounts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anixq_id: Option<crate::identity::Identity>,
     pub github: Option<Github>,
     pub animelib: Option<AnimeLib>,
     pub shiki: Option<Shiki>,

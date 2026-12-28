@@ -1,0 +1,5 @@
+[Unit]
+Description=Renew the dedicated AnixQ TLS certificate
+[Service]
+Type=oneshot
+ExecStart=/opt/anixq-certbot/bin/certbot renew --cert-name anixq-id --quiet --deploy-hook "/usr/bin/systemctl reload nginx"

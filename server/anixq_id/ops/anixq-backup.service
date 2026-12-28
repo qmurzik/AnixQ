@@ -1,0 +1,13 @@
+[Unit]
+Description=AnixQ encrypted local database backup
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/opt/anixq-certbot/bin/python /opt/anixq-id/ops/backup.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/anixq-id
+MemoryMax=384M
+CPUQuota=40%

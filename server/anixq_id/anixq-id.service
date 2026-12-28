@@ -9,7 +9,7 @@ WorkingDirectory=/opt/anixq-id
 Environment=ANIXQ_DB=/var/lib/anixq-id/accounts.sqlite3
 Environment=ANIXQ_REGISTER=0
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/anixq-id/venv/bin/uvicorn api:factory --factory --host 127.0.0.1 --port 18765 --workers 1 --limit-concurrency 20 --no-access-log --no-proxy-headers
+ExecStart=/opt/anixq-id/venv/bin/uvicorn api:factory --factory --host 127.0.0.1 --port 18765 --workers 1 --limit-concurrency 96 --ws-max-size 16384 --ws-max-queue 8 --ws-ping-interval 20 --ws-ping-timeout 20 --no-access-log --no-proxy-headers
 Restart=on-failure
 RestartSec=5
 StateDirectory=anixq-id

@@ -14,7 +14,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from live import LiveHub, clean_role
+from pairing import PAIR_SCHEMA, install_pairing
+from rooms import RoomHub
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -104,7 +108,7 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True,exist_ok=True)
         with self.db() as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + PAIR_SCHEMA)
 
     @contextmanager
     def db(self):
@@ -141,6 +145,11 @@ def create_app(path: Path, register_enabled: bool=False):
     kdf=threading.BoundedSemaphore(2)
     dummy=password_hash(secrets.token_urlsafe(32))
     app=FastAPI(title="AnixQ ID staging",docs_url=None,redoc_url=None,openapi_url=None)
+    hub=LiveHub(store)
+    rooms=RoomHub(store,digest)
+    app.add_middleware(CORSMiddleware,allow_origins=["https://qmurzik.github.io"],
+                       allow_methods=["GET","POST","PUT","DELETE","OPTIONS"],
+                       allow_headers=["authorization","content-type"])
 
     @app.middleware("http")
     async def private_headers(request,call_next):
@@ -185,16 +194,31 @@ def create_app(path: Path, register_enabled: bool=False):
                    (sid,account,digest(token),device,now+SESSION_TTL,now))
         return {"session":token,"session_id":sid,"expires":now+SESSION_TTL,"account_id":account}
 
-    def authorize(req:Request,db):
-        auth=req.headers.get("authorization","")
-        token=auth.removeprefix("Bearer ")
-        if not auth.startswith("Bearer ") or not TOKEN.fullmatch(token):
+    def authorize_token(token,db):
+        if not isinstance(token,str) or not TOKEN.fullmatch(token):
             raise HTTPException(401,"unauthorized")
         row=db.execute("SELECT s.*, a.username FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE digest=? AND expires>?",
                        (digest(token),int(time.time()))).fetchone()
         if not row:
             raise HTTPException(401,"unauthorized")
         return row
+
+    def authorize(req:Request,db):
+        auth=req.headers.get("authorization","")
+        if not auth.startswith("Bearer "):
+            raise HTTPException(401,"unauthorized")
+        return authorize_token(auth.removeprefix("Bearer "),db)
+
+    install_pairing(app,store,limiter,body,clean_device,clean_role,digest,
+                    TOKEN,random_token,authorize,new_session)
+
+    @app.websocket("/v1/live")
+    async def live(ws: WebSocket):
+        await hub.websocket(ws,authorize_token,clean_device,limiter)
+
+    @app.websocket("/v1/rooms/live")
+    async def room_live(ws: WebSocket):
+        await rooms.websocket(ws,authorize_token,limiter)
 
     @app.get("/v1/health")
     def health():
@@ -250,7 +274,10 @@ def create_app(path: Path, register_enabled: bool=False):
                 raise HTTPException(401,"invalid_credentials")
             db.execute("UPDATE accounts SET password_hash=?,recovery_hash=? WHERE id=?",(encoded,digest(replacement),row["id"]))
             db.execute("DELETE FROM sessions WHERE account_id=?",(row["id"],))
-            return new_session(db,row["id"],device) | {"username":name,"recovery_code":replacement}
+            result=new_session(db,row["id"],device) | {"username":name,"recovery_code":replacement}
+        hub.prune(row["id"])
+        rooms.prune(row["id"])
+        return result
 
     @app.get("/v1/me")
     def me(req:Request):
@@ -267,17 +294,21 @@ def create_app(path: Path, register_enabled: bool=False):
                 (row["account_id"],int(time.time())))]}
 
     @app.delete("/v1/sessions/{sid}")
-    def revoke(req:Request,sid:str):
+    async def revoke(req:Request,sid:str):
         with store.db() as db:
             row=authorize(req,db)
             db.execute("DELETE FROM sessions WHERE account_id=? AND id=?",(row["account_id"],sid))
+        hub.prune(row["account_id"])
+        rooms.prune(row["account_id"])
         return {"ok":True}
 
     @app.post("/v1/logout")
-    def logout(req:Request):
+    async def logout(req:Request):
         with store.db() as db:
             row=authorize(req,db)
             db.execute("DELETE FROM sessions WHERE id=?",(row["id"],))
+        hub.prune(row["account_id"])
+        rooms.prune(row["account_id"])
         return {"ok":True}
 
     @app.get("/v1/library")
@@ -303,6 +334,7 @@ def create_app(path: Path, register_enabled: bool=False):
                                (encoded,row["account_id"],revision)).rowcount
             if not changed:
                 raise HTTPException(409,"revision_conflict")
+        hub.library_changed(row["account_id"],row["id"],revision+1)
         return {"revision":revision+1,"document":document}
 
     @app.delete("/v1/account")
@@ -316,7 +348,11 @@ def create_app(path: Path, register_enabled: bool=False):
         with store.db() as db:
             row=authorize(req,db)
             db.execute("DELETE FROM accounts WHERE id=? AND password_hash=?",(account,encoded))
+        hub.prune(account)
+        rooms.prune(account)
         return {"ok":True}
+    from provider_links import install_provider_links
+    install_provider_links(app,store,limiter,body,authorize)
     return app
 
 def factory():

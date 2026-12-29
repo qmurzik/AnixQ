@@ -141,8 +141,23 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     SheetRow(Icons.Default.Subtitles, if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод") {
                         frameTranslation.toggleAutomatic(); onClose()
                     }
-                    if (translationState.hasResult || translationState.working || translationState.status!=null)
+                    if (translationState.hasResult) {
+                        SheetRow(Icons.Default.TextFields, "Показать весь перевод") { page="frameResult" }
                         SheetRow(Icons.Default.TextFields, "Убрать перевод") { frameTranslation.clear(); onClose() }
+                    } else if(translationState.working) {
+                        SheetRow(Icons.Default.TextFields, "Отменить перевод") { frameTranslation.clear(); onClose() }
+                    } else if(translationState.status!=null) {
+                        SheetRow(Icons.Default.TextFields, "Закрыть сообщение") { frameTranslation.dismissStatus(); onClose() }
+                    }
+                }
+                "frameResult" -> {
+                    SheetTitle("Перевод надписей")
+                    translationState.resultText?.let { result ->
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(result,fontSize=17.sp,modifier=Modifier.padding(horizontal=20.dp,vertical=12.dp))
+                        }
+                    } ?: Text("Нет доступного перевода",fontSize=14.sp,color=Pal.muted,modifier=Modifier.padding(20.dp))
+                    SheetRow(Icons.Default.TextFields,"Назад") { page="frameTranslate" }
                 }
                 "frameMode" -> {
                     SheetTitle("Режим распознавания")

@@ -40,7 +40,11 @@ jobs:
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb logcat -c
-            adb shell am instrument -w -r -e class ru.qmods.anixq.tv.upscale.FrameTranslationCaptureTest,ru.qmods.anixq.tv.ocr.CloudFrameJpegInstrumentationTest -e anixqLiveCloudOcr true ru.qmods.anixq.tv.test/androidx.test.runner.AndroidJUnitRunner | tee frame-qa/instrumentation.txt
+            adb shell am instrument -w -r -e class ru.qmods.anixq.tv.upscale.FrameTranslationCaptureTest,ru.qmods.anixq.tv.ocr.CloudFrameJpegInstrumentationTest,ru.qmods.anixq.tv.ocr.FrameTranslationResultVisibilityTest -e anixqLiveCloudOcr true ru.qmods.anixq.tv.test/androidx.test.runner.AndroidJUnitRunner | tee frame-qa/instrumentation.txt
+            # Test-only screenshots of the local synthetic fixture; preserve even on assertion failure.
+            for shot in overlay-before.png overlay-result.png overlay-cleared.png; do
+              adb exec-out run-as ru.qmods.anixq.tv cat "files/frame-qa/$shot" > "frame-qa/$shot" 2>/dev/null || rm -f "frame-qa/$shot"
+            done
             adb logcat -d > frame-qa/logcat.txt
             grep -q 'OK (' frame-qa/instrumentation.txt
             ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED' frame-qa/instrumentation.txt

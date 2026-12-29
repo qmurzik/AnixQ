@@ -135,6 +135,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -538,16 +539,6 @@ private fun VideoArea(
             }
         }
         if (listen) ListenOverlay(m) { onListen(false) }
-        if (!listen && !locked) translationState.displayStatus?.let { status ->
-            Row(Modifier.align(Alignment.Center).widthIn(max=320.dp)
-                .padding(horizontal=14.dp).background(Color.Black.copy(alpha=.83f),RoundedCornerShape(14.dp))
-                .padding(horizontal=14.dp,vertical=10.dp),
-                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                if(translationState.working || translationState.modelPreparing)
-                    CircularProgressIndicator(modifier=Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
-                Text(status,color=Color.White,fontSize=13.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-            }
-        }
 
 
         // Gestures (the AnimeLib player; Kodik's page has its own).
@@ -702,6 +693,24 @@ private fun VideoArea(
                     Text("  Разблокировать", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
+
+        // The translated text itself is rendered by Compose above both AndroidView and chrome.
+        // Native overlay children can exist without being visible on some Media3 SurfaceViews.
+        if (m.native && !listen) {
+            translationState.resultText?.let { result ->
+                FrameTranslationResultCard(result, Modifier.align(Alignment.Center).zIndex(20f)
+                    .padding(horizontal=16.dp,vertical=8.dp).widthIn(max=520.dp),landscape=land)
+            } ?: if (!locked) translationState.displayStatus?.let { status ->
+                Row(Modifier.align(Alignment.Center).zIndex(19f).widthIn(max=320.dp)
+                    .padding(horizontal=14.dp).background(Color.Black.copy(alpha=.86f),RoundedCornerShape(14.dp))
+                    .padding(horizontal=14.dp,vertical=10.dp),
+                    horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    if(translationState.working || translationState.modelPreparing)
+                        CircularProgressIndicator(modifier=Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
+                    Text(status,color=Color.White,fontSize=13.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            } else Unit
         }
 
         // Thin progress line while the controls are hidden (portrait).

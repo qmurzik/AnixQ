@@ -3,20 +3,14 @@ package ru.qmods.anixq.tv.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.TextureView
-import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -60,15 +54,24 @@ data class FrameTranslationState(
     val automatic: Boolean = false,
     val script: OcrScript = OcrScript.JAPANESE,
     val working: Boolean = false,
-    val hasResult: Boolean = false,
+    val translatedLines:List<String> = emptyList(),
     val modelStatus: OcrModelStatus?=null,
     val status:String?=null,
 ) {
+    val hasResult:Boolean get()=translatedLines.isNotEmpty()
+    val resultText:String? get()=translatedLines.takeIf{it.isNotEmpty()}?.joinToString("\n")
     val modelPreparing:Boolean get()=mode==FrameTranslationMode.LOCAL && modelStatus?.terminal==false
     val displayStatus:String? get()=if(modelPreparing) modelStatus?.let { value ->
         value.message + (value.progress?.let { " · ${(it*100).toInt()}%" } ?: "")
     } else if(automatic) null else status
 }
+
+/** Single source of truth for visible/manual results. No native view can claim a result is rendered
+ * merely because children were added to an invisible overlay frame. */
+internal fun FrameTranslationState.withVisibleTranslation(lines:List<String>):FrameTranslationState = copy(
+    translatedLines=lines.map{it.trim()}.filter{it.isNotEmpty()}.distinct().take(8),
+    status=null,
+)
 
 internal data class FrameLabel(val block: OcrText, val translated: String)
 internal data class FrameLabelRect(val left: Int, val top: Int, val width: Int, val height: Int)
@@ -203,7 +206,6 @@ class FrameTranslationController(
     private var nextScanAt = 0L
     private var lastBlocks: List<OcrText>? = null
     private var lastFrameHash: Long? = null
-    private var overlay: TranslationOverlay? = null
     private val discontinuityListener = object : Player.Listener {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             invalidate()
@@ -215,7 +217,8 @@ class FrameTranslationController(
         mutable.value=mutable.value.copy(status=message)
         if(notify) say(message)
     }
-    private fun clearStatus() { mutable.value=mutable.value.copy(status=null) }
+    fun dismissStatus() { mutable.value=mutable.value.copy(status=null) }
+    private fun clearStatus() = dismissStatus()
 
     fun prepareLocalModel() {
         if(closed || mutable.value.mode!=FrameTranslationMode.LOCAL || modelJob?.isCompleted==false) return
@@ -334,8 +337,7 @@ class FrameTranslationController(
     fun suspendCapture() { if (!closed) invalidate() }
 
     private fun clearLabels() {
-        overlay?.clear()
-        mutable.value = mutable.value.copy(hasResult = false)
+        mutable.value = mutable.value.copy(translatedLines=emptyList())
         manualResult = false
         visibleCloudSignature = null
     }
@@ -360,8 +362,6 @@ class FrameTranslationController(
         invalidate()
         if (keepPending) manualPending = true
         runCatching { player?.removeListener(discontinuityListener) }
-        overlay?.dispose()
-        overlay = null
         engine = e
         player = current
         engineLoad = e?.loadedAt ?: 0L
@@ -382,6 +382,9 @@ class FrameTranslationController(
             report("Кадр пока недоступен. Дождитесь изображения и повторите перевод.")
         }
         if (!ready || e.isBuffering || !e.firstFrame) {
+            // A paused frame already captured is still valid during brief buffering. The media/seek
+            // listener and generation ticket reject actual scene changes; do not erase the manual result.
+            if(!playing && (manualProcessing || manualResult)) return
             if (mutable.value.hasResult || job?.isActive == true) invalidate()
             return
         }
@@ -507,15 +510,10 @@ class FrameTranslationController(
                     lastFrameHash = null
                     return@launch
                 }
-                val renderer = overlay ?: TranslationOverlay(e).also { overlay = it }
-                if (renderer.show(visibleLabels)) {
-                    lastBlocks = blocks
-                    manualResult = manual
-                    mutable.value = mutable.value.copy(hasResult = true,status=null)
-                } else {
-                    lastFrameHash = null
-                    if (manual) report("Не удалось расположить перевод на экране")
-                }
+                lastBlocks=blocks
+                manualResult=manual
+                mutable.value=mutable.value.withVisibleTranslation(visibleLabels.map{it.translated})
+                if(manual && !mutable.value.hasResult) report("Перевод получен, но в нём нет читаемого текста")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: OcrModelUnavailableException) {
@@ -538,10 +536,10 @@ class FrameTranslationController(
         }
     }
 
-    private fun cloudStillAllowed(e:ExoEngine,ticket:Long):Boolean =
+    private fun cloudStillAllowed(e:ExoEngine,ticket:Long,requireReady:Boolean=true,requireFocus:Boolean=true):Boolean =
         !closed && ticket==generation && engine===e && mutable.value.mode==FrameTranslationMode.CLOUD &&
             consent.getBoolean("cloud_allowed_v1",false) && e.view.isAttachedToWindow && e.view.isShown &&
-            e.exo.playbackState==Player.STATE_READY && e.view.hasWindowFocus() &&
+            (!requireReady || e.exo.playbackState==Player.STATE_READY) && (!requireFocus || e.view.hasWindowFocus()) &&
             e.exo.currentMediaItem?.localConfiguration?.drmConfiguration==null && !e.exo.isPlayingAd &&
             (((e.view.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE)==0 &&
             (((generateSequence(e.view.rootView.context) { c -> (c as? android.content.ContextWrapper)?.baseContext?.takeIf { it!==c } }
@@ -584,7 +582,7 @@ class FrameTranslationController(
                 val translated=previous.labels
                 if(translated!=null) {
                     if(translated.isEmpty()) {
-                        clearLabels(); if(manual) report("Надписи на выбранном языке не найдены")
+                        clearLabels(); if(manual) report("Надписи на выбранном языке не найдены. Проверьте язык или попробуйте другой кадр.")
                     } else renderCloud(e,translated,manual,sig)
                     return
                 }
@@ -605,8 +603,9 @@ class FrameTranslationController(
             }
             lastCloudSentAt=SystemClock.elapsedRealtime()
             val result=client.recognize(jpeg,script)
-            android.util.Log.i("AnixQFrameOCR","cloud "+result.diagnostic.safeString())
-            if(!cloudStillAllowed(e,ticket)) {
+            android.util.Log.i("AnixQFrameOCR","cloud "+result.diagnostic.safeString()+
+                if(result is CloudOcrResult.Success) " labels="+result.labels.size else "")
+            if(!cloudStillAllowed(e,ticket,requireReady=!manual,requireFocus=!manual)) {
                 if(manual && ticket==generation) report("Кадр больше не доступен для перевода. Повторите на паузе.")
                 return
             }
@@ -632,7 +631,7 @@ class FrameTranslationController(
             }
             if(values.isEmpty()) {
                 clearLabels()
-                if(manual) report("Надписи на выбранном языке не найдены")
+                if(manual) report("Надписи на выбранном языке не найдены. Проверьте язык или попробуйте другой кадр.")
                 return
             }
             renderCloud(e,values,manual,sig)
@@ -640,25 +639,15 @@ class FrameTranslationController(
     }
 
     private fun renderCloud(e:ExoEngine,values:List<CloudOcrLabel>,manual:Boolean,sig:CloudFrameSignature?) {
-        if(values.isEmpty()) { clearLabels(); return }
-        val renderer=overlay ?: TranslationOverlay(e).also { overlay=it }
-        // Model-suggested coordinates are approximate. Use a single readable card if any are absent
-        // or very broad, or if labels overlap (never invent positions).
-        val localized=values.mapNotNull { item -> item.box?.let { FrameLabel(it,item.translated) } }
-        val safeBoxes=localized.size==values.size && localized.all { it.block.right-it.block.left<.8f &&
-            it.block.bottom-it.block.top<.7f } && localized.indices.none { i ->
-            (i+1 until localized.size).any { j ->
-                val a=localized[i].block; val b=localized[j].block
-                minOf(a.right,b.right)>maxOf(a.left,b.left) && minOf(a.bottom,b.bottom)>maxOf(a.top,b.top)
-            }
-        }
-        val shown=(safeBoxes && renderer.show(localized)) || renderer.showCard(values.map { it.translated })
-        if(shown) {
+        if(values.isEmpty() || engine!==e) { clearLabels(); return }
+        // Render through the same Compose video UI as player controls. Approximate vision-model boxes
+        // are deliberately not used to cover possibly unrelated image regions.
+        mutable.value=mutable.value.withVisibleTranslation(values.map{it.translated})
+        if(mutable.value.hasResult) {
             manualResult=manual
             visibleCloudSignature=if(manual)null else sig
             nextCloudValidationAt=SystemClock.elapsedRealtime()+1400L
-            mutable.value=mutable.value.copy(hasResult=true,status=null)
-        } else if(manual) report("Не удалось расположить перевод на экране")
+        } else if(manual) report("Перевод получен, но в нём нет читаемого текста")
     }
 
     fun dispose() {
@@ -668,8 +657,6 @@ class FrameTranslationController(
         runCatching { player?.removeListener(discontinuityListener) }
         player = null
         engine = null
-        overlay?.dispose()
-        overlay = null
         cloudHistory.clear()
         val preparing=modelJob
         resetModelWatch()
@@ -688,117 +675,5 @@ class FrameTranslationController(
                 hash * 31 + ((Color.red(pixel) + Color.green(pixel) + Color.blue(pixel)) / 24)
             }
         } finally { if (sample !== bitmap) sample.recycle() }
-    }
-}
-
-/** Native noninteractive label layer; both the video and the labels receive the same outer zoom transform. */
-@OptIn(UnstableApi::class)
-private class TranslationOverlay(private val engine: ExoEngine) {
-    private val parent = engine.view.overlayFrameLayout
-    private val layer = FrameLayout(engine.view.context).apply {
-        isClickable = false
-        isFocusable = false
-        descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        clipChildren = true
-    }
-    private var labels: List<FrameLabel> = emptyList()
-    private var card: List<String> = emptyList()
-    private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> drawLabels() }
-    init {
-        parent?.addView(layer,FrameLayout.LayoutParams(-1,-1))
-        parent?.addOnLayoutChangeListener(layoutListener)
-    }
-    fun clear() { labels = emptyList(); card = emptyList(); layer.removeAllViews() }
-    fun dispose() {
-        clear()
-        parent?.removeOnLayoutChangeListener(layoutListener)
-        parent?.removeView(layer)
-    }
-    fun show(values: List<FrameLabel>): Boolean {
-        if (parent == null) return false
-        labels = values
-        card = emptyList()
-        drawLabels()
-        return layer.childCount > 0
-    }
-
-    fun showCard(lines: List<String>):Boolean {
-        if(parent==null) return false
-        card=lines.take(5)
-        labels=emptyList()
-        drawLabels()
-        return layer.childCount>0
-    }
-
-    private fun drawLabels() {
-        val root = parent ?: return
-        val surface = engine.view.videoSurfaceView ?: return
-        if (root.width <= 0 || root.height <= 0 || surface.width <= 0 || surface.height <= 0) return
-        // Both views have the PlayerView ancestor. Sum local layout offsets, avoiding screen-scale conversion.
-        fun location(view: View): Pair<Int, Int>? {
-            var x = 0; var y = 0
-            var child: View? = view
-            while (child != engine.view && child != null) {
-                x += child.left - child.scrollX
-                y += child.top - child.scrollY
-                child = child.parent as? View
-            }
-            return if (child == engine.view) x to y else null
-        }
-        val s = location(surface) ?: return
-        val p = location(root) ?: return
-        layer.removeAllViews()
-        val density = root.resources.displayMetrics.density
-        val padding = (6*density).roundToInt().coerceAtLeast(2)
-        val maxFontPx = 26 * root.resources.displayMetrics.scaledDensity
-        val minFontPx = 12 * root.resources.displayMetrics.scaledDensity
-        val fontPx = (surface.height * .043f).coerceIn(minFontPx,maxFontPx)
-        if(card.isNotEmpty()) {
-            val width=minOf(root.width,(root.width*.82f).roundToInt()).coerceAtLeast(1)
-            val tv=TextView(root.context).apply {
-                text=card.joinToString("\n")
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX,fontPx)
-                gravity=Gravity.CENTER
-                setPadding(padding*2,padding,padding*2,padding)
-                background=GradientDrawable().apply { cornerRadius=12*density; setColor(Color.argb(230,12,16,24)) }
-                isClickable=false; isFocusable=false
-                includeFontPadding=false
-                maxLines=6
-                ellipsize=android.text.TextUtils.TruncateAt.END
-            }
-            layer.addView(tv,FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin=maxOf(padding,(root.height*.1f).roundToInt())
-            })
-            return
-        }
-        for (item in labels) {
-            val bounds = frameLabelRect(item.block, s.first-p.first, s.second-p.second,
-                surface.width,surface.height,root.width,root.height,(fontPx*5).roundToInt()) ?: continue
-            val tv = TextView(root.context).apply {
-                text = item.translated
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX,fontPx)
-                gravity = Gravity.CENTER
-                setPadding(padding,padding,padding,padding)
-                background = GradientDrawable().apply {
-                    cornerRadius = 9*density
-                    setColor(Color.argb(215,12,16,24))
-                }
-                isClickable = false
-                isFocusable = false
-                includeFontPadding = false
-                maxLines = 4
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }
-            tv.measure(View.MeasureSpec.makeMeasureSpec(bounds.width,View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(root.height,View.MeasureSpec.AT_MOST))
-            val top = (bounds.top + (bounds.height-tv.measuredHeight)/2).coerceIn(0,max(0,root.height-tv.measuredHeight))
-            layer.addView(tv, FrameLayout.LayoutParams(bounds.width, -2).apply {
-                leftMargin = bounds.left
-                topMargin = top
-                gravity = Gravity.TOP or Gravity.LEFT
-            })
-        }
     }
 }

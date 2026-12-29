@@ -66,4 +66,20 @@ class FrameTranslationLayoutTest {
         assertFalse(ready.modelPreparing)
         assertEquals("Модель готова",ready.displayStatus)
     }
+    @Test fun resultExistsOnlyWhenActualRussianTextCanBePainted() {
+        val noText=FrameTranslationState(status="Надписи не найдены")
+        assertFalse(noText.hasResult)
+        assertNull(noText.resultText)
+        assertEquals("Надписи не найдены",noText.displayStatus)
+        val blank=noText.withVisibleTranslation(listOf(" ","\n"))
+        assertFalse(blank.hasResult)
+        assertNull(blank.resultText)
+        val result=noText.withVisibleTranslation(listOf(" Да ","Да","Нет"))
+        assertTrue(result.hasResult)
+        assertEquals("Да\nНет",result.resultText)
+        assertNull(result.status)
+        // Clearing visible text cannot leave a stale hasResult flag.
+        assertFalse(result.copy(translatedLines=emptyList()).hasResult)
+        assertNull(result.copy(translatedLines=emptyList()).resultText)
+    }
 }

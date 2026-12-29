@@ -97,6 +97,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
@@ -1028,15 +1029,6 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
                 .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 20.dp, vertical = 10.dp))
         }
 
-        if (dialog == null && panel == Panel.NONE) translationState.displayStatus?.let { status ->
-            Column(Modifier.align(Alignment.Center).widthIn(max=560.dp).background(Color.Black.copy(alpha=.86f),
-                RoundedCornerShape(18.dp)).padding(horizontal=22.dp,vertical=15.dp),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                if(translationState.working || translationState.modelPreparing) { Spinner(); Spacer(Modifier.height(8.dp)) }
-                Text(status,fontSize=19.sp,color=Color.White,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-            }
-        }
-
         // Pause screen: what you're watching, calmly, until you press OK.
         AnimatedVisibility(!controls && !m.playing && m.message == null && !showNext && panel == Panel.NONE &&
             !translationState.hasResult && !translationState.working && translationState.displayStatus==null &&
@@ -1088,6 +1080,20 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
             AnimatedVisibility(panel == Panel.EPISODES, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)) {
                 EpisodesPanel(m) { i -> panel = Panel.NONE; controls = false; m.load(i) }
+            }
+        }
+        // Real Compose result, painted last above both the native surface and controls.
+        if (m.native && dialog == null && panel == Panel.NONE) {
+            val result=translationState.resultText
+            if(result!=null) {
+                FrameTranslationResultCard(result,Modifier.align(Alignment.Center).zIndex(20f).padding(horizontal=48.dp,vertical=30.dp))
+            } else translationState.displayStatus?.let { status ->
+                Column(Modifier.align(Alignment.Center).zIndex(19f).widthIn(max=560.dp).background(Color.Black.copy(alpha=.86f),
+                    RoundedCornerShape(18.dp)).padding(horizontal=22.dp,vertical=15.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    if(translationState.working || translationState.modelPreparing) { Spinner(); Spacer(Modifier.height(8.dp)) }
+                    Text(status,fontSize=19.sp,color=Color.White,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                }
             }
         }
     }
@@ -1203,18 +1209,23 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
                 add("language" to Choice("Язык надписей", hint = translationState.script.frameLanguageLabel()))
                 if(!cloud) add("model" to Choice(if(translationState.modelPreparing)"Остановить ожидание модели" else "Проверить модель",
                     hint=translationState.modelStatus?.let{value->value.message+(value.progress?.let{" · ${(it*100).toInt()}%"}?:"")}))
-                if(translationState.status!=null) add("status" to Choice("Последний результат",hint=translationState.status))
+                if(translationState.status!=null) add("status" to Choice("Последнее сообщение",hint=translationState.status))
 
                 add("manual" to Choice("Перевести текущий кадр", hint = if(cloud) "С паузой; кадр отправляется серверу" else "С паузой; серверу только распознанный текст"))
                 add("auto" to Choice(if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint = if(cloud) "Редкие устойчивые кадры с вероятными надписями" else "Серверу передаётся только текст"))
-                if (translationState.hasResult || translationState.working || translationState.status!=null) add("clear" to Choice("Убрать перевод"))
+                if(translationState.hasResult) {
+                    add("showResult" to Choice("Показать перевод",hint=translationState.resultText))
+                    add("clear" to Choice("Убрать перевод"))
+                } else if(translationState.working) add("clear" to Choice("Отменить перевод"))
+                else if(translationState.status!=null) add("dismissStatus" to Choice("Закрыть сообщение"))
             }
             menu("Перевод надписей", choices.map { it.second }) { i ->
                 when (choices[i].first) {
                     "mode" -> setDialog("frameMode")
                     "language" -> setDialog("frameLanguage")
                     "model" -> if(translationState.modelPreparing) frameTranslation.cancelModelPreparation() else frameTranslation.prepareLocalModel()
-                    "status" -> setDialog(null)
+                    "status","showResult" -> setDialog(null)
+                    "dismissStatus" -> { setDialog(null); frameTranslation.dismissStatus() }
                     "manual" -> { setDialog(null); if (m.playing) m.toggle(); frameTranslation.translateFrame() }
                     "auto" -> { setDialog(null); frameTranslation.toggleAutomatic() }
                     "clear" -> { setDialog(null); frameTranslation.clear() }

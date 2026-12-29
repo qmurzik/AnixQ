@@ -257,7 +257,12 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val translationVisible by rememberUpdatedState(!minimized && !Pip.videoOnly && !listen && m.native)
+    val translationForeground = !minimized && !Pip.videoOnly && !listen && m.native
+    DisposableEffect(translationForeground) {
+        if (!translationForeground) frameTranslation.suspendCapture()
+        onDispose { frameTranslation.suspendCapture() }
+    }
+    val translationVisible by rememberUpdatedState(translationForeground)
     val translationMenuOpen by rememberUpdatedState(moreOpen || panel != null || roomOpen || frame != null || who != null || noteOpen || m.breakPrompt || m.ratePrompt)
     LaunchedEffect(m, frameTranslation, lifecycle) {
         while (true) {

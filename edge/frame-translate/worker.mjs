@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { handle } from './handler.mjs';
+import { handleOcr } from './ocr.mjs';
 import { BudgetStore } from './budget.mjs';
 
 export class FrameBudget extends DurableObject {
@@ -13,8 +14,8 @@ export class FrameBudget extends DurableObject {
   }
   begin(ipKey, key, units) { return this.budget.begin(ipKey, key, units); }
   stopUntilTomorrow() { this.budget.stopUntilTomorrow(); }
-  async finish(key, lease, translated) {
-    const ok = this.budget.finish(key, lease, translated);
+  async finish(key, lease, translated, actualNeurons) {
+    const ok = this.budget.finish(key, lease, translated, actualNeurons);
     if (ok && translated) await this.ensureCleanup();
     return ok;
   }
@@ -27,4 +28,9 @@ export class FrameBudget extends DurableObject {
   }
   async alarm() { await this.ensureCleanup(); }
 }
-export default { fetch:handle };
+export default {
+  fetch(request, env) {
+    return new URL(request.url).pathname === '/v1/frame-ocr'
+      ? handleOcr(request, env) : handle(request, env);
+  }
+};

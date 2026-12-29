@@ -96,3 +96,13 @@ test('paid-only provider restriction disables further calls, does not choose ano
   const r=await handle(makeRequest(payload),f.e);assert.equal(r.status,503);assert.equal(stopped,true);
   assert.deepEqual(await r.json(),{error:'unavailable'});
 });
+
+test('validated text response settles actual usage but malformed response keeps original reserved amount',async()=>{
+  const f=env(),good={choices:[{finish_reason:'stop',message:{content:JSON.stringify({text:russian})}}],usage:{neurons:1.46}};
+  f.e.AI.run=async()=>good;
+  assert.equal((await handle(makeRequest(payload),f.e)).status,200);
+  assert.deepEqual(f.finishes[0].slice(1),['test-lease',russian,1.46]);
+  const g=env();g.e.AI.run=async()=>({...good,choices:[{finish_reason:'length',message:{content:JSON.stringify({text:russian})}}]});
+  assert.equal((await handle(makeRequest(payload),g.e)).status,502);
+  assert.deepEqual(g.finishes[0].slice(1),['test-lease',null]);
+});

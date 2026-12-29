@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.ui.FrameTranslationController
+import ru.qmods.anixq.tv.ui.FrameTranslationMode
 import ru.qmods.anixq.tv.ui.frameTranslationScripts
 import ru.qmods.anixq.tv.ui.frameLanguageLabel
 import androidx.compose.runtime.collectAsState
@@ -117,8 +118,11 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
             when (page) {
                 "frameTranslate" -> {
                     SheetTitle("Перевод надписей")
-                    Text("Текст распознаётся на устройстве. Серверу перевода передаётся только распознанный текст, не изображение. При первом запуске потребуется загрузить модель.",
+                    val cloud=translationState.mode==FrameTranslationMode.CLOUD
+                    Text(if(cloud) "Облачный режим: кадры видео отправляются на сервер распознавания. Автоматический режим проверяет только устойчивые вероятные надписи; он не переводит непрерывный видеопоток."
+                        else "Локальный режим: текст распознаётся на устройстве. Серверу перевода передаётся только распознанный текст, не изображение. При первом запуске потребуется загрузить модель.",
                         fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                    SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный" else "Локальный") { page = "frameMode" }
                     SheetRow(Icons.Default.TextFields, "Язык надписей", translationState.script.frameLanguageLabel()) { page = "frameLanguage" }
                     SheetRow(Icons.Default.CameraAlt, "Перевести текущий кадр", "с паузой") {
                         m.pause(); frameTranslation.translateFrame(); onClose()
@@ -128,6 +132,22 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     }
                     if (translationState.hasResult || translationState.working)
                         SheetRow(Icons.Default.TextFields, "Убрать перевод") { frameTranslation.clear(); onClose() }
+                }
+                "frameMode" -> {
+                    SheetTitle("Режим распознавания")
+                    SheetRow(Icons.Default.TextFields,"Локальный",if(translationState.mode==FrameTranslationMode.LOCAL)"✓" else null) {
+                        frameTranslation.useLocalOcr(); page="frameTranslate"
+                    }
+                    SheetRow(Icons.Default.CameraAlt,"Облачный",if(translationState.mode==FrameTranslationMode.CLOUD)"✓" else null) {
+                        page="frameCloudConsent"
+                    }
+                }
+                "frameCloudConsent" -> {
+                    SheetTitle("Разрешение облачного режима")
+                    Text("Вы разрешаете отправлять отдельные изображения из открытого видео на сервер AnixQ и его сервис распознавания для перевода. Передаётся только кадр без звука и интерфейса приложения. Автоперевод выключен по умолчанию и работает только во время открытого воспроизведения. Разрешение можно отозвать, выбрав локальный режим.",
+                        fontSize=15.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=12.dp))
+                    SheetRow(Icons.Default.CameraAlt,"Разрешить отправку кадров") { frameTranslation.allowCloudOcr(); page="frameTranslate" }
+                    SheetRow(Icons.Default.TextFields,"Не сейчас") { page="frameMode" }
                 }
                 "frameLanguage" -> {
                     SheetTitle("Язык надписей")

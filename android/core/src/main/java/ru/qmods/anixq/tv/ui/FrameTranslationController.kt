@@ -33,6 +33,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import ru.qmods.anixq.tv.data.FrameTextTranslator
+import ru.qmods.anixq.tv.data.FrameCloudOcrClient
+import ru.qmods.anixq.tv.data.CloudOcrLabel
 import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.ocr.FrameOcrEngine
 import ru.qmods.anixq.tv.data.ocr.OcrScript
@@ -47,7 +49,10 @@ val frameTranslationScripts = listOf(
 )
 fun OcrScript.frameLanguageLabel(): String = frameTranslationScripts.firstOrNull { it.first == this }?.second ?: languageTag
 
+enum class FrameTranslationMode { LOCAL, CLOUD }
+
 data class FrameTranslationState(
+    val mode: FrameTranslationMode = FrameTranslationMode.LOCAL,
     val automatic: Boolean = false,
     val script: OcrScript = OcrScript.JAPANESE,
     val working: Boolean = false,
@@ -159,10 +164,19 @@ class FrameTranslationController(
     private val scope: CoroutineScope,
     private val say: (String) -> Unit,
 ) {
-    private val mutable = MutableStateFlow(FrameTranslationState())
+    // Separate device-local, explicit consent; never enable cloud or auto mode as a fallback.
+    private val consent = context.getSharedPreferences("frame_ocr_privacy", Context.MODE_PRIVATE)
+    private val mutable = MutableStateFlow(FrameTranslationState(mode =
+        if (consent.getBoolean("cloud_allowed_v1",false)) FrameTranslationMode.CLOUD else FrameTranslationMode.LOCAL))
     val state = mutable.asStateFlow()
     private var ocr: FrameOcrEngine? = null
     private var translator: FrameTextTranslator? = null
+    private var cloudClient: FrameCloudOcrClient? = null
+    private var lastCloudSentAt = Long.MIN_VALUE / 2
+    private data class CloudHistoryEntry(val signature:CloudFrameSignature,var labels:List<CloudOcrLabel>?=null)
+    private val cloudHistory = ArrayDeque<CloudHistoryEntry>()
+    private var visibleCloudSignature: CloudFrameSignature? = null
+    private var nextCloudValidationAt = 0L
     private var prepared: OcrScript? = null
     private var player: Player? = null
     private var engine: ExoEngine? = null
@@ -184,9 +198,29 @@ class FrameTranslationController(
     }
 
     private fun networkReady(): Boolean {
-        val client = translator ?: FrameTextTranslator().also { translator = it }
-        if (!client.isConfigured) say("Перевод недоступен: сервер не настроен")
-        return client.isConfigured
+        val configured = if (mutable.value.mode == FrameTranslationMode.CLOUD) {
+            if (!consent.getBoolean("cloud_allowed_v1",false)) return false
+            (cloudClient ?: FrameCloudOcrClient().also { cloudClient=it }).isConfigured
+        } else (translator ?: FrameTextTranslator().also { translator = it }).isConfigured
+        if (!configured) say("Перевод недоступен: сервер не настроен")
+        return configured
+    }
+
+    /** Called only by the explicit confirmation page, not by merely opening translation settings. */
+    fun allowCloudOcr() {
+        if (closed) return
+        invalidate()
+        consent.edit().putBoolean("cloud_allowed_v1",true).apply()
+        mutable.value = mutable.value.copy(mode=FrameTranslationMode.CLOUD,automatic=false)
+        cloudHistory.clear()
+    }
+
+    fun useLocalOcr() {
+        if (closed) return
+        invalidate()
+        consent.edit().remove("cloud_allowed_v1").apply()
+        mutable.value = mutable.value.copy(mode=FrameTranslationMode.LOCAL,automatic=false)
+        cloudHistory.clear()
     }
 
     fun setScript(script: OcrScript) {
@@ -194,9 +228,10 @@ class FrameTranslationController(
         invalidate()
         mutable.value = mutable.value.copy(script = script, automatic = false)
         prepared = null
+        cloudHistory.clear()
     }
 
-    /** Menu action is explicit consent to send only recognized text, never an image. */
+    /** Menu action starts the chosen mode. Cloud image processing additionally requires persisted explicit consent. */
     fun translateFrame() {
         if (closed || !networkReady()) return
         invalidate()
@@ -227,6 +262,7 @@ class FrameTranslationController(
         overlay?.clear()
         mutable.value = mutable.value.copy(hasResult = false)
         manualResult = false
+        visibleCloudSignature = null
     }
 
     private fun invalidate() {
@@ -275,16 +311,40 @@ class FrameTranslationController(
         }
         val manual = manualPending
         if (!manual && (!mutable.value.automatic || !playing)) return
-        if (job?.isCompleted == false || SystemClock.elapsedRealtime() < nextScanAt) return
+        val now = SystemClock.elapsedRealtime()
+        val cloud = mutable.value.mode == FrameTranslationMode.CLOUD
+        if (job?.isCompleted == false) return
+        if(cloud && !e.view.hasWindowFocus()) return
+        if (!manual && now < nextScanAt) {
+            // Validate an existing cloud card locally between uploads so it never lingers on a new scene.
+            if (cloud && visibleCloudSignature != null && now >= nextCloudValidationAt) {
+                val expected = visibleCloudSignature ?: return
+                val ticket = generation
+                nextCloudValidationAt = now + 1400L
+                job = scope.launch {
+                    var small:Bitmap?=null
+                    try {
+                        val frame=e.captureTranslationFrame(640)
+                        small=frame
+                        val fresh=frame?.let { withContext(Dispatchers.Default) { cloudFrameSignature(it) } }
+                        if (ticket==generation && (fresh==null || !sameCloudCandidate(expected,fresh))) clearLabels()
+                    } catch (cancelled:CancellationException) { throw cancelled }
+                    catch (_:Exception) { if(ticket==generation) clearLabels() }
+                    finally { small?.recycle() }
+                }
+            }
+            return
+        }
         manualPending = false
         val script = mutable.value.script
         val ticket = generation
         val edge = if (Store.weakDevice && !manual) 960 else 1280
-        nextScanAt = SystemClock.elapsedRealtime() + if (Store.weakDevice) 3200 else 1800
+        nextScanAt = now + if (cloud) 6500L else if (Store.weakDevice) 3200L else 1800L
         mutable.value = mutable.value.copy(working = true)
         job = scope.launch {
             var bitmap: Bitmap? = null
             try {
+                if (cloud) { scanCloud(e,manual,ticket,script); return@launch }
                 val reader = ocr ?: FrameOcrEngine(context.applicationContext).also { ocr = it }
                 // Prepare first. Never acquire a frame while waiting for the model download.
                 if (prepared != script) {
@@ -385,13 +445,126 @@ class FrameTranslationController(
                 if (ticket == generation) {
                     lastFrameHash = null
                     nextScanAt = SystemClock.elapsedRealtime() + 5000
-                    if (manual) say("Не удалось распознать надписи")
+                    if (manual) say(if (cloud) "Не удалось получить облачный перевод" else "Не удалось распознать надписи")
                 }
             } finally {
                 bitmap?.recycle()
                 mutable.value = mutable.value.copy(working = false)
             }
         }
+    }
+
+    private fun cloudStillAllowed(e:ExoEngine,ticket:Long):Boolean =
+        !closed && ticket==generation && engine===e && mutable.value.mode==FrameTranslationMode.CLOUD &&
+            consent.getBoolean("cloud_allowed_v1",false) && e.view.isAttachedToWindow && e.view.isShown &&
+            e.exo.playbackState==Player.STATE_READY && e.view.hasWindowFocus() &&
+            e.exo.currentMediaItem?.localConfiguration?.drmConfiguration==null && !e.exo.isPlayingAd &&
+            (((e.view.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE)==0 &&
+            (((generateSequence(e.view.rootView.context) { c -> (c as? android.content.ContextWrapper)?.baseContext?.takeIf { it!==c } }
+                .filterIsInstance<android.app.Activity>().firstOrNull()?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE)==0)
+
+    private suspend fun scanCloud(e:ExoEngine,manual:Boolean,ticket:Long,script:OcrScript) {
+        if (!cloudStillAllowed(e,ticket)) return
+        val client=cloudClient ?: FrameCloudOcrClient().also { cloudClient=it }
+        if (!client.isConfigured || client.isRateLimited) {
+            if(manual) say(if(client.isRateLimited) "Лимит облачного перевода исчерпан. Попробуйте позже" else "Сервер перевода недоступен")
+            return
+        }
+        // Upload no more often than one request per 6.5s, even after a seek or menu changes.
+        if (!manual && SystemClock.elapsedRealtime()-lastCloudSentAt<6500L) return
+        var owned:Bitmap?=null
+        try {
+            var frame=e.captureTranslationFrame(if(manual)1280 else 960) ?: run {
+                if(manual) say("Этот кадр нельзя распознать")
+                clearLabels(); return
+            }
+            owned=frame
+            var sig=withContext(Dispatchers.Default){cloudFrameSignature(frame)}
+            if(!cloudStillAllowed(e,ticket)) return
+            if(!manual) {
+                if(sig?.candidate!=true) { clearLabels(); return }
+                // Compare two samples of likely text at least 0.9s apart. Fast cuts and moving overlays are ignored.
+                delay(900)
+                val second=e.captureTranslationFrame(960) ?: run { clearLabels(); return }
+                frame.recycle(); owned=second; frame=second
+                val latest=withContext(Dispatchers.Default){cloudFrameSignature(second)}
+                if(latest==null || !sameCloudCandidate(sig,latest)) { clearLabels(); return }
+                sig=latest
+            }
+            if(!cloudStillAllowed(e,ticket)) return
+            val frameAt=e.exo.currentPosition
+            val previous=sig?.takeIf{it.candidate}?.let { signature ->
+                cloudHistory.firstOrNull { sameCloudCandidate(it.signature,signature) }
+            }
+            if(previous!=null) {
+                val translated=previous.labels
+                if(translated!=null) {
+                    if(translated.isEmpty()) {
+                        clearLabels(); if(manual) say("Надписи на выбранном языке не найдены")
+                    } else renderCloud(e,translated,manual,sig)
+                    return
+                }
+                // Failed/stale response is not repeatedly sent automatically. User may explicitly retry.
+                if(!manual) { clearLabels(); return }
+                cloudHistory.remove(previous)
+            }
+            val jpeg=withContext(Dispatchers.Default){cloudFrameJpeg(frame)}
+            if(jpeg==null || !cloudStillAllowed(e,ticket)) return
+            // Clear prior scene before asking the remote processor. No raw image goes to disk or text-only route.
+            clearLabels()
+            val entry=sig?.takeIf{it.candidate}?.let { signature ->
+                CloudHistoryEntry(signature).also {
+                    cloudHistory.addFirst(it)
+                    if(cloudHistory.size>12) cloudHistory.removeLast()
+                }
+            }
+            lastCloudSentAt=SystemClock.elapsedRealtime()
+            val values=client.recognize(jpeg,script)
+            if(!cloudStillAllowed(e,ticket)) return
+            if(values==null) {
+                if(manual) say(if(client.isRateLimited) "Лимит облачного перевода. Попробуйте позже" else "Облачный перевод временно недоступен")
+                return
+            }
+            entry?.labels=values
+            if(manual && (e.exo.isPlaying || kotlin.math.abs(e.exo.currentPosition-frameAt)>400L)) return
+            if(!manual) {
+                if(sig==null) return
+                // Recheck visually, using local low-resolution signature only, after network response.
+                owned?.recycle(); owned=null
+                val check=e.captureTranslationFrame(640) ?: return
+                owned=check
+                val current=withContext(Dispatchers.Default){cloudFrameSignature(check)}
+                if(!cloudStillAllowed(e,ticket) || current==null || !sameCloudCandidate(sig,current)) return
+            }
+            if(values.isEmpty()) {
+                clearLabels()
+                if(manual) say("Надписи на выбранном языке не найдены")
+                return
+            }
+            renderCloud(e,values,manual,sig)
+        } finally { owned?.recycle() }
+    }
+
+    private fun renderCloud(e:ExoEngine,values:List<CloudOcrLabel>,manual:Boolean,sig:CloudFrameSignature?) {
+        if(values.isEmpty()) { clearLabels(); return }
+        val renderer=overlay ?: TranslationOverlay(e).also { overlay=it }
+        // Model-suggested coordinates are approximate. Use a single readable card if any are absent
+        // or very broad, or if labels overlap (never invent positions).
+        val localized=values.mapNotNull { item -> item.box?.let { FrameLabel(it,item.translated) } }
+        val safeBoxes=localized.size==values.size && localized.all { it.block.right-it.block.left<.8f &&
+            it.block.bottom-it.block.top<.7f } && localized.indices.none { i ->
+            (i+1 until localized.size).any { j ->
+                val a=localized[i].block; val b=localized[j].block
+                minOf(a.right,b.right)>maxOf(a.left,b.left) && minOf(a.bottom,b.bottom)>maxOf(a.top,b.top)
+            }
+        }
+        val shown=(safeBoxes && renderer.show(localized)) || renderer.showCard(values.map { it.translated })
+        if(shown) {
+            manualResult=manual
+            visibleCloudSignature=if(manual)null else sig
+            nextCloudValidationAt=SystemClock.elapsedRealtime()+1400L
+            mutable.value=mutable.value.copy(hasResult=true)
+        } else if(manual) say("Не удалось расположить перевод на экране")
     }
 
     fun dispose() {
@@ -403,6 +576,7 @@ class FrameTranslationController(
         engine = null
         overlay?.dispose()
         overlay = null
+        cloudHistory.clear()
         val reader = ocr
         val running = job
         if (running?.isCompleted == false) running.invokeOnCompletion { reader?.close() } else reader?.close()
@@ -432,12 +606,13 @@ private class TranslationOverlay(private val engine: ExoEngine) {
         clipChildren = true
     }
     private var labels: List<FrameLabel> = emptyList()
+    private var card: List<String> = emptyList()
     private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> drawLabels() }
     init {
         parent?.addView(layer,FrameLayout.LayoutParams(-1,-1))
         parent?.addOnLayoutChangeListener(layoutListener)
     }
-    fun clear() { labels = emptyList(); layer.removeAllViews() }
+    fun clear() { labels = emptyList(); card = emptyList(); layer.removeAllViews() }
     fun dispose() {
         clear()
         parent?.removeOnLayoutChangeListener(layoutListener)
@@ -446,8 +621,17 @@ private class TranslationOverlay(private val engine: ExoEngine) {
     fun show(values: List<FrameLabel>): Boolean {
         if (parent == null) return false
         labels = values
+        card = emptyList()
         drawLabels()
         return layer.childCount > 0
+    }
+
+    fun showCard(lines: List<String>):Boolean {
+        if(parent==null) return false
+        card=lines.take(5)
+        labels=emptyList()
+        drawLabels()
+        return layer.childCount>0
     }
 
     private fun drawLabels() {
@@ -473,6 +657,25 @@ private class TranslationOverlay(private val engine: ExoEngine) {
         val maxFontPx = 26 * root.resources.displayMetrics.scaledDensity
         val minFontPx = 12 * root.resources.displayMetrics.scaledDensity
         val fontPx = (surface.height * .043f).coerceIn(minFontPx,maxFontPx)
+        if(card.isNotEmpty()) {
+            val width=minOf(root.width,(root.width*.82f).roundToInt()).coerceAtLeast(1)
+            val tv=TextView(root.context).apply {
+                text=card.joinToString("\n")
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX,fontPx)
+                gravity=Gravity.CENTER
+                setPadding(padding*2,padding,padding*2,padding)
+                background=GradientDrawable().apply { cornerRadius=12*density; setColor(Color.argb(230,12,16,24)) }
+                isClickable=false; isFocusable=false
+                includeFontPadding=false
+                maxLines=6
+                ellipsize=android.text.TextUtils.TruncateAt.END
+            }
+            layer.addView(tv,FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin=maxOf(padding,(root.height*.1f).roundToInt())
+            })
+            return
+        }
         for (item in labels) {
             val bounds = frameLabelRect(item.block, s.first-p.first, s.second-p.second,
                 surface.width,surface.height,root.width,root.height,(fontPx*5).roundToInt()) ?: continue

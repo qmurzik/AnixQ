@@ -15,7 +15,7 @@ android {
         require(idBase.isEmpty() || (idBase.startsWith("https://") && !idBase.contains("\"") && !idBase.contains("\\"))) { "ANIXQ_ID_BASE_URL must use HTTPS" }
         buildConfigField("String", "ANIXQ_ID_BASE_URL", "\"$idBase\"")
         buildConfigField("String", "YANI_APPLICATION_TOKEN", "\"$yaniToken\"")
-        val frameTranslateUrl = providers.gradleProperty("ANIXQ_FRAME_TRANSLATE_URL").orElse(providers.environmentVariable("ANIXQ_FRAME_TRANSLATE_URL")).orElse("").get().trim()
+        val frameTranslateUrl = providers.gradleProperty("ANIXQ_FRAME_TRANSLATE_URL").orElse(providers.environmentVariable("ANIXQ_FRAME_TRANSLATE_URL")).orElse("https://anixq-frame-translate.qmurzik7.workers.dev/v1/frame-translate").get().trim()
         require(frameTranslateUrl.isEmpty() || (frameTranslateUrl.startsWith("https://") && !frameTranslateUrl.contains('"') && !frameTranslateUrl.contains('\\'))) { "ANIXQ_FRAME_TRANSLATE_URL must use HTTPS" }
         buildConfigField("String", "ANIXQ_FRAME_TRANSLATE_URL", "\"$frameTranslateUrl\"")
     }

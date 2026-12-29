@@ -58,3 +58,79 @@ test('provider exhaustion blocks new jobs but serves a prior cached result',()=>
   assert.equal(store.begin(ip,key,1).cached,'перевод');
   assert.equal(store.begin(ip,'c'.repeat(64),1).status,429);
 });
+
+test('successful provider usage settles both counters atomically, ceil and at least one',()=>{
+  const {store,db}=makeBudget();
+  const first=store.begin(ip,key,10);assert.ok(first.lease);
+  const c='c'.repeat(64);
+  assert.equal(store.begin(ip,c,4).status,429);
+  assert.equal(store.finish(key,first.lease,null,5.42),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,6);
+  assert.equal(db.prepare('SELECT ai FROM ip').get().ai,6);
+  const second=store.begin(ip,c,6);assert.ok(second.lease);
+  assert.equal(store.finish(c,second.lease,null,0),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,7);
+  assert.equal(db.prepare('SELECT ai FROM ip').get().ai,7);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reservation').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cache').get().n,0); // OCR success never stores result.
+});
+test('failed or missing/invalid usage never refunds, stale/wrong leases cannot settle twice',()=>{
+  for(const actual of [undefined,null,NaN,Infinity,-1,'0',10_001]){
+    const {store,db}=makeBudget();const first=store.begin(ip,key,8);assert.ok(first.lease);
+    assert.equal(store.finish(key,'wrong',null,1),false);
+    assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+    assert.equal(store.finish(key,first.lease,null,actual),true);
+    assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+    assert.equal(db.prepare('SELECT ai FROM ip').get().ai,8);
+    assert.equal(store.finish(key,first.lease,null,1),false);
+    assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+  }
+  const {store,db}=makeBudget();const active=store.begin(ip,key,8);
+  db.exec('UPDATE pending SET expires=0');
+  assert.equal(store.finish(key,active.lease,null,1),false);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+  store.clearExpired();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reservation').get().n,0);
+});
+test('greater actual usage debits extra and prevents further calls when it exceeds cap',()=>{
+  const {store,db}=makeBudget();const first=store.begin(ip,key,4);
+  assert.equal(store.finish(key,first.lease,'перевод',12.1),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,13);
+  assert.equal(db.prepare('SELECT ai FROM ip').get().ai,13);
+  assert.equal(store.begin(ip,'c'.repeat(64),1).status,429);
+});
+test('old deployment pending lease without reservation never receives refund',()=>{
+  const {store,db}=makeBudget();const first=store.begin(ip,key,8);
+  db.exec('DELETE FROM reservation');
+  assert.equal(store.finish(key,first.lease,'перевод',1),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+});
+test('settlement from previous UTC day cannot credit today or another IP',()=>{
+  const {store,db}=makeBudget();const first=store.begin(ip,key,8);
+  db.exec("UPDATE reservation SET date='2000-01-01'");
+  assert.equal(store.finish(key,first.lease,null,1),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+  assert.equal(db.prepare('SELECT ai FROM ip').get().ai,8);
+});
+test('failed second counter update rolls back settlement and lease consumption',()=>{
+  const {store,db}=makeBudget();const first=store.begin(ip,key,8);
+  db.exec("CREATE TRIGGER forbid_ip_update BEFORE UPDATE OF ai ON ip BEGIN SELECT RAISE(ABORT,'test rollback'); END");
+  assert.throws(()=>store.finish(key,first.lease,null,1));
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,8);
+  assert.equal(db.prepare('SELECT ai FROM ip').get().ai,8);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pending').get().n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reservation').get().n,1);
+});
+
+test('repeated OCR success settles each inference but does not cache text or frame',()=>{
+  const {store,db}=makeBudget();
+  const first=store.begin(ip,key,10);
+  assert.equal(store.finish(key,first.lease,null,2.1),true);
+  const next=store.begin(ip,key,8);
+  assert.ok(next.lease);assert.equal(next.cached,undefined);
+  assert.equal(store.finish(key,next.lease,null,2.1),true);
+  assert.equal(db.prepare('SELECT ai FROM day').get().ai,6);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cache').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reservation').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pending').get().n,0);
+});

@@ -5,7 +5,7 @@ export const MAX_CHARS = 400;
 const SOURCES = new Set(['ja', 'zh', 'ko']);
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const CYRILLIC = /[А-Яа-яЁё]/u;
-const reply = (data, status = 200, retry = null) => new Response(JSON.stringify(data), {
+export const reply = (data, status = 200, retry = null) => new Response(JSON.stringify(data), {
   status, headers: {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
@@ -18,15 +18,15 @@ export function dayKey(now = Date.now()) {
   return new Date(now).toISOString().slice(0, 10);
 }
 
-async function hash(secret, raw) {
+export async function hash(secret, raw) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
     { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
   const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)));
   return Array.from(bytes, b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-async function limitedJson(request) {
-  if (Number(request.headers.get('content-length') || '0') > 4096 ||
+export async function limitedJson(request, maxBytes = 4096) {
+  if (Number(request.headers.get('content-length') || '0') > maxBytes ||
       !request.headers.get('content-type')?.toLowerCase().startsWith('application/json') ||
       !request.body) throw new Error();
   const reader = request.body.getReader(), chunks = [];
@@ -36,7 +36,7 @@ async function limitedJson(request) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > 4096) { await reader.cancel(); throw new Error(); }
+      if (total > maxBytes) { await reader.cancel(); throw new Error(); }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
@@ -82,6 +82,12 @@ export function buildModelInput(input) {
     response_format:{type:'json_object'}
   };
 }
+// Only forward a bounded numeric metric from a verified provider response;
+// SQLite settlement independently validates and rounds this value again.
+export function providerActualNeurons(result) {
+  const value=result?.usage?.neurons;
+  return typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=10_000?value:null;
+}
 export function extractTranslation(result, original) {
   const choice = result?.choices?.[0];
   if (!choice || choice.finish_reason !== 'stop' ||
@@ -104,7 +110,7 @@ function validTranslation(value, original) {
 /** Independently deployable text-only worker. Never logs payload, IP, or provider errors. */
 export async function handle(request, env) {
   const url = new URL(request.url);
-  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:2});
+  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:3, cloudOcr:env.FRAME_CLOUD_OCR_ENABLED === '1'});
   if (url.pathname !== '/v1/frame-translate') return reply({error:'not_found'}, 404);
   if (request.method !== 'POST') return reply({error:'method'}, 405);
   if (url.search) return reply({error:'invalid'}, 400);
@@ -133,7 +139,7 @@ export async function handle(request, env) {
     ]);
     const translation = extractTranslation(result, input.text);
     if (!translation) throw new Error();
-    await budget.finish(key, lease, translation);
+    await budget.finish(key, lease, translation, providerActualNeurons(result));
     lease = null;
     return reply({...input, text: translation, translated:true});
   } catch (error) {

@@ -1188,19 +1188,40 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
             }
         }
         "frameTranslate" -> {
+            val cloud=translationState.mode==FrameTranslationMode.CLOUD
             val choices = buildList {
+                add("mode" to Choice("Режим распознавания", hint=if(cloud)"Облачный" else "Локальный"))
                 add("language" to Choice("Язык надписей", hint = translationState.script.frameLanguageLabel()))
-                add("manual" to Choice("Перевести текущий кадр", hint = "С паузой; только распознанный текст отправляется серверу"))
-                add("auto" to Choice(if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint = "Серверу передаётся только текст, не изображение"))
+                add("manual" to Choice("Перевести текущий кадр", hint = if(cloud) "С паузой; кадр отправляется серверу" else "С паузой; серверу только распознанный текст"))
+                add("auto" to Choice(if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint = if(cloud) "Редкие устойчивые кадры с вероятными надписями" else "Серверу передаётся только текст"))
                 if (translationState.hasResult || translationState.working) add("clear" to Choice("Убрать перевод"))
             }
             menu("Перевод надписей", choices.map { it.second }) { i ->
                 when (choices[i].first) {
+                    "mode" -> setDialog("frameMode")
                     "language" -> setDialog("frameLanguage")
                     "manual" -> { setDialog(null); if (m.playing) m.toggle(); frameTranslation.translateFrame() }
                     "auto" -> { setDialog(null); frameTranslation.toggleAutomatic() }
                     "clear" -> { setDialog(null); frameTranslation.clear() }
                 }
+            }
+        }
+        "frameMode" -> {
+            menu("Распознавание надписей", listOf(
+                Choice("Локальный", translationState.mode==FrameTranslationMode.LOCAL, "Без передачи изображений. Модель может быть недоступна на ТВ."),
+                Choice("Облачный", translationState.mode==FrameTranslationMode.CLOUD, "Требует разрешения на отправку кадров видео"),
+            )) { i ->
+                if(i==0){ frameTranslation.useLocalOcr(); setDialog("frameTranslate") }
+                else setDialog("frameCloudConsent")
+            }
+        }
+        "frameCloudConsent" -> {
+            menu("Отправка кадров на сервер", listOf(
+                Choice("Не разрешать", true, "Кадры не будут передаваться"),
+                Choice("Разрешаю отправлять кадры видео", hint="Серверу AnixQ, без звука и интерфейса."),
+            )) { i ->
+                if(i==1){ frameTranslation.allowCloudOcr(); setDialog("frameTranslate") }
+                else setDialog("frameMode")
             }
         }
         "frameLanguage" -> {

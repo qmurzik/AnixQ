@@ -61,3 +61,76 @@ returned the following measured examples, with no server deployment from this ag
 These live examples are text-only; OCR and full video latency still require testing in the actual player.
 The original M2M100 output dropped the fantasy title and returned wrong name inflection, so no automatic fallback.
 
+
+## Optional cloud OCR (v3)
+
+Cloud OCR is deliberately disabled unless FRAME_CLOUD_OCR_ENABLED is exactly "1" in
+the Worker configuration. Deploy ocr.mjs alongside worker.mjs, handler.mjs and budget.mjs.
+Existing /v1/frame-translate and its cache remain unchanged in behavior.
+GET /health reports {ok:true,version:3,cloudOcr:true|false}.
+
+POST HTTPS /v1/frame-ocr
+{"image":"<canonical base64 of baseline JPEG>","source":"ja","target":"ru"}
+source may be ja, zh, ko or auto. The JPEG must have both dimensions between 8 and
+1280 pixels, not exceed 921600 total pixels or 300 KiB, and contain no EXIF, comments,
+embedded thumbnail or other metadata-bearing APP segment. It must not be progressive.
+Local video screenshot capture must omit player UI and private overlays.
+Original video frames should never be sent unless user explicitly selects cloud OCR.
+The API will not accept a URL, a video file, provider credentials or unrelated metadata.
+
+Response (source is actually recognized language):
+{"source":"ja","target":"ru","labels":[{"original":"はい","translated":"Да","box":[338,41,768,354]}]}
+Coordinates are integer [x1,y1,x2,y2] in the 0..1000 coordinate space of the uploaded
+bitmap or crop, not screen coordinates. Invalid/tiny/nearly whole-image boxes are
+null; client displays a centered/fixed card rather than guessing location. Empty array
+means the model found no CJK text. If model output is malformed, wrong-language,
+truncated, contains tool calls, or not natural Russian, the route returns failure.
+Maximum six labels, 400 codepoints original and 800 codepoints Russian per label.
+Model output budget 240 tokens; no reasoning; no tools; output and raw frames never
+persisted or logged. Exact input is forwarded only to the same official zero-data-retention
+Workers AI Gemma 4 model, with store:false. Client must disclose this transmission
+clearly and honor opt-in, cancellation, pause/seek and protected surfaces; no external
+media refetch. The budget lease retains only salted HMAC fingerprint temporarily for
+concurrent-request dedup; the actual OCR results and original text remain uncached
+server-side (text-only route may still cache Russian results). Client can reuse an
+overlay while the exact video text/frame remains in view, without re-uploading images.
+
+Use the same existing AI, FRAME_BUDGET and FRAME_SALT bindings and aggregate quota
+to avoid bypassing the text route's quota. Cloud image inference reserves 24 estimated
+Neurons/request (actual direct sample ~5.4-5.5) from the same 4000 global / 1200 IP
+daily budgets. Google Gemma4 documents max 1120 visual tokens per image. The conservative
+estimate also adds prompt UTF8 bytes and bounded 240 completion tokens. See
+https://gemma.ai/get-started/capabilities/image/ (Variable Resolution).
+Provider Free exhaustion remains hard stop with 429 + Retry-After; paid-only error
+blocks further model calls, no automatic upgrade or alternate provider. Image inference
+might exceed Free Worker CPU or service quotas under load, so test actual deployed route
+before widening the opt-in beta.
+
+Parent's separately authorized direct REST model test on two video-only crops:
+- 960px Japanese sentence crop: exact OCR including newline, translation
+  "Перевернете ли вы мир вместе со злым богом Ноа?", 1497ms, 5.42 Neurons.
+  Model box [14,0,984,954] is considered too broad and becomes null.
+- Separate UI-menu choices crop: はい → Да box [338,41,768,354], いいえ → Нет
+  box [208,584,897,893], 2060ms, 5.53 neurons. Boxes retained.
+All local JPEG fixtures in fixtures/ are completely synthetic and contain no user image.
+Node tests use no live provider call and exercise strict validation and privacy/quota.
+
+### Accurate reserve-and-settle accounting
+
+On a successful, strictly validated Gemma model response only, the trusted model's
+finite numeric usage.neurons statistic is accepted when between 0 and 10000.
+Before any inference, the conservative estimate is still reserved atomically against
+both aggregate and daily salted per-IP caps. After success, the unique active lease
+settles in one SQLite transaction: the prior reservation is replaced with ceil(actual),
+minimum 1; both counters are changed together, then the lease is consumed. Missing,
+invalid, malformed, failed, timed-out, legacy, or expired reservations receive no refund.
+If actual exceeds the estimate, the counters increase, blocking subsequent calls if
+a cap is exceeded. Previous-day reservations cannot credit today's counters.
+The additive reservation table is created on existing Durable Object initialization;
+no new binding or schema migration is required. Existing inflight pending leases without
+reservation entries remain charged at the conservative estimate. The Cloudflare
+10,000-Neuron account Free limit and provider stop still apply across all services.
+
+For actual measured OCR 5.42 or 5.53 neurons, the successful-call settlement is 6 units
+rather than the initial 24 estimate; the estimate is still reserved for in-flight work.
+No billing change or model fallback is needed. No original text or images are stored.

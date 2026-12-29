@@ -793,7 +793,9 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val m = remember(route) { PlayerModel(context, scope, route.title, route) }
-    val frameTranslation = remember(m) { FrameTranslationController(context.applicationContext, scope, m::say) }
+    val frameTranslation = remember(m) {
+        FrameTranslationController(context.applicationContext,scope,ru.qmods.anixq.tv.data.ocr.BundledTvFrameOcrRecognizer(),m::say)
+    }
     val translationState by frameTranslation.state.collectAsState()
     DisposableEffect(frameTranslation) { onDispose { frameTranslation.dispose() } }
     val glass = tvPlayerGlass()
@@ -1086,7 +1088,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         if (m.native && dialog == null && panel == Panel.NONE) {
             val result=translationState.resultText
             if(result!=null) {
-                FrameTranslationResultCard(result,Modifier.align(Alignment.Center).zIndex(20f).padding(horizontal=48.dp,vertical=30.dp))
+                FrameTranslationOverlay(translationState,Modifier.fillMaxSize().zIndex(20f))
             } else translationState.displayStatus?.let { status ->
                 Column(Modifier.align(Alignment.Center).zIndex(19f).widthIn(max=560.dp).background(Color.Black.copy(alpha=.86f),
                     RoundedCornerShape(18.dp)).padding(horizontal=22.dp,vertical=15.dp),
@@ -1205,14 +1207,15 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
         "frameTranslate" -> {
             val cloud=translationState.mode==FrameTranslationMode.CLOUD
             val choices = buildList {
-                add("mode" to Choice("Режим распознавания", hint=if(cloud)"Облачный" else "Локальный"))
+                add("mode" to Choice("Режим распознавания", hint=if(cloud)"Облачный" else "Локальное OCR + сервер текста (японский)"))
                 add("language" to Choice("Язык надписей", hint = translationState.script.frameLanguageLabel()))
+                if(!cloud && translationState.textServerAllowed) add("revoke" to Choice("Отозвать разрешение на передачу текста"))
                 if(!cloud) add("model" to Choice(if(translationState.modelPreparing)"Остановить ожидание модели" else "Проверить модель",
                     hint=translationState.modelStatus?.let{value->value.message+(value.progress?.let{" · ${(it*100).toInt()}%"}?:"")}))
                 if(translationState.status!=null) add("status" to Choice("Последнее сообщение",hint=translationState.status))
 
-                add("manual" to Choice("Перевести текущий кадр", hint = if(cloud) "С паузой; кадр отправляется серверу" else "С паузой; серверу только распознанный текст"))
-                add("auto" to Choice(if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint = if(cloud) "Редкие устойчивые кадры с вероятными надписями" else "Серверу передаётся только текст"))
+                add("manual" to Choice("Перевести текущий кадр", hint=if(cloud) "С паузой; кадр отправляется серверу" else "С паузой; только текст отправляется серверу"))
+                add("auto" to Choice(if(translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint=if(cloud) "Редкие устойчивые кадры с вероятными надписями" else "Распознавание на ТВ, перевод текста сервером"))
                 if(translationState.hasResult) {
                     add("showResult" to Choice("Показать перевод",hint=translationState.resultText))
                     add("clear" to Choice("Убрать перевод"))
@@ -1223,18 +1226,25 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
                 when (choices[i].first) {
                     "mode" -> setDialog("frameMode")
                     "language" -> setDialog("frameLanguage")
+                    "revoke" -> frameTranslation.revokeTextServer()
                     "model" -> if(translationState.modelPreparing) frameTranslation.cancelModelPreparation() else frameTranslation.prepareLocalModel()
                     "status","showResult" -> setDialog(null)
                     "dismissStatus" -> { setDialog(null); frameTranslation.dismissStatus() }
-                    "manual" -> { setDialog(null); if (m.playing) m.toggle(); frameTranslation.translateFrame() }
-                    "auto" -> { setDialog(null); frameTranslation.toggleAutomatic() }
+                    "manual" -> { if(!cloud && !translationState.textServerAllowed) setDialog("frameTextConsent") else { setDialog(null); if (m.playing) m.toggle(); frameTranslation.translateFrame() } }
+                    "auto" -> { if(!cloud && !translationState.textServerAllowed) setDialog("frameTextConsent") else { setDialog(null); frameTranslation.toggleAutomatic() } }
                     "clear" -> { setDialog(null); frameTranslation.clear() }
                 }
             }
         }
+        "frameTextConsent" -> {
+            menu("Передача распознанного текста",listOf(
+                Choice("Не разрешать",true),
+                Choice("Разрешаю передачу текста",hint="Серверу AnixQ: только распознанные надписи; кадры и звук остаются на ТВ."),
+            )) { i -> if(i==1) frameTranslation.allowTextServer(); setDialog("frameTranslate") }
+        }
         "frameMode" -> {
             menu("Распознавание надписей", listOf(
-                Choice("Локальный", translationState.mode==FrameTranslationMode.LOCAL, "Без передачи изображений. Модель может быть недоступна на ТВ."),
+                Choice("Локальное OCR + сервер текста", translationState.mode==FrameTranslationMode.LOCAL, "Японский; кадры остаются на ТВ, сервер получает лишь распознанный текст."),
                 Choice("Облачный", translationState.mode==FrameTranslationMode.CLOUD, "Требует разрешения на отправку кадров видео"),
             )) { i ->
                 if(i==0){ frameTranslation.useLocalOcr(); setDialog("frameTranslate") }

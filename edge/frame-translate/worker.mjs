@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { handle } from './handler.mjs';
 import { handleOcr } from './ocr.mjs';
+import { handleBatch } from './batch.mjs';
 import { BudgetStore } from './budget.mjs';
 
 export class FrameBudget extends DurableObject {
@@ -30,7 +31,9 @@ export class FrameBudget extends DurableObject {
 }
 export default {
   fetch(request, env) {
-    return new URL(request.url).pathname === '/v1/frame-ocr'
-      ? handleOcr(request, env) : handle(request, env);
+    const path=new URL(request.url).pathname;
+    if(path==='/v1/frame-ocr')return handleOcr(request,env);
+    if(path==='/v1/frame-translate-batch')return handleBatch(request,env);
+    return handle(request,env);
   }
 };

@@ -32,7 +32,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Models are downloaded by Google Play services only on explicit feature activation. */
-class FrameOcrEngine(context: Context) : Closeable {
+class FrameOcrEngine(context: Context) : FrameOcrRecognizer {
     enum class Support { SUPPORTED, NO_GOOGLE_PLAY_SERVICES, TV_UNSUPPORTED }
 
     private val appContext = context.applicationContext
@@ -53,7 +53,7 @@ class FrameOcrEngine(context: Context) : Closeable {
     }
 
     /** Returns true only after the actual model is available. Emits explicit and persistent model states. */
-    suspend fun prepare(script: OcrScript, onStatus: (OcrModelStatus) -> Unit = {}): Boolean = operation.withLock {
+    override suspend fun prepare(script: OcrScript, onStatus: (OcrModelStatus) -> Unit): Boolean = operation.withLock {
         if (support() == Support.TV_UNSUPPORTED) {
             onStatus(OcrModelStatus(OcrModelPhase.FAILED, "Локальное распознавание пока недоступно на Android TV"))
             return@withLock false
@@ -148,7 +148,7 @@ class FrameOcrEngine(context: Context) : Closeable {
     }
 
     /** Input must be an unprotected, unrotated snapshot of video content, not app UI. */
-    suspend fun recognize(bitmap: Bitmap, script: OcrScript): List<OcrText> = operation.withLock {
+    override suspend fun recognize(bitmap: Bitmap, script: OcrScript): List<OcrText> = operation.withLock {
         require(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0)
         if (support() != Support.SUPPORTED) {
             ready.remove(script)
@@ -169,11 +169,18 @@ class FrameOcrEngine(context: Context) : Closeable {
                 }
                 throw e
             }
-            result.textBlocks.mapNotNull { block ->
-                val bounds = block.boundingBox ?: return@mapNotNull null
-                OcrText.fromPixels(block.lines.joinToString("\n") { it.text }.ifBlank { block.text },
-                    bounds.left, bounds.top, bounds.right, bounds.bottom,
-                    bitmap.width, bitmap.height, script)
+            result.textBlocks.flatMap { block ->
+                val lines = block.lines.mapNotNull { line ->
+                    val box = line.boundingBox ?: return@mapNotNull null
+                    OcrPixelLine(line.text, box.left, box.top, box.right, box.bottom)
+                }
+                if (lines.isNotEmpty() && lines.size == block.lines.size) {
+                    groupOcrLines(lines, bitmap.width, bitmap.height, script)
+                } else {
+                    val bounds = block.boundingBox ?: return@flatMap emptyList()
+                    listOfNotNull(OcrText.fromPixels(block.lines.joinToString("\n") { it.text }.ifBlank { block.text },
+                        bounds.left, bounds.top, bounds.right, bounds.bottom, bitmap.width, bitmap.height, script))
+                }
             }.take(24)
         }
     }

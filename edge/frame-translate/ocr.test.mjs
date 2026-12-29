@@ -102,9 +102,9 @@ test('vision prompt fixed, data URI only, no refetching, quota uses model image 
 });
 test('health reports cloud OCR deployment flag without altering text endpoint semantics',async()=>{
   const f=env(),request=new Request('https://worker.example/health');
-  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:7,cloudOcr:true});
+  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:8,batchTranslate:true,cloudOcr:true});
   f.e.FRAME_CLOUD_OCR_ENABLED='0';
-  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:7,cloudOcr:false});
+  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:8,batchTranslate:true,cloudOcr:false});
 });
 
 test('successful validated cloud OCR settles actual provider usage without retaining text or labels',async()=>{

@@ -67,7 +67,7 @@ The original M2M100 output dropped the fantasy title and returned wrong name inf
 Cloud OCR is deliberately disabled unless FRAME_CLOUD_OCR_ENABLED is exactly "1" in
 the Worker configuration. Deploy ocr.mjs alongside worker.mjs, handler.mjs and budget.mjs.
 Existing /v1/frame-translate and its cache remain unchanged in behavior.
-GET /health reports {ok:true,version:3,cloudOcr:true|false}.
+GET /health reports {ok:true,version:8,batchTranslate:true,cloudOcr:true|false}.
 
 POST HTTPS /v1/frame-ocr
 {"image":"<canonical base64 of baseline JPEG>","source":"ja","target":"ru"}
@@ -134,3 +134,7 @@ reservation entries remain charged at the conservative estimate. The Cloudflare
 For actual measured OCR 5.42 or 5.53 neurons, the successful-call settlement is 6 units
 rather than the initial 24 estimate; the estimate is still reserved for in-flight work.
 No billing change or model fallback is needed. No original text or images are stored.
+
+## Text-only frame batch (v8)
+
+`POST /v1/frame-translate-batch` accepts `{"source":"ja","target":"ru","texts":["次のステージへ進みますか？","ゲームを終了しますか？"]}`. It returns `{"source":"ja","target":"ru","translations":["Перейти на следующий этап?","Завершить игру?"]}`. Example values are illustrative; live model output can vary. The client should normalize/deduplicate recognized blocks, handle exact UI dictionary entries locally, and restore the translations to matching coordinates. A batch contains 1–6 unique normalized CJK texts, at most 400 Unicode code points each and 1000 total; body at most 8192 UTF-8 bytes. No image, URL or extra request key accepted. One existing Free account inference, shared DO quota, 12-second model deadline, no automated retries or alternative providers. Output positions are indexed in the AI response, checked strictly, and removed in the public response. Malformed or partial response is an explicit 502 (no refund, no cache). A valid response can be cached only as a translated array under a daily HMAC-partitioned digest, for up to one hour, with no original text retained. Same account-level and per-IP budget settings as the previous text route. `429 limit/busy` and `409 busy` return Retry-After; `504 model_timeout`; `502 model_output/model_unavailable`; no provider bodies, source text or IP logged. Existing text and image routes retain their contracts.

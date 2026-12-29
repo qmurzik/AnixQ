@@ -120,11 +120,12 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     SheetTitle("Перевод надписей")
                     val cloud=translationState.mode==FrameTranslationMode.CLOUD
                     Text(if(cloud) "Облачный режим: кадры видео отправляются на сервер распознавания. Автоматический режим проверяет только устойчивые вероятные надписи; он не переводит непрерывный видеопоток."
-                        else "Локальный режим: текст распознаётся на устройстве. Серверу перевода передаётся только распознанный текст, не изображение. При первом запуске потребуется загрузить модель.",
+                        else "Локальное распознавание: кадры остаются на устройстве. Серверу передаётся только распознанный текст; одна пачка надписей за запрос. При первом запуске загрузится небольшая OCR-модель.",
                         fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                    SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный" else "Локальный") { page = "frameMode" }
+                    SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный" else "Локальное OCR + сервер текста") { page = "frameMode" }
                     SheetRow(Icons.Default.TextFields, "Язык надписей", translationState.script.frameLanguageLabel()) { page = "frameLanguage" }
                     if(!cloud) {
+                        if(translationState.textServerAllowed) SheetRow(Icons.Default.TextFields,"Отозвать разрешение на передачу текста") {frameTranslation.revokeTextServer()}
                         val model=translationState.modelStatus
                         SheetRow(Icons.Default.TextFields,if(translationState.modelPreparing) "Остановить ожидание модели" else "Проверить модель",
                             if(model?.phase==ru.qmods.anixq.tv.data.ocr.OcrModelPhase.READY)"Готова" else null) {
@@ -134,12 +135,13 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                             fontSize=13.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=5.dp)) }
                     }
                     translationState.status?.let { Text(it,fontSize=13.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=5.dp)) }
-
-                    SheetRow(Icons.Default.CameraAlt, "Перевести текущий кадр", "с паузой") {
-                        m.pause(); frameTranslation.translateFrame(); onClose()
+                    SheetRow(Icons.Default.CameraAlt,"Перевести текущий кадр","с паузой") {
+                        if(!cloud&&!translationState.textServerAllowed)page="frameTextConsent"
+                        else {m.pause();frameTranslation.translateFrame();onClose()}
                     }
-                    SheetRow(Icons.Default.Subtitles, if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод") {
-                        frameTranslation.toggleAutomatic(); onClose()
+                    SheetRow(Icons.Default.Subtitles,if(translationState.automatic)"Выключить автоперевод" else "Включить автоперевод") {
+                        if(!cloud&&!translationState.textServerAllowed)page="frameTextConsent"
+                        else {frameTranslation.toggleAutomatic();onClose()}
                     }
                     if (translationState.hasResult) {
                         SheetRow(Icons.Default.TextFields, "Показать весь перевод") { page="frameResult" }
@@ -154,14 +156,26 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     SheetTitle("Перевод надписей")
                     translationState.resultText?.let { result ->
                         androidx.compose.foundation.text.selection.SelectionContainer {
-                            Text(result,fontSize=17.sp,modifier=Modifier.padding(horizontal=20.dp,vertical=12.dp))
+                            Column(Modifier.padding(horizontal=20.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                if(translationState.translatedLabels.isEmpty()) Text(result,fontSize=17.sp)
+                                else translationState.translatedLabels.forEach { label ->
+                                    if(label.original.isNotBlank()) Text(label.original,fontSize=13.sp,color=Pal.muted)
+                                    Text(label.translated,fontSize=17.sp)
+                                }
+                            }
                         }
                     } ?: Text("Нет доступного перевода",fontSize=14.sp,color=Pal.muted,modifier=Modifier.padding(20.dp))
                     SheetRow(Icons.Default.TextFields,"Назад") { page="frameTranslate" }
                 }
+                "frameTextConsent" -> {
+                    SheetTitle("Передача распознанного текста")
+                    Text("Вы разрешаете отправлять только распознанные надписи на сервер AnixQ и его сервис перевода. Кадры и звук остаются на устройстве. Разрешение можно отозвать в меню перевода.",fontSize=15.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=12.dp))
+                    SheetRow(Icons.Default.TextFields,"Разрешить передачу текста"){frameTranslation.allowTextServer();page="frameTranslate"}
+                    SheetRow(Icons.Default.TextFields,"Не сейчас"){page="frameTranslate"}
+                }
                 "frameMode" -> {
                     SheetTitle("Режим распознавания")
-                    SheetRow(Icons.Default.TextFields,"Локальный",if(translationState.mode==FrameTranslationMode.LOCAL)"✓" else null) {
+                    SheetRow(Icons.Default.TextFields,"Локальное OCR + сервер текста",if(translationState.mode==FrameTranslationMode.LOCAL)"✓" else null) {
                         frameTranslation.useLocalOcr(); page="frameTranslate"
                     }
                     SheetRow(Icons.Default.CameraAlt,"Облачный",if(translationState.mode==FrameTranslationMode.CLOUD)"✓" else null) {

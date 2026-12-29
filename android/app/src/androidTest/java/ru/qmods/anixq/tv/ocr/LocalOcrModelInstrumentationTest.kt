@@ -8,38 +8,38 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.qmods.anixq.tv.data.ocr.FrameOcrEngine
+import ru.qmods.anixq.tv.data.ocr.BundledTvFrameOcrRecognizer
 import ru.qmods.anixq.tv.data.ocr.OcrModelPhase
 import ru.qmods.anixq.tv.data.ocr.OcrModelStatus
 import ru.qmods.anixq.tv.data.ocr.OcrScript
 
-/** Opt-in real ML Kit/GMS runtime smoke test. Does not read or upload any user image. */
+/** Opt-in real bundled TV ML Kit OCR runtime smoke test. Does not read or upload any user image. */
 @RunWith(AndroidJUnit4::class)
 class LocalOcrModelInstrumentationTest {
     @Test fun optedInLocalModelActuallyReadsJapaneseAndRemainsReady() = runBlocking {
         assumeTrue(
-            "Model installation/inference disabled. Set instrumentation argument anixqLiveLocalOcr=true on a GMS phone emulator.",
+            "Model installation/inference disabled. Set instrumentation argument anixqLiveLocalOcr=true on a TV emulator.",
             InstrumentationRegistry.getArguments().getString("anixqLiveLocalOcr") == "true"
         )
-        val context=InstrumentationRegistry.getInstrumentation().targetContext
-        FrameOcrEngine(context).use { ocr ->
-            // Intentionally fail (not skip) if a requested live test runs on unsupported hardware.
-            assertEquals("This test requires a GMS phone profile; TV local mode is unsupported",
-                FrameOcrEngine.Support.SUPPORTED,ocr.support())
+        BundledTvFrameOcrRecognizer().use { ocr ->
+            assertTrue("Bundled Japanese model expected",ocr.supports(OcrScript.JAPANESE))
+            assertFalse(ocr.supports(OcrScript.CHINESE))
+            assertFalse(ocr.supports(OcrScript.KOREAN))
+            val unsupported=mutableListOf<OcrModelStatus>()
+            assertFalse(ocr.prepare(OcrScript.CHINESE,unsupported::add))
+            assertEquals(OcrModelPhase.FAILED,unsupported.last().phase)
             val states=mutableListOf<OcrModelStatus>()
             val ready=withTimeout(220_000) { ocr.prepare(OcrScript.JAPANESE,states::add) }
             val diagnostic=states.joinToString(" > ") { it.phase.name }
             assertTrue("Actual model preparation failed: $diagnostic",ready)
             assertEquals(OcrModelPhase.READY,states.last().phase)
+            assertFalse("Bundled OCR must not request or download a model", states.any { it.phase in setOf(OcrModelPhase.REQUESTING,OcrModelPhase.DOWNLOADING) })
 
-            // The generated Noto-font video asset avoids optional fallback-font effects.
-            val media=android.media.MediaMetadataRetriever()
-            val fixture=try {
-                InstrumentationRegistry.getInstrumentation().context.assets.openFd("frame-translation.mp4").use { asset ->
-                    media.setDataSource(asset.fileDescriptor,asset.startOffset,asset.length)
-                    checkNotNull(media.getFrameAtTime(1_000_000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST))
+            // A generated Noto-font PNG avoids decoder-dependent MediaMetadataRetriever failures.
+            val fixture=InstrumentationRegistry.getInstrumentation().context.assets
+                .open("frame-translation-ocr.png").use { stream ->
+                    checkNotNull(android.graphics.BitmapFactory.decodeStream(stream))
                 }
-            } finally { media.release() }
             try {
                 val recognized=ocr.recognize(fixture,OcrScript.JAPANESE)
                 val text=recognized.joinToString(""){it.text}.filterNot{it.isWhitespace()}

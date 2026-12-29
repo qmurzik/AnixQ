@@ -26,7 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import ru.qmods.anixq.mobile.ui.AnixTheme
-import ru.qmods.anixq.mobile.ui.FrameTranslationResultCard
+import ru.qmods.anixq.mobile.ui.FrameTranslationOverlay
 import ru.qmods.anixq.mobile.ui.Nav
 import ru.qmods.anixq.mobile.ui.PlayerModel
 import ru.qmods.anixq.mobile.ui.PlayerMoreSheet
@@ -35,6 +35,7 @@ import ru.qmods.anixq.tv.data.Store
 import ru.qmods.anixq.tv.data.Title
 import ru.qmods.anixq.tv.ui.ExoEngine
 import ru.qmods.anixq.tv.ui.FrameTranslationController
+import ru.qmods.anixq.tv.data.ocr.FrameOcrEngine
 import java.io.File
 
 /** Debug-only host: actual production phone sheet, controller and result card.
@@ -66,16 +67,14 @@ class PhoneFrameTranslationHarnessActivity : ComponentActivity() {
         model.exo=engine
         model.native=true
         val nav=Nav()
-        controller=FrameTranslationController(applicationContext,worker){}
+        controller=FrameTranslationController(applicationContext,worker,
+            ocrRecognizer=FrameOcrEngine(applicationContext)){}
         setContent {
             AnixTheme {
                 val state by controller.state.collectAsState()
                 Box(Modifier.fillMaxSize()) {
                     AndroidView(factory={engine.view},modifier=Modifier.fillMaxSize())
-                    state.resultText?.let { result ->
-                        FrameTranslationResultCard(result,Modifier.align(Alignment.Center).zIndex(20f)
-                            .padding(horizontal=16.dp,vertical=8.dp).widthIn(max=520.dp),landscape=true)
-                    }
+                    if(state.hasResult) FrameTranslationOverlay(state,Modifier.fillMaxSize().zIndex(20f),landscape=true)
                     Button(onClick={moreOpen=true},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp)) { Text("Ещё") }
                     if(moreOpen) PlayerMoreSheet(model,nav,false,{},{},{},{},controller){moreOpen=false}
                 }

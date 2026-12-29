@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import ru.qmods.anixq.tv.data.FrameTextTranslator
+import ru.qmods.anixq.tv.data.FrameMenuTranslation
 import ru.qmods.anixq.tv.data.FrameCloudOcrClient
 import ru.qmods.anixq.tv.data.CloudOcrResult
 import ru.qmods.anixq.tv.data.ocr.OcrModelStatus
@@ -34,7 +35,7 @@ import ru.qmods.anixq.tv.data.ocr.OcrModelPhase
 import ru.qmods.anixq.tv.data.ocr.OcrModelUnavailableException
 import ru.qmods.anixq.tv.data.CloudOcrLabel
 import ru.qmods.anixq.tv.data.Store
-import ru.qmods.anixq.tv.data.ocr.FrameOcrEngine
+import ru.qmods.anixq.tv.data.ocr.FrameOcrRecognizer
 import ru.qmods.anixq.tv.data.ocr.OcrScript
 import ru.qmods.anixq.tv.data.ocr.OcrText
 import kotlin.math.max
@@ -55,6 +56,9 @@ data class FrameTranslationState(
     val script: OcrScript = OcrScript.JAPANESE,
     val working: Boolean = false,
     val translatedLines:List<String> = emptyList(),
+    val translatedLabels:List<FrameTranslatedLabel> = emptyList(),
+    val videoViewport:FrameVideoViewport?=null,
+    val textServerAllowed:Boolean=false,
     val modelStatus: OcrModelStatus?=null,
     val status:String?=null,
 ) {
@@ -68,10 +72,13 @@ data class FrameTranslationState(
 
 /** Single source of truth for visible/manual results. No native view can claim a result is rendered
  * merely because children were added to an invisible overlay frame. */
-internal fun FrameTranslationState.withVisibleTranslation(lines:List<String>):FrameTranslationState = copy(
-    translatedLines=lines.map{it.trim()}.filter{it.isNotEmpty()}.distinct().take(8),
-    status=null,
-)
+internal fun FrameTranslationState.withVisibleTranslation(lines:List<String>):FrameTranslationState =
+    withVisibleLabels(lines.map{FrameTranslatedLabel("",it,null)})
+
+internal fun FrameTranslationState.withVisibleLabels(labels:List<FrameTranslatedLabel>,viewport:FrameVideoViewport?=videoViewport):FrameTranslationState {
+    val clean=labels.map{it.copy(translated=it.translated.trim())}.filter{it.translated.isNotEmpty()}.distinct().take(8)
+    return copy(translatedLines=clean.map{it.translated}.distinct(),translatedLabels=clean,videoViewport=viewport,status=null)
+}
 
 internal data class FrameLabel(val block: OcrText, val translated: String)
 internal data class FrameLabelRect(val left: Int, val top: Int, val width: Int, val height: Int)
@@ -102,6 +109,7 @@ internal fun frameLabelRect(
 }
 
 internal fun isTextForFrameScript(value: String, script: OcrScript): Boolean {
+    if(FrameMenuTranslation.translate(value,script.languageTag)!=null) return true
     if (value.length < 2) return false
     return when (script) {
         OcrScript.KOREAN -> value.any { it in '\uac00'..'\ud7af' || it in '\u1100'..'\u11ff' || it in '\u3130'..'\u318f' }
@@ -176,15 +184,18 @@ suspend fun ExoEngine.captureTranslationFrame(maxEdge: Int): Bitmap? {
 class FrameTranslationController(
     private val context: Context,
     private val scope: CoroutineScope,
+    ocrRecognizer:FrameOcrRecognizer?=null,
     private val say: (String) -> Unit,
 ) {
+    constructor(context:Context,scope:CoroutineScope,say:(String)->Unit):this(context,scope,null,say)
     // Separate device-local, explicit consent; never enable cloud or auto mode as a fallback.
     private val consent = context.getSharedPreferences("frame_ocr_privacy", Context.MODE_PRIVATE)
-    private val mutable = MutableStateFlow(FrameTranslationState(mode =
-        if (consent.getBoolean("cloud_allowed_v1",false)) FrameTranslationMode.CLOUD else FrameTranslationMode.LOCAL))
+    private val mutable = MutableStateFlow(FrameTranslationState(
+        mode = if(consent.getBoolean("cloud_allowed_v1",false)&&consent.getBoolean("cloud_selected_text_v3",false)) FrameTranslationMode.CLOUD else FrameTranslationMode.LOCAL,
+        textServerAllowed=consent.getBoolean("text_server_allowed_v3",false)))
+    private val translator by lazy { FrameTextTranslator() }
     val state = mutable.asStateFlow()
-    private var ocr: FrameOcrEngine? = null
-    private var translator: FrameTextTranslator? = null
+    private var ocr:FrameOcrRecognizer?=ocrRecognizer
     private var cloudClient: FrameCloudOcrClient? = null
     private var lastCloudSentAt = Long.MIN_VALUE / 2
     private data class CloudHistoryEntry(val signature:CloudFrameSignature,var labels:List<CloudOcrLabel>?=null)
@@ -224,21 +235,25 @@ class FrameTranslationController(
         if(closed || mutable.value.mode!=FrameTranslationMode.LOCAL || modelJob?.isCompleted==false) return
         if(mutable.value.modelStatus?.phase==OcrModelPhase.READY) return
         val script=mutable.value.script
+        val reader=ocr?.takeIf{it.supports(script)} ?: run {
+            val failure=OcrModelStatus(OcrModelPhase.FAILED,"Локальное распознавание для выбранного языка недоступно на этом устройстве.")
+            mutable.value=mutable.value.copy(modelStatus=failure,automatic=false,status=failure.message)
+            manualPending=false
+            say(failure.message)
+            return
+        }
         val ticket=++modelGeneration
         mutable.value=mutable.value.copy(modelStatus=OcrModelStatus(OcrModelPhase.CHECKING,"Проверяем модель распознавания…"),status=null)
         modelJob=scope.launch {
-            val reader=ocr ?: FrameOcrEngine(context.applicationContext).also{ocr=it}
             val ready=try {
                 reader.prepare(script){ status ->
-                    if(ticket==modelGeneration && !closed) {
-                        mutable.value=mutable.value.copy(modelStatus=status)
-                    }
+                    if(ticket==modelGeneration && !closed) mutable.value=mutable.value.copy(modelStatus=status)
                 }
             } catch(cancelled:CancellationException) { throw cancelled }
             catch(_:Exception){false}
             if(ticket!=modelGeneration || closed) return@launch
             if(ready) {
-                val status=OcrModelStatus(OcrModelPhase.READY,"Модель распознавания готова")
+                val status=OcrModelStatus(OcrModelPhase.READY,"Модель распознавания готова.")
                 mutable.value=mutable.value.copy(modelStatus=status,status=if(manualPending || mutable.value.automatic)null else status.message)
                 if(!manualPending && !mutable.value.automatic) say(status.message)
                 // A manual click made while waiting for the model still refers to the same paused frame.
@@ -269,13 +284,31 @@ class FrameTranslationController(
         mutable.value=mutable.value.copy(modelStatus=null)
     }
 
-    private fun networkReady(): Boolean {
-        val configured = if (mutable.value.mode == FrameTranslationMode.CLOUD) {
-            if (!consent.getBoolean("cloud_allowed_v1",false)) return false
-            (cloudClient ?: FrameCloudOcrClient().also { cloudClient=it }).isConfigured
-        } else (translator ?: FrameTextTranslator().also { translator = it }).isConfigured
-        if (!configured) report("Перевод недоступен: сервер не настроен")
+    private fun modeReady(): Boolean {
+        if(mutable.value.mode==FrameTranslationMode.LOCAL) {
+            if(!mutable.value.textServerAllowed) { report("Разрешите передачу распознанного текста на сервер."); return false }
+            if(ocr?.supports(mutable.value.script)!=true) { report("Выбранный язык пока не поддерживается локально. Выберите другой язык или облачный режим вручную."); return false }
+            if(!translator.isConfigured) { report("Сервер перевода текста не настроен.");return false }
+            return true
+        }
+        if(!consent.getBoolean("cloud_allowed_v1",false)) return false
+        val configured=(cloudClient ?: FrameCloudOcrClient().also{cloudClient=it}).isConfigured
+        if(!configured) report("Облачный перевод недоступен: сервер не настроен")
         return configured
+    }
+
+    /** Only explicit menu confirmation enables text transfer. */
+    fun allowTextServer() {
+        if(closed)return
+        useLocalOcr()
+        consent.edit().putBoolean("text_server_allowed_v3",true).apply()
+        mutable.value=mutable.value.copy(textServerAllowed=true)
+    }
+    fun revokeTextServer() {
+        if(closed)return
+        invalidate()
+        consent.edit().remove("text_server_allowed_v3").apply()
+        mutable.value=mutable.value.copy(textServerAllowed=false,automatic=false,status=null)
     }
 
     /** Called only by the explicit confirmation page, not by merely opening translation settings. */
@@ -283,7 +316,7 @@ class FrameTranslationController(
         if (closed) return
         invalidate()
         resetModelWatch()
-        consent.edit().putBoolean("cloud_allowed_v1",true).apply()
+        consent.edit().putBoolean("cloud_allowed_v1",true).putBoolean("cloud_selected_text_v3",true).apply()
         mutable.value = mutable.value.copy(mode=FrameTranslationMode.CLOUD,automatic=false,status=null)
         cloudHistory.clear()
     }
@@ -292,7 +325,7 @@ class FrameTranslationController(
         if (closed) return
         invalidate()
         resetModelWatch()
-        consent.edit().remove("cloud_allowed_v1").apply()
+        consent.edit().remove("cloud_allowed_v1").remove("cloud_selected_text_v3").apply()
         mutable.value = mutable.value.copy(mode=FrameTranslationMode.LOCAL,automatic=false,status=null)
         cloudHistory.clear()
     }
@@ -308,7 +341,7 @@ class FrameTranslationController(
 
     /** Menu action starts the chosen mode. Cloud image processing additionally requires persisted explicit consent. */
     fun translateFrame() {
-        if (closed || !networkReady()) return
+        if (closed || !modeReady()) return
         invalidate()
         mutable.value = mutable.value.copy(automatic = false)
         manualPending = true
@@ -320,7 +353,7 @@ class FrameTranslationController(
     fun toggleAutomatic() {
         if (closed) return
         val on = !mutable.value.automatic
-        if (on && !networkReady()) return
+        if (on && !modeReady()) return
         invalidate()
         mutable.value = mutable.value.copy(automatic = on)
         clearStatus(); say(if (on) "Автоперевод надписей включён" else "Автоперевод выключен")
@@ -337,7 +370,7 @@ class FrameTranslationController(
     fun suspendCapture() { if (!closed) invalidate() }
 
     private fun clearLabels() {
-        mutable.value = mutable.value.copy(translatedLines=emptyList())
+        mutable.value = mutable.value.copy(translatedLines=emptyList(),translatedLabels=emptyList(),videoViewport=null)
         manualResult = false
         visibleCloudSignature = null
     }
@@ -372,6 +405,10 @@ class FrameTranslationController(
     fun tick(e: ExoEngine?, visible: Boolean, ready: Boolean, playing: Boolean, menuOpen: Boolean) {
         if (closed) return
         attach(e)
+        if(mutable.value.hasResult && e!=null) {
+            val geometry=e.frameVideoViewport()
+            if(geometry!=mutable.value.videoViewport) mutable.value=mutable.value.copy(videoViewport=geometry)
+        }
         if (!visible || e == null || !e.view.isAttachedToWindow) {
             if (mutable.value.working || mutable.value.hasResult || manualPending) invalidate()
             return
@@ -441,7 +478,7 @@ class FrameTranslationController(
             var bitmap: Bitmap? = null
             try {
                 if (cloud) { scanCloud(e,manual,ticket,script); return@launch }
-                val reader = ocr ?: FrameOcrEngine(context.applicationContext).also { ocr = it }
+                val reader = ocr ?: return@launch
                 if (ticket != generation || engine !== e) return@launch
                 val source = e.captureTranslationFrame(edge)
                 if (source == null) {
@@ -469,14 +506,11 @@ class FrameTranslationController(
                     previous.size == blocks.size && previous.all { old -> blocks.any { sameFrameText(old,it) } }
                 } == true) return@launch
                 clearLabels()
-                val client = translator ?: return@launch
-                val labels = ArrayList<FrameLabel>()
+                if(!mutable.value.textServerAllowed) return@launch
                 if(manual) report("Надписи найдены. Переводим текст…",false)
-                for (block in blocks) {
-                    if (ticket != generation) return@launch
-                    val text = client.translate(block.text, script.languageTag)
-                    if (!text.isNullOrBlank()) labels.add(FrameLabel(block, text))
-                }
+                val results=translator.translateBatch(blocks.map{it.text},script.languageTag)
+                val labels=blocks.mapIndexedNotNull { index,block -> results.getOrNull(index)?.takeIf{it.isNotBlank()}?.let{FrameLabel(block,it)} }
+                translator.lastDiagnostic?.let{android.util.Log.i("AnixQFrameOCR","text "+it.safeString())}
                 if (ticket != generation || engine !== e || !e.view.isAttachedToWindow) return@launch
                 // Recheck long-running automatic results against the CURRENT frame. A static
                 // sign can remain visible during a slow request, unlike a brief subtitle.
@@ -502,18 +536,15 @@ class FrameTranslationController(
                     report("Кадр изменился до завершения перевода. Поставьте видео на паузу и повторите."); return@launch
                 }
                 if (visibleLabels.isEmpty()) {
-                    val detail=client.lastDiagnostic
-                    if(detail!=null) {
-                        android.util.Log.i("AnixQFrameOCR","text "+detail.safeString())
-                        if(manual) report("Перевод текста: "+detail.userMessage())
-                    } else if(manual) report("Не удалось получить перевод распознанного текста")
+                    if(manual) report(translator.lastDiagnostic?.let{"Перевод текста: "+it.userMessage()} ?: "Не удалось перевести распознанный текст.")
                     lastFrameHash = null
                     return@launch
                 }
                 lastBlocks=blocks
                 manualResult=manual
-                mutable.value=mutable.value.withVisibleTranslation(visibleLabels.map{it.translated})
+                mutable.value=mutable.value.withVisibleLabels(visibleLabels.map{FrameTranslatedLabel(it.block.text,it.translated,it.block)},e.frameVideoViewport())
                 if(manual && !mutable.value.hasResult) report("Перевод получен, но в нём нет читаемого текста")
+                else if(manual && labels.size<blocks.size) report("Часть надписей не удалось перевести",false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: OcrModelUnavailableException) {
@@ -642,7 +673,7 @@ class FrameTranslationController(
         if(values.isEmpty() || engine!==e) { clearLabels(); return }
         // Render through the same Compose video UI as player controls. Approximate vision-model boxes
         // are deliberately not used to cover possibly unrelated image regions.
-        mutable.value=mutable.value.withVisibleTranslation(values.map{it.translated})
+        mutable.value=mutable.value.withVisibleLabels(values.map{FrameTranslatedLabel(it.original,it.translated,it.box)},e.frameVideoViewport())
         if(mutable.value.hasResult) {
             manualResult=manual
             visibleCloudSignature=if(manual)null else sig
@@ -662,7 +693,7 @@ class FrameTranslationController(
         resetModelWatch()
         val reader = ocr
         val running = if(job?.isCompleted==false) job else preparing
-        if (running?.isCompleted == false) running.invokeOnCompletion { reader?.close() } else reader?.close()
+        if (running?.isCompleted == false) running.invokeOnCompletion { reader?.close() } else { reader?.close() }
         ocr = null
     }
 

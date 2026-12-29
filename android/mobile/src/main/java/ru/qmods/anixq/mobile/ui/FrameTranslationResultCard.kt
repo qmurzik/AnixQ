@@ -34,3 +34,5 @@ fun FrameTranslationResultCard(text:String,modifier:Modifier=Modifier,landscape:
             maxLines=if(landscape)7 else 5,overflow=TextOverflow.Ellipsis)
     }
 }
+
+

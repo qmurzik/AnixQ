@@ -18,21 +18,21 @@ data class OcrModelStatus(
     val terminal: Boolean get() = phase == OcrModelPhase.READY || phase == OcrModelPhase.FAILED
 }
 
-internal enum class InstallEventKind { UNKNOWN, PENDING, DOWNLOADING, PAUSED, INSTALLING, COMPLETED, FAILED, CANCELED }
-internal data class InstallEvent(
+enum class InstallEventKind { UNKNOWN, PENDING, DOWNLOADING, PAUSED, INSTALLING, COMPLETED, FAILED, CANCELED }
+data class InstallEvent(
     val sessionId: Int,
     val kind: InstallEventKind,
     val downloaded: Long? = null,
     val total: Long? = null,
     val error: Int = 0,
 )
-internal data class InstallRequestAck(val sessionId: Int, val alreadyInstalled: Boolean)
-internal class OcrInstallException(val statusCode: Int) : Exception("OCR module installation failed ($statusCode)")
+data class InstallRequestAck(val sessionId: Int, val alreadyInstalled: Boolean)
+class OcrInstallException(val statusCode: Int) : Exception("OCR module installation failed ($statusCode)")
 
 class OcrModelUnavailableException : IllegalStateException("Модель распознавания недоступна. Повторите проверку модели.")
 
 /** Testable boundary around Google Play services' asynchronous module installation API. */
-internal interface OcrInstallPort {
+interface OcrInstallPort {
     suspend fun available(): Boolean
     suspend fun requestInstall(): InstallRequestAck
     suspend fun receive(): InstallEvent
@@ -65,7 +65,7 @@ internal fun modelInstallEventStatus(event: InstallEvent): OcrModelStatus = when
 }
 
 /** Exactly one installation request per explicit invocation. Acknowledgement is not readiness. */
-internal suspend fun prepareOcrModel(
+suspend fun prepareOcrModel(
     port: OcrInstallPort,
     onStatus: (OcrModelStatus) -> Unit,
     nowMillis: () -> Long,

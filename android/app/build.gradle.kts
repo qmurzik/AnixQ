@@ -59,6 +59,8 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     implementation(project(":core"))
+    // Bundled (no Google Play Services installation) Japanese OCR for television.
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

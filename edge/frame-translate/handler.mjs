@@ -112,7 +112,7 @@ function validTranslation(value, original) {
 /** Independently deployable text-only worker. Never logs payload, IP, or provider errors. */
 export async function handle(request, env) {
   const url = new URL(request.url);
-  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:7, cloudOcr:env.FRAME_CLOUD_OCR_ENABLED === '1'});
+  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:8, batchTranslate:true, cloudOcr:env.FRAME_CLOUD_OCR_ENABLED === '1'});
   if (url.pathname !== '/v1/frame-translate') return reply({error:'not_found'}, 404);
   if (request.method !== 'POST') return reply({error:'method'}, 405);
   if (url.search) return reply({error:'invalid'}, 400);

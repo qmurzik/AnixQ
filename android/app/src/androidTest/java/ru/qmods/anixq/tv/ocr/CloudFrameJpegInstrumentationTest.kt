@@ -8,6 +8,14 @@ import android.graphics.ColorSpace
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
+import androidx.media3.common.Player
+import androidx.test.core.app.ActivityScenario
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import ru.qmods.anixq.tv.ui.ExoEngine
+import ru.qmods.anixq.tv.ui.captureTranslationFrame
+import ru.qmods.anixq.tv.upscale.UpscaleHarnessActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -27,6 +35,7 @@ import java.io.ByteArrayOutputStream
  * APP2/ICC metadata. Default tests are offline and use only freshly created synthetic bitmaps.
  */
 @RunWith(AndroidJUnit4::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class CloudFrameJpegInstrumentationTest {
     @Test fun androidJpegAndP3JpegSurviveSanitizingAndDecode() {
         val colorSpaces = if (Build.VERSION.SDK_INT >= 26) listOf(false, true) else listOf(false)
@@ -106,15 +115,38 @@ class CloudFrameJpegInstrumentationTest {
                 Regex("(?<![а-яё])нет(?![а-яё])").containsMatchIn(translation))
     }
 
-    private fun fixtureFrameFromVideo(): Bitmap {
-        val assets=InstrumentationRegistry.getInstrumentation().context.assets
-        val retriever=android.media.MediaMetadataRetriever()
+    private suspend fun fixtureFrameFromVideo(): Bitmap {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val clip=java.io.File(instrumentation.targetContext.cacheDir,"ocr-wire-fixture.mp4")
+        instrumentation.context.assets.open("frame-translation.mp4").use { input ->
+            clip.outputStream().use { output -> input.copyTo(output) }
+        }
         try {
-            assets.openFd("frame-translation.mp4").use { asset ->
-                retriever.setDataSource(asset.fileDescriptor,asset.startOffset,asset.length)
-                return checkNotNull(retriever.getFrameAtTime(1_000_000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST))
+            ActivityScenario.launch(UpscaleHarnessActivity::class.java).use { scenario ->
+                lateinit var engine: ExoEngine
+                scenario.onActivity { activity ->
+                    engine=activity.engine
+                    engine.load(clip.toURI().toString(),1.0,upscale=0,headers=emptyMap())
+                }
+                val deadline=SystemClock.elapsedRealtime()+20_000
+                var ready=false
+                var error:String?=null
+                while(!ready && error==null && SystemClock.elapsedRealtime()<deadline){
+                    scenario.onActivity { activity ->
+                        error=activity.error
+                        ready=engine.firstFrame && engine.exo.playbackState==Player.STATE_READY
+                        if(ready)engine.pause()
+                    }
+                    if(!ready)SystemClock.sleep(100)
+                }
+                assertNull("Local synthetic clip failed to decode",error)
+                assertTrue("No ready local fixture",ready)
+                SystemClock.sleep(250)
+                return checkNotNull(withTimeout(5000){withContext(Dispatchers.Main){engine.captureTranslationFrame(960)}}){
+                    "Ready synthetic frame returned no capture"
+                }
             }
-        } finally { retriever.release() }
+        }finally{clip.delete()}
     }
 
     private fun syntheticFrame(): ByteArray {

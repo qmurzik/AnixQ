@@ -29,7 +29,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.qmods.anixq.tv.ui.FrameTranslationResultCard
+import ru.qmods.anixq.tv.ui.FrameTranslationOverlay
+import ru.qmods.anixq.tv.ui.FrameTranslatedLabel
+import ru.qmods.anixq.tv.ui.frameVideoViewport
+import ru.qmods.anixq.tv.data.ocr.OcrText
 import ru.qmods.anixq.tv.ui.FrameTranslationState
 import ru.qmods.anixq.tv.upscale.UpscaleHarnessActivity
 import java.io.File
@@ -66,10 +69,8 @@ class FrameTranslationResultVisibilityTest {
                     compose.setContent {
                         Box(Modifier.fillMaxSize()) {
                             AndroidView(factory = { player }, modifier = Modifier.fillMaxSize())
-                            state.value.resultText?.let { text ->
-                                // Same native+Compose ordering and same result component as the TV player.
-                                FrameTranslationResultCard(text, Modifier.align(Alignment.Center).zIndex(20f).padding(horizontal=48.dp,vertical=30.dp))
-                            }
+                            // Test the production coordinate-aware overlay, including its readable fallback.
+                            if(state.value.hasResult) FrameTranslationOverlay(state.value,Modifier.fillMaxSize().zIndex(20f))
                         }
                     }
                     activity.setContentView(compose)
@@ -130,6 +131,40 @@ class FrameTranslationResultVisibilityTest {
                                 pixelChanges(before,cleared,area) < maxOf(20,changes/3))
                         } finally { cleared.recycle() }
                     } finally { after.recycle() }
+
+                    // Two reliable boxes at distant positions must remain separate, not become a
+                    // centered fallback card. Use the actual video surface's layout coordinates.
+                    val localized=listOf(
+                        FrameTranslatedLabel("左","Левый перевод",OcrText("左",.12f,.20f,.35f,.34f)),
+                        FrameTranslatedLabel("右","Правый перевод",OcrText("右",.65f,.58f,.88f,.72f)),
+                    )
+                    scenario.onActivity { activity ->
+                        val viewport=checkNotNull(activity.engine.frameVideoViewport()) { "Native video viewport unavailable" }
+                        state.value=FrameTranslationState(translatedLines=localized.map{it.translated},
+                            translatedLabels=localized,videoViewport=viewport)
+                    }
+                    settle()
+                    val left=awaitResultBounds("Левый перевод")
+                    val right=awaitResultBounds("Правый перевод")
+                    assertTrue("Safe OCR boxes must remain separately positioned, not collapse into one card",
+                        left.centerX()<right.centerX()-before.width/8 && left.centerY()<right.centerY()-before.height/10)
+                    assertFalse("Localized labels overlap",Rect.intersects(left,right))
+                    val localizedScreen=screen()
+                    try {
+                        saveSyntheticEvidence("overlay-localized.png",localizedScreen)
+                        for (bounds in listOf(left,right)) {
+                            val area=Rect(bounds)
+                            assertTrue("Localized label outside screen",area.intersect(0,0,localizedScreen.width,localizedScreen.height))
+                            assertTrue("Localized Russian glyphs not composed on video",
+                                whitePixels(localizedScreen,area)>whitePixels(before,area)+20)
+                            assertTrue("Localized label pixels unchanged",
+                                pixelChanges(before,localizedScreen,area)>maxOf(40,area.width()*area.height()/100))
+                        }
+                    } finally { localizedScreen.recycle() }
+                    scenario.onActivity { state.value=FrameTranslationState() }
+                    settle()
+                    assertNull("Cleared left translation remains",findResultBounds("Левый перевод"))
+                    assertNull("Cleared right translation remains",findResultBounds("Правый перевод"))
                 } finally { before.recycle() }
                 scenario.onActivity { owners?.destroy(); owners=null }
             }

@@ -203,9 +203,11 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
     val activity = context as Activity
     val scope = rememberCoroutineScope()
     val m = remember(route) { PlayerModel(context.applicationContext, scope, route.title, route) }
-    val frameTranslation = remember(m) { FrameTranslationController(context.applicationContext, scope) { message ->
-        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
-    } }
+    val frameTranslation = remember(m) {
+        FrameTranslationController(context.applicationContext,scope,ru.qmods.anixq.tv.data.ocr.FrameOcrEngine(context.applicationContext)) { message ->
+            Toast.makeText(context.applicationContext,message,Toast.LENGTH_SHORT).show()
+        }
+    }
     DisposableEffect(frameTranslation) { onDispose { frameTranslation.dispose() } }
     val translationState by frameTranslation.state.collectAsState()
     var controls by remember { mutableStateOf(true) }
@@ -699,8 +701,7 @@ private fun VideoArea(
         // Native overlay children can exist without being visible on some Media3 SurfaceViews.
         if (m.native && !listen) {
             translationState.resultText?.let { result ->
-                FrameTranslationResultCard(result, Modifier.align(Alignment.Center).zIndex(20f)
-                    .padding(horizontal=16.dp,vertical=8.dp).widthIn(max=520.dp),landscape=land)
+                FrameTranslationOverlay(translationState,Modifier.fillMaxSize().zIndex(20f),outerScale=autoScale,landscape=land)
             } ?: if (!locked) translationState.displayStatus?.let { status ->
                 Row(Modifier.align(Alignment.Center).zIndex(19f).widthIn(max=320.dp)
                     .padding(horizontal=14.dp).background(Color.Black.copy(alpha=.86f),RoundedCornerShape(14.dp))

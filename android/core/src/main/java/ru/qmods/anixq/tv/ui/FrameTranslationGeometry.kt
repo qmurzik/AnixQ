@@ -86,11 +86,13 @@ fun layoutFrameTranslation(
  * rectangles overlap materially, return null so UI can render a readable complete card. */
 fun placeMeasuredFrameLabels(anchors:List<FrameLabelAnchor>,sizes:List<FrameMeasuredLabel>):List<FramePlacedLabel>? {
     if(anchors.size!=sizes.size||anchors.isEmpty())return null
-    val placed=anchors.zip(sizes){(a,size)->
+    val placed=ArrayList<FramePlacedLabel>(anchors.size)
+    for (index in anchors.indices) {
+        val a=anchors[index]; val size=sizes[index]
         if(size.width<=0||size.height<=0||size.width>a.visible.width||size.height>a.visible.height)return null
         val left=(a.box.centerX-size.width/2f).roundToInt().coerceIn(a.visible.left,a.visible.right-size.width)
         val top=(a.box.centerY-size.height/2f).roundToInt().coerceIn(a.visible.top,a.visible.bottom-size.height)
-        FramePlacedLabel(a,left,top,size.width,size.height)
+        placed.add(FramePlacedLabel(a,left,top,size.width,size.height))
     }
     for(i in placed.indices)for(j in i+1 until placed.size) {
         val a=placed[i];val b=placed[j]

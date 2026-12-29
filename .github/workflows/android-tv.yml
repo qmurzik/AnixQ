@@ -2,7 +2,7 @@ name: Android TV
 
 on:
   push:
-    branches: [ "main", "tv-beta" ]
+    branches: [ "main", "tv-beta", "frame-translation-lab-20261229" ]
     paths: [ "android/**", ".github/workflows/android-tv.yml" ]
   # Keeps the cached signing key alive (caches expire after 7 days without use).
   schedule:

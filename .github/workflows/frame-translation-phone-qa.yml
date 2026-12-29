@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/frame-translation-phone-qa.yml"
       - ".github/scripts/frame-translation-phone-qa.sh"
+      - "android/core/src/main/java/ru/qmods/anixq/tv/ui/FrameTranslation*.kt"
       - "android/mobile/src/debug/**"
       - "android/mobile/src/androidTest/**"
       - "android/mobile/build.gradle.kts"

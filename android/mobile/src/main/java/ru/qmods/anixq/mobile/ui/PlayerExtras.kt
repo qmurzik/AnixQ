@@ -120,9 +120,10 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     SheetTitle("Перевод надписей")
                     val cloud=translationState.mode==FrameTranslationMode.CLOUD
                     Text(if(cloud) "Облачный режим: кадры видео отправляются на сервер распознавания. Автоматический режим проверяет только устойчивые вероятные надписи; он не переводит непрерывный видеопоток."
-                        else "Локальное распознавание: кадры остаются на устройстве. Серверу передаётся только распознанный текст; одна пачка надписей за запрос. При первом запуске загрузится небольшая OCR-модель.",
+                        else "Резервный режим: кадры остаются на устройстве, отправляется только текст. Декоративные и светящиеся надписи могут распознаваться неточно.",
                         fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                    SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный" else "Локальное OCR + сервер текста") { page = "frameMode" }
+                    SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный · точнее" else "Резервный · только текст") { page = "frameMode" }
+                    if(!cloud) SheetRow(Icons.Default.CameraAlt,"Точный облачный перевод","рекомендуется для сложных надписей"){page="frameCloudConsent"}
                     SheetRow(Icons.Default.TextFields, "Язык надписей", translationState.script.frameLanguageLabel()) { page = "frameLanguage" }
                     if(!cloud) {
                         if(translationState.textServerAllowed) SheetRow(Icons.Default.TextFields,"Отозвать разрешение на передачу текста") {frameTranslation.revokeTextServer()}
@@ -175,12 +176,8 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                 }
                 "frameMode" -> {
                     SheetTitle("Режим распознавания")
-                    SheetRow(Icons.Default.TextFields,"Локальное OCR + сервер текста",if(translationState.mode==FrameTranslationMode.LOCAL)"✓" else null) {
-                        frameTranslation.useLocalOcr(); page="frameTranslate"
-                    }
-                    SheetRow(Icons.Default.CameraAlt,"Облачный",if(translationState.mode==FrameTranslationMode.CLOUD)"✓" else null) {
-                        page="frameCloudConsent"
-                    }
+                    SheetRow(Icons.Default.CameraAlt,"Облачный · рекомендуется",if(translationState.mode==FrameTranslationMode.CLOUD)"✓" else "точнее для сложных надписей") {page="frameCloudConsent"}
+                    SheetRow(Icons.Default.TextFields,"Резервный · только текст",if(translationState.mode==FrameTranslationMode.LOCAL)"✓" else null) {frameTranslation.useLocalOcr();page="frameTranslate"}
                 }
                 "frameCloudConsent" -> {
                     SheetTitle("Разрешение облачного режима")

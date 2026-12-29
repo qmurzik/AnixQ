@@ -1207,7 +1207,8 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
         "frameTranslate" -> {
             val cloud=translationState.mode==FrameTranslationMode.CLOUD
             val choices = buildList {
-                add("mode" to Choice("Режим распознавания", hint=if(cloud)"Облачный" else "Локальное OCR + сервер текста (японский)"))
+                add("mode" to Choice("Режим распознавания", hint=if(cloud)"Облачный · точнее" else "Резервный · только текст (японский)"))
+                if(!cloud) add("cloudRecommended" to Choice("Точный облачный перевод",hint="Рекомендуется для сложных надписей"))
                 add("language" to Choice("Язык надписей", hint = translationState.script.frameLanguageLabel()))
                 if(!cloud && translationState.textServerAllowed) add("revoke" to Choice("Отозвать разрешение на передачу текста"))
                 if(!cloud) add("model" to Choice(if(translationState.modelPreparing)"Остановить ожидание модели" else "Проверить модель",
@@ -1225,6 +1226,7 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
             menu("Перевод надписей", choices.map { it.second }) { i ->
                 when (choices[i].first) {
                     "mode" -> setDialog("frameMode")
+                    "cloudRecommended" -> setDialog("frameCloudConsent")
                     "language" -> setDialog("frameLanguage")
                     "revoke" -> frameTranslation.revokeTextServer()
                     "model" -> if(translationState.modelPreparing) frameTranslation.cancelModelPreparation() else frameTranslation.prepareLocalModel()
@@ -1244,10 +1246,10 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frame
         }
         "frameMode" -> {
             menu("Распознавание надписей", listOf(
-                Choice("Локальное OCR + сервер текста", translationState.mode==FrameTranslationMode.LOCAL, "Японский; кадры остаются на ТВ, сервер получает лишь распознанный текст."),
-                Choice("Облачный", translationState.mode==FrameTranslationMode.CLOUD, "Требует разрешения на отправку кадров видео"),
+                Choice("Облачный · рекомендуется", translationState.mode==FrameTranslationMode.CLOUD, "Точнее для сложных надписей; требует разрешения на отправку кадров."),
+                Choice("Резервный · только текст", translationState.mode==FrameTranslationMode.LOCAL, "Японский; сложные надписи могут распознаваться неточно."),
             )) { i ->
-                if(i==0){ frameTranslation.useLocalOcr(); setDialog("frameTranslate") }
+                if(i==1){ frameTranslation.useLocalOcr(); setDialog("frameTranslate") }
                 else setDialog("frameCloudConsent")
             }
         }

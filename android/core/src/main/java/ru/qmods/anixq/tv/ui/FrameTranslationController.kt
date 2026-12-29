@@ -200,6 +200,11 @@ class FrameTranslationController(
     private var lastCloudSentAt = Long.MIN_VALUE / 2
     private data class CloudHistoryEntry(val signature:CloudFrameSignature,var labels:List<CloudOcrLabel>?=null)
     private val cloudHistory = ArrayDeque<CloudHistoryEntry>()
+    private val exactFrames = FrameTranslationMemory(SystemClock::elapsedRealtime)
+    private var playbackEpoch=0L
+    private fun forgetFrames() { playbackEpoch++; exactFrames.clear(); cloudHistory.clear() }
+    private fun frameKey(bitmap:Bitmap,position:Long,script:OcrScript,mode:FrameTranslationMode):FrameTranslationMemory.Key =
+        FrameTranslationMemory.Key(playbackEpoch,position,script.languageTag,mode.name,framePixelFingerprint(bitmap))
     private var visibleCloudSignature: CloudFrameSignature? = null
     private var nextCloudValidationAt = 0L
     private var modelJob:Job?=null
@@ -219,9 +224,9 @@ class FrameTranslationController(
     private var lastFrameHash: Long? = null
     private val discontinuityListener = object : Player.Listener {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            invalidate()
+            forgetFrames(); invalidate()
         }
-        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { invalidate() }
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { forgetFrames(); invalidate() }
     }
 
     private fun report(message:String,notify:Boolean=true) {
@@ -307,6 +312,7 @@ class FrameTranslationController(
     fun revokeTextServer() {
         if(closed)return
         invalidate()
+        forgetFrames()
         consent.edit().remove("text_server_allowed_v3").apply()
         mutable.value=mutable.value.copy(textServerAllowed=false,automatic=false,status=null)
     }
@@ -318,7 +324,7 @@ class FrameTranslationController(
         resetModelWatch()
         consent.edit().putBoolean("cloud_allowed_v1",true).putBoolean("cloud_selected_text_v3",true).apply()
         mutable.value = mutable.value.copy(mode=FrameTranslationMode.CLOUD,automatic=false,status=null)
-        cloudHistory.clear()
+        forgetFrames()
     }
 
     fun useLocalOcr() {
@@ -327,7 +333,7 @@ class FrameTranslationController(
         resetModelWatch()
         consent.edit().remove("cloud_allowed_v1").remove("cloud_selected_text_v3").apply()
         mutable.value = mutable.value.copy(mode=FrameTranslationMode.LOCAL,automatic=false,status=null)
-        cloudHistory.clear()
+        forgetFrames()
     }
 
     fun setScript(script: OcrScript) {
@@ -336,7 +342,7 @@ class FrameTranslationController(
         mutable.value = mutable.value.copy(script = script, automatic = false)
         resetModelWatch()
         clearStatus()
-        cloudHistory.clear()
+        forgetFrames()
     }
 
     /** Menu action starts the chosen mode. Cloud image processing additionally requires persisted explicit consent. */
@@ -367,7 +373,7 @@ class FrameTranslationController(
     }
 
     /** Stop frame/network work immediately when the app leaves foreground. Keep the opt-in locally. */
-    fun suspendCapture() { if (!closed) invalidate() }
+    fun suspendCapture() { if (!closed) { forgetFrames(); invalidate() } }
 
     private fun clearLabels() {
         mutable.value = mutable.value.copy(translatedLines=emptyList(),translatedLabels=emptyList(),videoViewport=null)
@@ -392,7 +398,7 @@ class FrameTranslationController(
         val current = e?.exo
         if (e === engine && current === player && (e == null || engineLoad == e.loadedAt)) return
         val keepPending = manualPending && job?.isActive != true && engine == null && e != null
-        invalidate()
+        forgetFrames(); invalidate()
         if (keepPending) manualPending = true
         runCatching { player?.removeListener(discontinuityListener) }
         engine = e
@@ -489,6 +495,15 @@ class FrameTranslationController(
                 }
                 bitmap = source
                 val actualFrameAt = e.exo.currentPosition
+                val exactKey=if(manual) withContext(Dispatchers.Default){frameKey(source,actualFrameAt,script,FrameTranslationMode.LOCAL)} else null
+                if(ticket!=generation || engine!==e || !mutable.value.textServerAllowed) return@launch
+                if(exactKey!=null && !e.exo.isPlaying && kotlin.math.abs(e.exo.currentPosition-actualFrameAt)<=400L) {
+                    exactFrames.get(exactKey)?.let{cached->
+                        manualResult=true
+                        mutable.value=mutable.value.withVisibleLabels(cached,e.frameVideoViewport())
+                        return@launch
+                    }
+                }
                 val hash = withContext(Dispatchers.Default) { smallFrameHash(source) }
                 if (!manual && hash == lastFrameHash) return@launch
                 val blocks = reader.recognize(source,script)
@@ -542,7 +557,9 @@ class FrameTranslationController(
                 }
                 lastBlocks=blocks
                 manualResult=manual
-                mutable.value=mutable.value.withVisibleLabels(visibleLabels.map{FrameTranslatedLabel(it.block.text,it.translated,it.block)},e.frameVideoViewport())
+                val rendered=visibleLabels.map{FrameTranslatedLabel(it.block.text,it.translated,it.block)}
+                mutable.value=mutable.value.withVisibleLabels(rendered,e.frameVideoViewport())
+                if(exactKey!=null && labels.size==blocks.size && translator.lastDiagnostic==null && mutable.value.hasResult) exactFrames.put(exactKey,rendered)
                 if(manual && !mutable.value.hasResult) report("Перевод получен, но в нём нет читаемого текста")
                 else if(manual && labels.size<blocks.size) report("Часть надписей не удалось перевести",false)
             } catch (cancelled: CancellationException) {
@@ -579,7 +596,7 @@ class FrameTranslationController(
     private suspend fun scanCloud(e:ExoEngine,manual:Boolean,ticket:Long,script:OcrScript) {
         if (!cloudStillAllowed(e,ticket)) return
         val client=cloudClient ?: FrameCloudOcrClient().also { cloudClient=it }
-        if (!client.isConfigured || client.isRateLimited) {
+        if (!client.isConfigured || (!manual && client.isRateLimited)) {
             if(manual) report(client.currentBackoff()?.userMessage() ?: "Сервер перевода недоступен")
             return
         }
@@ -606,7 +623,17 @@ class FrameTranslationController(
             }
             if(!cloudStillAllowed(e,ticket)) return
             val frameAt=e.exo.currentPosition
-            val previous=sig?.takeIf{it.candidate}?.let { signature ->
+            val exactKey=if(manual) withContext(Dispatchers.Default){frameKey(frame,frameAt,script,FrameTranslationMode.CLOUD)} else null
+            if(!cloudStillAllowed(e,ticket)) return
+            if(exactKey!=null && !e.exo.isPlaying && kotlin.math.abs(e.exo.currentPosition-frameAt)<=400L) {
+                exactFrames.get(exactKey)?.let { cached ->
+                    manualResult=true
+                    mutable.value=mutable.value.withVisibleLabels(cached,e.frameVideoViewport())
+                    return
+                }
+            }
+            if(client.isRateLimited) { if(manual) report(client.currentBackoff()?.userMessage() ?: "Сервер перевода недоступен");return }
+            val previous=sig?.takeIf{!manual&&it.candidate}?.let { signature ->
                 cloudHistory.firstOrNull { sameCloudCandidate(it.signature,signature) }
             }
             if(previous!=null) {
@@ -626,12 +653,6 @@ class FrameTranslationController(
             if(!cloudStillAllowed(e,ticket)) return
             // Clear prior scene before asking the remote processor. No raw image goes to disk or text-only route.
             clearLabels()
-            val entry=sig?.takeIf{it.candidate}?.let { signature ->
-                CloudHistoryEntry(signature).also {
-                    cloudHistory.addFirst(it)
-                    if(cloudHistory.size>12) cloudHistory.removeLast()
-                }
-            }
             lastCloudSentAt=SystemClock.elapsedRealtime()
             val result=client.recognize(jpeg,script)
             android.util.Log.i("AnixQFrameOCR","cloud "+result.diagnostic.safeString()+
@@ -647,7 +668,6 @@ class FrameTranslationController(
                     return
                 }
             }
-            entry?.labels=values
             if(manual && (e.exo.isPlaying || kotlin.math.abs(e.exo.currentPosition-frameAt)>400L)) {
                 report("Кадр изменился до завершения перевода. Поставьте видео на паузу и повторите."); return
             }
@@ -666,6 +686,12 @@ class FrameTranslationController(
                 return
             }
             renderCloud(e,values,manual,sig)
+            if(mutable.value.hasResult) {
+                if(exactKey!=null) exactFrames.put(exactKey,mutable.value.translatedLabels)
+                else sig?.takeIf{it.candidate}?.let { signature ->
+                    cloudHistory.addFirst(CloudHistoryEntry(signature,values)); if(cloudHistory.size>8) cloudHistory.removeLast()
+                }
+            }
         } finally { owned?.recycle() }
     }
 
@@ -688,7 +714,7 @@ class FrameTranslationController(
         runCatching { player?.removeListener(discontinuityListener) }
         player = null
         engine = null
-        cloudHistory.clear()
+        forgetFrames()
         val preparing=modelJob
         resetModelWatch()
         val reader = ocr

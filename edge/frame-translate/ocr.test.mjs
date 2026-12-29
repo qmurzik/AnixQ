@@ -84,7 +84,7 @@ test('opt-in deployment flag, budget and free account exhaustion fail closed',as
   const unavailable=await handleOcr(makeRequest(payload),p.e);assert.equal(unavailable.status,503);assert.equal(paidStopped,true);
 });
 test('model output strict: wrong language, extra fields, tool calls, refusal and cutoff rejected; no relevant CJK text succeeds empty',()=>{
-  assert.equal(extractOcr(result({...exact,source:'zh'}),'ja'),null);
+  assert.equal(extractOcr(result({...exact,source:'ko'}),'ja'),null);
   assert.deepEqual(extractOcr(result({...exact,extra:'unwanted'}),'ja'),extractOcr(result(exact),'ja'));
   assert.equal(extractOcr(result({source:'ja',labels:[{...exact.labels[0],translated:'邪神'}]}),'ja'),null);
   assert.equal(extractOcr(result({source:'ja',labels:[{...exact.labels[0],original:'made up Latin text'}]}),'ja'),null);
@@ -102,9 +102,9 @@ test('vision prompt fixed, data URI only, no refetching, quota uses model image 
 });
 test('health reports cloud OCR deployment flag without altering text endpoint semantics',async()=>{
   const f=env(),request=new Request('https://worker.example/health');
-  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:8,batchTranslate:true,cloudOcr:true});
+  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:9,batchTranslate:true,cloudOcr:true});
   f.e.FRAME_CLOUD_OCR_ENABLED='0';
-  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:8,batchTranslate:true,cloudOcr:false});
+  assert.deepEqual(await (await handle(request,f.e)).json(),{ok:true,version:9,batchTranslate:true,cloudOcr:false});
 });
 
 test('successful validated cloud OCR settles actual provider usage without retaining text or labels',async()=>{
@@ -173,4 +173,29 @@ test('ambiguous empty object is diagnostic 502 and never refunded; explicit no-t
   const ok=await handleOcr(makeRequest(payload),g.e);assert.equal(ok.status,200);
   assert.deepEqual(await ok.json(),{source:'ja',target:'ru',status:'no_text',labels:[]});
   assert.deepEqual(g.finishes[0].slice(1),['test-lease',null,4.445]);
+});
+
+
+test('cloud transcription corrects ambiguous Han language only with corroborated script',()=>{
+  const row=(original,translated='Да')=>({original,translated,box:[10,20,90,100]});
+  const parse=(source,requested,labels)=>extractOcr(result({source,status:'found',labels}),requested);
+  assert.equal(parse('zh','ja',[row('勇者と世界を変えますか？')]).source,'ja');
+  assert.equal(parse('zh','ja',[row('世界')]),null);
+  assert.equal(parse('zh','ja',[row('世界を'),row('안녕하세요')]),null);
+  assert.equal(parse('zh','ko',[row('안녕하세요')]).source,'ko');
+  assert.equal(parse('ja','zh',[row('世界')]),null);
+  assert.equal(parse('ko','ja',[row('はい')]),null);
+});
+
+test('distinct sentences incorrectly grouped receive one safe card rather than false boxes',()=>{
+  const a={source:'ja',status:'found',labels:[{original:'扉を開けますか？\nカードを裏返してください。',translated:'Открыть дверь? Переверните карту.',box:[14,30,400,900]}]};
+  assert.equal(extractOcr(result(a),'ja').labels[0].box,null);
+  a.labels[0].original='扉の先に\n進みますか？';
+  assert.deepEqual(extractOcr(result(a),'ja').labels[0].box,[30,14,900,400]);
+});
+test('vision prompt preserves intended meaning and separate menu labels without guessing',()=>{
+  const prompt=ocrModelInput(parseOcrBody(payload)).messages[0].content;
+  assert.match(prompt,/do not confuse overturning or flipping with returning or restoring/);
+  assert.match(prompt,/do not guess gender or invent text/);
+  assert.match(prompt,/distinct sentences and menu choices in separate labels/);
 });

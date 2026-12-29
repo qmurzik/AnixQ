@@ -16,6 +16,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.14.3'}
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install build SDK
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Build test-only apps and run shared unit tests
         working-directory: android
         run: gradle --no-daemon :core:testDebugUnitTest :mobile:assembleDebug :app:assembleDebug :app:assembleDebugAndroidTest

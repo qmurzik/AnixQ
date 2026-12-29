@@ -86,7 +86,6 @@ class PhoneFrameTranslationHarnessActivity : ComponentActivity() {
                             engine.pause() // Keep generated question visible during real menu interactions.
                             ready=true
                             model.message=null
-                            model.loading=false
                         }
                         model.buffering=engine.isBuffering
                         model.playing=engine.isPlaying

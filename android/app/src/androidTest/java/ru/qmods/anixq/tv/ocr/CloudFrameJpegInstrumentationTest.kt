@@ -90,6 +90,10 @@ class CloudFrameJpegInstrumentationTest {
                 try { encode(scaled) } finally { if(scaled!==frame) scaled.recycle() }
             } finally { frame.recycle() }
         }
+        val evidence = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir,"frame-qa")
+        evidence.mkdirs()
+        java.io.File(evidence,"ocr-synthetic.jpg").writeBytes(synthetic)
+        java.io.File(evidence,"ocr-synthetic-wire.jpg").writeBytes(checkNotNull(sanitizeCloudJpeg(synthetic)).bytes)
         val result = withTimeout(35_000) { client.recognize(synthetic,OcrScript.JAPANESE) }
         assertTrue(result.diagnostic.safeString(),result is CloudOcrResult.Success)
         val labels = (result as CloudOcrResult.Success).labels

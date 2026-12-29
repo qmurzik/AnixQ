@@ -21,9 +21,9 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install build SDK
         run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
-      - name: Build test-only apps and run shared unit tests
+      - name: Build test-only TV app and run shared unit tests
         working-directory: android
-        run: gradle --no-daemon :core:testDebugUnitTest :mobile:assembleDebug :app:assembleDebug :app:assembleDebugAndroidTest
+        run: gradle --no-daemon :core:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -35,19 +35,7 @@ jobs:
           arch: x86
           profile: tv_1080p
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -memory 4096 -cores 2
-          script: |
-            mkdir -p frame-qa
-            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb logcat -c
-            adb shell am instrument -w -r -e class ru.qmods.anixq.tv.upscale.FrameTranslationCaptureTest,ru.qmods.anixq.tv.ocr.CloudFrameJpegInstrumentationTest,ru.qmods.anixq.tv.ocr.FrameTranslationResultVisibilityTest -e anixqLiveCloudOcr true ru.qmods.anixq.tv.test/androidx.test.runner.AndroidJUnitRunner | tee frame-qa/instrumentation.txt
-            # Test-only screenshots of the local synthetic fixture; preserve even on assertion failure.
-            for shot in overlay-before.png overlay-result.png overlay-cleared.png; do
-              adb exec-out run-as ru.qmods.anixq.tv cat "files/frame-qa/$shot" > "frame-qa/$shot" 2>/dev/null || rm -f "frame-qa/$shot"
-            done
-            adb logcat -d > frame-qa/logcat.txt
-            grep -q 'OK (' frame-qa/instrumentation.txt
-            ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED' frame-qa/instrumentation.txt
+          script: bash .github/scripts/frame-translation-tv-qa.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

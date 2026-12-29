@@ -1,0 +1,5 @@
+# Frame translation lab
+
+This experimental branch does not publish an update or alter the stable release. It is not a finished feature. The player reads the app's own visible unprotected video surface, never screen recording/other apps/DRM; text-only online translation is opt-in. The server URL defaults to empty until explicitly configured. The old minSdk23 is retained. The unbundled ML Kit Japanese/Chinese/Korean recognition SDKs use older verified-compatible dependencies; their language models download after opt-in. GMS-free and TV recognition remain unavailable pending good local OCR benchmarks. Neither a high confidence score nor exact geometry guarantees transcription quality on glowing stylized glyphs. No user screenshots are checked into this repository.
+
+Test fixture: original synthetic 22-second silent video with JA, ZH, KO, Cyrillic negative and empty scenes; adjacent JSON records expected text. Instrumentation exercises native video capture and protection/lifecycle behavior, not a live subtitle catalog. Local integration compile and shared JVM tests are independent of recognition/model availability on actual devices.

@@ -15,6 +15,9 @@ android {
         require(idBase.isEmpty() || (idBase.startsWith("https://") && !idBase.contains("\"") && !idBase.contains("\\"))) { "ANIXQ_ID_BASE_URL must use HTTPS" }
         buildConfigField("String", "ANIXQ_ID_BASE_URL", "\"$idBase\"")
         buildConfigField("String", "YANI_APPLICATION_TOKEN", "\"$yaniToken\"")
+        val frameTranslateUrl = providers.gradleProperty("ANIXQ_FRAME_TRANSLATE_URL").orElse(providers.environmentVariable("ANIXQ_FRAME_TRANSLATE_URL")).orElse("").get().trim()
+        require(frameTranslateUrl.isEmpty() || (frameTranslateUrl.startsWith("https://") && !frameTranslateUrl.contains('"') && !frameTranslateUrl.contains('\\'))) { "ANIXQ_FRAME_TRANSLATE_URL must use HTTPS" }
+        buildConfigField("String", "ANIXQ_FRAME_TRANSLATE_URL", "\"$frameTranslateUrl\"")
     }
     buildFeatures { buildConfig = true }
     compileOptions {
@@ -41,4 +44,8 @@ dependencies {
     api("com.squareup.okhttp3:okhttp:4.12.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     api("androidx.tvprovider:tvprovider:1.0.0")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
 }

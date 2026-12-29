@@ -82,13 +82,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ru.qmods.anixq.tv.data.Store
+import ru.qmods.anixq.tv.ui.FrameTranslationController
+import ru.qmods.anixq.tv.ui.frameTranslationScripts
+import ru.qmods.anixq.tv.ui.frameLanguageLabel
+import androidx.compose.runtime.collectAsState
 import ru.qmods.anixq.tv.data.Trace
 
 /** Everything the iPhone player has under "Ещё": timer, frame, who-is-this, own subtitles, size, listen mode, notes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolean) -> Unit, onFrame: (Bitmap) -> Unit, onWho: (Bitmap) -> Unit,
-                    onNote: () -> Unit, onClose: () -> Unit) {
+                    onNote: () -> Unit, frameTranslation: FrameTranslationController, onClose: () -> Unit) {
     val context = LocalContext.current
     var moment by remember { mutableStateOf(false) }
     if(moment) TextDialog("Сохранить момент", "", "Заметка к ${fmt(m.pos)}", { moment=false }) {
@@ -97,6 +101,7 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
         onClose()
     }
     var page by remember { mutableStateOf("main") }
+    val translationState by frameTranslation.state.collectAsState()
     val pickSubs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -110,6 +115,28 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
     ModalBottomSheet(onClose, containerColor = Pal.card) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             when (page) {
+                "frameTranslate" -> {
+                    SheetTitle("Перевод надписей")
+                    Text("Текст распознаётся на устройстве. Серверу перевода передаётся только распознанный текст, не изображение. При первом запуске потребуется загрузить модель.",
+                        fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                    SheetRow(Icons.Default.TextFields, "Язык надписей", translationState.script.frameLanguageLabel()) { page = "frameLanguage" }
+                    SheetRow(Icons.Default.CameraAlt, "Перевести текущий кадр", "с паузой") {
+                        m.pause(); frameTranslation.translateFrame(); onClose()
+                    }
+                    SheetRow(Icons.Default.Subtitles, if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод") {
+                        frameTranslation.toggleAutomatic(); onClose()
+                    }
+                    if (translationState.hasResult || translationState.working)
+                        SheetRow(Icons.Default.TextFields, "Убрать перевод") { frameTranslation.clear(); onClose() }
+                }
+                "frameLanguage" -> {
+                    SheetTitle("Язык надписей")
+                    frameTranslationScripts.forEach { (script, label) ->
+                        SheetRow(Icons.Default.TextFields, label, if (translationState.script == script) "✓" else null) {
+                            frameTranslation.setScript(script); page = "frameTranslate"
+                        }
+                    }
+                }
                 "sleep" -> {
                     SheetTitle("Таймер сна")
                     listOf<Pair<String, Int?>>("До конца серии" to 0, "15 минут" to 15, "30 минут" to 30, "45 минут" to 45, "1 час" to 60, "Выключить" to null)
@@ -143,6 +170,7 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                     }
                     SheetRow(Icons.Default.Bedtime, "Таймер сна", m.sleepLabel) { page = "sleep" }
                     if (m.native) {
+                        SheetRow(Icons.Default.TextFields, "Перевод надписей", if (translationState.automatic) "авто" else "выключен") { page = "frameTranslate" }
                         SheetRow(Icons.Default.CameraAlt, "Стоп-кадр", "сохранить в галерею") { grab { onClose(); onFrame(it) } }
                         SheetRow(Icons.Default.PersonSearch, "Кто это?", "узнать персонажа на кадре") { grab { onClose(); onWho(it) } }
                         SheetRow(Icons.Default.Subtitles, "Субтитры", "размер, подложка, свой файл") { page = "subs" }

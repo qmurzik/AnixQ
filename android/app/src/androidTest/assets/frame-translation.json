@@ -1,0 +1,76 @@
+{
+  "width": 1280,
+  "height": 720,
+  "fps": 24,
+  "durationSeconds": 22,
+  "scenes": [
+    {
+      "from": 0,
+      "until": 4,
+      "language": "ja",
+      "visibleText": [
+        "次のステージへ進みますか？",
+        "はい",
+        "いいえ"
+      ],
+      "expectedOcrText": [
+        "次のステージへ進みますか？",
+        "はい",
+        "いいえ"
+      ]
+    },
+    {
+      "from": 4,
+      "until": 7,
+      "language": null,
+      "visibleText": [],
+      "expectedOcrText": []
+    },
+    {
+      "from": 7,
+      "until": 11,
+      "language": "zh",
+      "visibleText": [
+        "任务已经完成",
+        "领取奖励"
+      ],
+      "expectedOcrText": [
+        "任务已经完成",
+        "领取奖励"
+      ]
+    },
+    {
+      "from": 11,
+      "until": 15,
+      "language": "ko",
+      "visibleText": [
+        "새로운 지역이 열렸습니다",
+        "계속하기"
+      ],
+      "expectedOcrText": [
+        "새로운 지역이 열렸습니다",
+        "계속하기"
+      ]
+    },
+    {
+      "from": 15,
+      "until": 18,
+      "language": null,
+      "visibleText": [
+        "Уже переведено на русский"
+      ],
+      "expectedOcrText": []
+    },
+    {
+      "from": 18,
+      "until": 22,
+      "language": "ja",
+      "visibleText": [
+        "魔法の扉が開きました"
+      ],
+      "expectedOcrText": [
+        "魔法の扉が開きました"
+      ]
+    }
+  ]
+}

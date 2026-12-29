@@ -1,5 +1,6 @@
 package ru.qmods.anixq.mobile.ui
 import ru.qmods.anixq.tv.data.Remote
+import ru.qmods.anixq.tv.ui.FrameTranslationController
 
 import ru.qmods.anixq.mobile.ui.cinema.CinemaControls
 import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
@@ -200,6 +201,10 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
     val activity = context as Activity
     val scope = rememberCoroutineScope()
     val m = remember(route) { PlayerModel(context.applicationContext, scope, route.title, route) }
+    val frameTranslation = remember(m) { FrameTranslationController(context.applicationContext, scope) { message ->
+        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+    } }
+    DisposableEffect(frameTranslation) { onDispose { frameTranslation.dispose() } }
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var locked by remember { mutableStateOf(false) }
@@ -252,8 +257,18 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val translationVisible by rememberUpdatedState(!minimized && !Pip.videoOnly && !listen && m.native)
+    val translationMenuOpen by rememberUpdatedState(moreOpen || panel != null || roomOpen || frame != null || who != null || noteOpen || m.breakPrompt || m.ratePrompt)
+    LaunchedEffect(m, frameTranslation, lifecycle) {
+        while (true) {
+            frameTranslation.tick(m.exo, translationVisible && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+                !m.loading && !m.buffering && !m.failed && !m.ended, m.playing, translationMenuOpen)
+            delay(250)
+        }
+    }
     DisposableEffect(lifecycle, m, minimized) {
         val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) frameTranslation.suspendCapture()
             // Leaving the app (not into picture-in-picture): pause and save, so the TV/iPhone get the exact moment.
             if (e == Lifecycle.Event.ON_STOP) {
                 if (!(Store.backgroundAudio && m.native)) m.pause(); m.saveProgress(force = true); Sync.flush()
@@ -397,7 +412,7 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
         RoomOverlay(Modifier.fillMaxSize())
         if (roomOpen) RoomPanel { roomOpen = false }
         if (m.breakPrompt) BreakCard(m)
-        if (moreOpen) PlayerMoreSheet(m, nav, listen, { listen = it }, { frame = it }, { who = it }, { noteOpen = true }) { moreOpen = false }
+        if (moreOpen) PlayerMoreSheet(m, nav, listen, { listen = it }, { frame = it }, { who = it }, { noteOpen = true }, frameTranslation) { moreOpen = false }
         frame?.let { FrameSheet(m, it) { frame = null } }
         who?.let { WhoIsThisSheet(it) { who = null } }
         if (m.ratePrompt) RateSheet(m)

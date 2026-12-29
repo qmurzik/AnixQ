@@ -792,6 +792,9 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val m = remember(route) { PlayerModel(context, scope, route.title, route) }
+    val frameTranslation = remember(m) { FrameTranslationController(context.applicationContext, scope, m::say) }
+    val translationState by frameTranslation.state.collectAsState()
+    DisposableEffect(frameTranslation) { onDispose { frameTranslation.dispose() } }
     val glass = tvPlayerGlass()
     var controls by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(Panel.NONE) }
@@ -817,8 +820,17 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
     // TV switched off / Home pressed mid-episode: pause and send the exact position right away
     // (otherwise the phone could be up to one 10-second save behind).
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val translationMenuOpen by rememberUpdatedState(dialog != null || panel != Panel.NONE || m.breakPrompt || m.ratePrompt || seekAcc != 0.0)
+    LaunchedEffect(m, frameTranslation, lifecycle) {
+        while (true) {
+            frameTranslation.tick(m.exo, m.native && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
+                !m.loading && !m.buffering && !m.failed && !m.ended, m.playing, translationMenuOpen)
+            delay(250)
+        }
+    }
     DisposableEffect(lifecycle, m) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) frameTranslation.suspendCapture()
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 if (m.playing) m.toggle() else m.saveProgress(force = true)
                 ru.qmods.anixq.tv.data.Sync.flush()
@@ -888,7 +900,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
         dialog = key
     }
 
-    val optionMenu = playerOptionMenu(m, dialog, glass) { next ->
+    val optionMenu = playerOptionMenu(m, dialog, glass, frameTranslation, translationState) { next ->
         if (next == null) closeOptions() else dialog = next
     }
 
@@ -1018,6 +1030,7 @@ fun PlayerScreen(nav: Nav, route: PlayerRoute) {
 
         // Pause screen: what you're watching, calmly, until you press OK.
         AnimatedVisibility(!controls && !m.playing && m.message == null && !showNext && panel == Panel.NONE &&
+            !translationState.hasResult && !translationState.working &&
             (!glass || dialog == null) && seekAcc == 0.0 && m.dur > 0,
             enter = fadeIn(tween(500)), exit = fadeOut(tween(150)), modifier = Modifier.fillMaxSize()) { PauseScreen(m) }
 
@@ -1099,7 +1112,7 @@ internal data class GlassPlayerOptionDrawer(
 internal fun glassPlayerInitialChoice(choices: List<Choice>): Int =
     if (choices.isEmpty()) -1 else choices.indexOfFirst { it.selected }.coerceAtLeast(0)
 
-private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDialog: (String?) -> Unit): GlassPlayerOptionDrawer? {
+private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, frameTranslation: FrameTranslationController, translationState: FrameTranslationState, setDialog: (String?) -> Unit): GlassPlayerOptionDrawer? {
     val kind = key ?: return null
     fun menu(title: String, choices: List<Choice>, pick: (Int) -> Unit) =
         GlassPlayerOptionDrawer(kind, title, choices) { index -> if (index in choices.indices) pick(index) }
@@ -1156,7 +1169,10 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
                     m.sleepAt > 0 -> "через ${((m.sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} мин"
                     else -> "выключен"
                 }))
-                if (m.native) add("frame" to Choice("Кадр в заставку", hint = "этот момент появится в заставке ТВ"))
+                if (m.native) {
+                    add("frameTranslate" to Choice("Перевод надписей", hint = if (translationState.automatic) "авто" else "выключен"))
+                    add("frame" to Choice("Кадр в заставку", hint = "этот момент появится в заставке ТВ"))
+                }
                 if (glass) add("constructor" to Choice("Конструктор плеера", hint = "Порядок и видимость быстрых действий"))
             }
             menu("Ещё", opts.map { it.second }) { i ->
@@ -1169,6 +1185,27 @@ private fun playerOptionMenu(m: PlayerModel, key: String?, glass: Boolean, setDi
                     "marathon" -> { setDialog(null); Store.marathon = !Store.marathon; m.say(if (Store.marathon) "Марафон: без опенингов и эндингов, серии подряд" else "Марафон выключен") }
                     else -> setDialog(k)
                 }
+            }
+        }
+        "frameTranslate" -> {
+            val choices = buildList {
+                add("language" to Choice("Язык надписей", hint = translationState.script.frameLanguageLabel()))
+                add("manual" to Choice("Перевести текущий кадр", hint = "С паузой; только распознанный текст отправляется серверу"))
+                add("auto" to Choice(if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод", hint = "Серверу передаётся только текст, не изображение"))
+                if (translationState.hasResult || translationState.working) add("clear" to Choice("Убрать перевод"))
+            }
+            menu("Перевод надписей", choices.map { it.second }) { i ->
+                when (choices[i].first) {
+                    "language" -> setDialog("frameLanguage")
+                    "manual" -> { setDialog(null); if (m.playing) m.toggle(); frameTranslation.translateFrame() }
+                    "auto" -> { setDialog(null); frameTranslation.toggleAutomatic() }
+                    "clear" -> { setDialog(null); frameTranslation.clear() }
+                }
+            }
+        }
+        "frameLanguage" -> {
+            menu("Язык надписей", frameTranslationScripts.map { (script, label) -> Choice(label, script == translationState.script) }) { i ->
+                frameTranslation.setScript(frameTranslationScripts[i].first); setDialog("frameTranslate")
             }
         }
         "color" -> {

@@ -40,7 +40,7 @@ jobs:
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb logcat -c
-            adb shell am instrument -w -r -e class ru.qmods.anixq.tv.upscale.FrameTranslationCaptureTest ru.qmods.anixq.tv.test/androidx.test.runner.AndroidJUnitRunner | tee frame-qa/instrumentation.txt
+            adb shell am instrument -w -r -e class ru.qmods.anixq.tv.upscale.FrameTranslationCaptureTest,ru.qmods.anixq.tv.ocr.CloudFrameJpegInstrumentationTest -e anixqLiveCloudOcr true ru.qmods.anixq.tv.test/androidx.test.runner.AndroidJUnitRunner | tee frame-qa/instrumentation.txt
             adb logcat -d > frame-qa/logcat.txt
             grep -q 'OK (' frame-qa/instrumentation.txt
             ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED' frame-qa/instrumentation.txt

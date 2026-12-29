@@ -57,4 +57,13 @@ class FrameTranslationLayoutTest {
         assertFalse(isTextForFrameScript("はい",OcrScript.CHINESE))
         assertFalse(isTextForFrameScript("领取奖励",OcrScript.KOREAN))
     }
+    @Test fun modelDownloadStatusRemainsVisibleUntilReady() {
+        val status=ru.qmods.anixq.tv.data.ocr.OcrModelStatus(ru.qmods.anixq.tv.data.ocr.OcrModelPhase.DOWNLOADING,"Загрузка модели",37,100)
+        val state=FrameTranslationState(modelStatus=status,status="Старое сообщение")
+        assertTrue(state.modelPreparing)
+        assertEquals("Загрузка модели · 37%",state.displayStatus)
+        val ready=state.copy(modelStatus=status.copy(phase=ru.qmods.anixq.tv.data.ocr.OcrModelPhase.READY),status="Модель готова")
+        assertFalse(ready.modelPreparing)
+        assertEquals("Модель готова",ready.displayStatus)
+    }
 }

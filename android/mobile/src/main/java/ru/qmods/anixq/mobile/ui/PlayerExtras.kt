@@ -124,13 +124,24 @@ fun PlayerMoreSheet(m: PlayerModel, nav: Nav, listen: Boolean, onListen: (Boolea
                         fontSize = 13.sp, color = Pal.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
                     SheetRow(Icons.Default.TextFields, "Режим распознавания", if(cloud) "Облачный" else "Локальный") { page = "frameMode" }
                     SheetRow(Icons.Default.TextFields, "Язык надписей", translationState.script.frameLanguageLabel()) { page = "frameLanguage" }
+                    if(!cloud) {
+                        val model=translationState.modelStatus
+                        SheetRow(Icons.Default.TextFields,if(translationState.modelPreparing) "Остановить ожидание модели" else "Проверить модель",
+                            if(model?.phase==ru.qmods.anixq.tv.data.ocr.OcrModelPhase.READY)"Готова" else null) {
+                            if(translationState.modelPreparing) frameTranslation.cancelModelPreparation() else frameTranslation.prepareLocalModel()
+                        }
+                        model?.let { Text(it.message+(it.progress?.let{fraction->" · ${(fraction*100).toInt()}%"}?:""),
+                            fontSize=13.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=5.dp)) }
+                    }
+                    translationState.status?.let { Text(it,fontSize=13.sp,color=Pal.muted,modifier=Modifier.padding(horizontal=20.dp,vertical=5.dp)) }
+
                     SheetRow(Icons.Default.CameraAlt, "Перевести текущий кадр", "с паузой") {
                         m.pause(); frameTranslation.translateFrame(); onClose()
                     }
                     SheetRow(Icons.Default.Subtitles, if (translationState.automatic) "Выключить автоперевод" else "Включить автоперевод") {
                         frameTranslation.toggleAutomatic(); onClose()
                     }
-                    if (translationState.hasResult || translationState.working)
+                    if (translationState.hasResult || translationState.working || translationState.status!=null)
                         SheetRow(Icons.Default.TextFields, "Убрать перевод") { frameTranslation.clear(); onClose() }
                 }
                 "frameMode" -> {

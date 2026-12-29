@@ -28,4 +28,18 @@ class FrameCloudOcrClientTest {
         assertTrue(FrameCloudOcrClient.hasJpegEnvelope(byteArrayOf(0xff.toByte(),0xd8.toByte(),0xff.toByte(),0xd9.toByte())))
         assertFalse(FrameCloudOcrClient.hasJpegEnvelope(byteArrayOf(0x89.toByte(),0x50,0x4e,0x47)))
     }
+    @Test fun safeErrorCodesAndTransportClassification() {
+        assertEquals("invalid_image",FrameCloudOcrClient.knownServerError("""{"error":"invalid_image","detail":"private payload"}"""))
+        assertNull(FrameCloudOcrClient.knownServerError("""{"error":"unknown service private content"}"""))
+        assertEquals(CloudOcrIssue.BUSY,FrameCloudOcrClient.classifyHttp(429,"busy"))
+        assertEquals(CloudOcrIssue.LIMIT,FrameCloudOcrClient.classifyHttp(429,"limit"))
+        assertEquals(CloudOcrIssue.TIMEOUT,FrameCloudOcrClient.classifyHttp(504,"model_timeout"))
+        assertEquals(CloudOcrIssue.DNS,FrameCloudOcrClient.classifyTransport(java.net.UnknownHostException("private host")))
+        assertEquals(CloudOcrIssue.TLS,FrameCloudOcrClient.classifyTransport(javax.net.ssl.SSLException("private certificate")))
+        assertEquals(CloudOcrIssue.TIMEOUT,FrameCloudOcrClient.classifyTransport(java.net.SocketTimeoutException("private URL")))
+        val d=CloudOcrDiagnostic(CloudOcrIssue.HTTP,400,"invalid_image",150,128,96,2000,1)
+        assertTrue(d.safeString().contains("http=400"))
+        assertTrue(d.safeString().contains("metadataRemoved=1"))
+        assertTrue(d.userMessage().contains("HTTP 400"))
+    }
 }

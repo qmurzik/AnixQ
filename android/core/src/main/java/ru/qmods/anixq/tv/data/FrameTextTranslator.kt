@@ -25,11 +25,13 @@ class FrameTextTranslator(
         suspend fun translate(text: String, source: String): String?
     }
 
-    class RateLimited(val retryAfterMs: Long) : Exception()
+    class RateLimited(val retryAfterMs: Long, val issue:CloudOcrIssue=CloudOcrIssue.LIMIT,val code:String?=null,val status:Int=429) : Exception()
+    private class HttpFailure(val status:Int,val code:String?) : Exception()
 
     private val lock = Mutex()
     private val cache = LinkedHashMap<Pair<String, String>, String>(128, .75f, true)
     private var retryAt = 0L
+    var lastDiagnostic:CloudOcrDiagnostic?=null; private set
     val isConfigured: Boolean get() = transport != null
 
     /**
@@ -43,16 +45,26 @@ class FrameTextTranslator(
         val client = transport ?: return null
         return lock.withLock {
             val key = language to normalized
-            cache[key]?.let { return@withLock it }
+            cache[key]?.let { lastDiagnostic=null; return@withLock it }
             if (clock() < retryAt) return@withLock null
+            val started=clock()
+            fun failure(issue:CloudOcrIssue,status:Int?=null,code:String?=null){
+                lastDiagnostic=CloudOcrDiagnostic(issue,status,code,(clock()-started).coerceAtLeast(0))
+            }
             val translated = try {
                 client.translate(normalized, language)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RateLimited) {
-                retryAt = clock() + e.retryAfterMs.coerceIn(5_000, 3_600_000)
+                failure(e.issue,e.status,e.code)
+                retryAt = clock() + e.retryAfterMs.coerceIn(5_000, 86_400_000)
                 return@withLock null
-            } catch (_: Exception) {
+            } catch(e:HttpFailure) {
+                failure(FrameCloudOcrClient.classifyHttp(e.status,e.code),e.status,e.code)
+                retryAt=clock()+5_000
+                return@withLock null
+            } catch (e: Exception) {
+                failure(FrameCloudOcrClient.classifyTransport(e))
                 retryAt = clock() + 5_000
                 return@withLock null
             }
@@ -60,10 +72,12 @@ class FrameTextTranslator(
                 it.length in 1..1600 && it != normalized && CYRILLIC.containsMatchIn(it) && !CJK.containsMatchIn(it)
             }
             if (result != null) {
+                lastDiagnostic=null
                 cache[key] = result
                 if (cache.size > 128) cache.remove(cache.keys.first())
             } else {
                 // Don't repeatedly send an unusable OCR block to the gateway.
+                failure(CloudOcrIssue.BAD_RESPONSE)
                 retryAt = clock() + 2_000
             }
             result
@@ -75,8 +89,8 @@ class FrameTextTranslator(
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .build()
 
         override suspend fun translate(text: String, source: String): String? {
@@ -87,16 +101,18 @@ class FrameTextTranslator(
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             return client.newCall(request).awaitResult { response ->
-                if (response.code == 429) throw RateLimited(
-                    (response.header("Retry-After")?.toLongOrNull()?.coerceIn(5, 3600) ?: 60) * 1000
-                )
-                if (response.code != 200 || response.body == null) return@awaitResult null
-                val payload = response.body!!.source().let { source ->
-                    // Read a bounded response even if upstream does not send Content-Length.
+                val payload = response.body?.source()?.let { source ->
                     source.request(8193)
-                    if (source.buffer.size > 8192) return@awaitResult null
-                    source.readUtf8()
+                    if(source.buffer.size>8192) null else source.readUtf8()
                 }
+                if(response.code!=200) {
+                    val code=FrameCloudOcrClient.knownServerError(payload)
+                    if(response.code==429 || response.code==409) throw RateLimited(
+                        (response.header("Retry-After")?.toLongOrNull()?.coerceIn(5L,86400L) ?: 60L)*1000,
+                        FrameCloudOcrClient.classifyHttp(response.code,code),code,response.code)
+                    throw HttpFailure(response.code,code)
+                }
+                if(payload==null) return@awaitResult null
                 val result = JSONObject(payload)
                 if (result.optBoolean("translated", false) && result.optString("source") == body.optString("source")
                     && result.optString("target") == "ru") result.optString("text") else null

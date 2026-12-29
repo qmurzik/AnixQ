@@ -106,3 +106,5 @@ test('validated text response settles actual usage but malformed response keeps 
   assert.equal((await handle(makeRequest(payload),g.e)).status,502);
   assert.deepEqual(g.finishes[0].slice(1),['test-lease',null]);
 });
+
+test("complete fenced translation is accepted",()=>{const r={choices:[{finish_reason:"stop",message:{content:"```json\n"+JSON.stringify({text:russian})+"\n```"}}]};assert.equal(extractTranslation(r,phrase),russian);});

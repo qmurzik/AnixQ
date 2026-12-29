@@ -1,6 +1,7 @@
 package ru.qmods.anixq.mobile.ui
 import ru.qmods.anixq.tv.data.Remote
 import ru.qmods.anixq.tv.ui.FrameTranslationController
+import ru.qmods.anixq.tv.ui.FrameTranslationState
 
 import ru.qmods.anixq.mobile.ui.cinema.CinemaControls
 import ru.qmods.anixq.mobile.ui.liquid.GlassSurface
@@ -205,6 +206,7 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
         Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
     } }
     DisposableEffect(frameTranslation) { onDispose { frameTranslation.dispose() } }
+    val translationState by frameTranslation.state.collectAsState()
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var locked by remember { mutableStateOf(false) }
@@ -345,7 +347,7 @@ private fun PlayerScreenContent(nav: Nav, route: PlayerRoute, minimized: Boolean
             if (!land && panel != null) panel = null
         }
         val video: @Composable (Modifier) -> Unit = { mod ->
-            VideoArea(m, nav, land, minimized, mod, controls, locked, listen,
+            VideoArea(m, nav, land, minimized, mod, controls, locked, listen, translationState,
                 onControls = { controls = it; touched() }, touched = { touched() },
                 onLock = { locked = it; controls = !it; touched() },
                 onPanel = { panel = it; touched() }, onMore = { moreOpen = true },
@@ -489,7 +491,7 @@ private fun CompactPlayerControls(m: PlayerModel, nav: Nav) {
 
 @Composable
 private fun VideoArea(
-    m: PlayerModel, nav: Nav, land: Boolean, minimized: Boolean, modifier: Modifier, controls: Boolean, locked: Boolean, listen: Boolean,
+    m: PlayerModel, nav: Nav, land: Boolean, minimized: Boolean, modifier: Modifier, controls: Boolean, locked: Boolean, listen: Boolean, translationState:FrameTranslationState,
     onControls: (Boolean) -> Unit, touched: () -> Unit, onLock: (Boolean) -> Unit, onPanel: (Panel) -> Unit, onMore: () -> Unit,
     onRoom: () -> Unit, roomActive: Boolean, fill: Boolean, onFill: () -> Unit, onFullscreen: (Boolean) -> Unit, onListen: (Boolean) -> Unit,
 ) {
@@ -536,6 +538,17 @@ private fun VideoArea(
             }
         }
         if (listen) ListenOverlay(m) { onListen(false) }
+        if (!listen && !locked) translationState.displayStatus?.let { status ->
+            Row(Modifier.align(Alignment.Center).widthIn(max=320.dp)
+                .padding(horizontal=14.dp).background(Color.Black.copy(alpha=.83f),RoundedCornerShape(14.dp))
+                .padding(horizontal=14.dp,vertical=10.dp),
+                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                if(translationState.working || translationState.modelPreparing)
+                    CircularProgressIndicator(modifier=Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
+                Text(status,color=Color.White,fontSize=13.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+
 
         // Gestures (the AnimeLib player; Kodik's page has its own).
         if (m.native && !listen) BoxWithConstraints(Modifier.fillMaxSize()

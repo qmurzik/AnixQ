@@ -90,11 +90,13 @@ export function providerActualNeurons(result) {
 }
 export function extractTranslation(result, original) {
   const choice = result?.choices?.[0];
-  if (!choice || choice.finish_reason !== 'stop' ||
+  if (!choice || (choice.finish_reason && !['stop','end_turn','completed'].includes(choice.finish_reason)) ||
       choice.message?.tool_calls?.length || choice.message?.refusal ||
       typeof choice.message?.content !== 'string' || choice.message.content.length > 8192) return null;
   try {
-    const json=JSON.parse(choice.message.content);
+    const trimmed=choice.message.content.trim();
+    const fenced=trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    const json=JSON.parse(fenced?fenced[1]:trimmed);
     if (!json || typeof json !== 'object' || Array.isArray(json) ||
       Object.keys(json).join(',') !== 'text' || typeof json.text !== 'string') return null;
     const value=json.text.trim();
@@ -110,7 +112,7 @@ function validTranslation(value, original) {
 /** Independently deployable text-only worker. Never logs payload, IP, or provider errors. */
 export async function handle(request, env) {
   const url = new URL(request.url);
-  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:3, cloudOcr:env.FRAME_CLOUD_OCR_ENABLED === '1'});
+  if (url.pathname === '/health' && request.method === 'GET') return reply({ok:true, version:6, cloudOcr:env.FRAME_CLOUD_OCR_ENABLED === '1'});
   if (url.pathname !== '/v1/frame-translate') return reply({error:'not_found'}, 404);
   if (request.method !== 'POST') return reply({error:'method'}, 405);
   if (url.search) return reply({error:'invalid'}, 400);
@@ -135,11 +137,12 @@ export async function handle(request, env) {
     // Quota has already been consumed at begin(), even if model fails.
     const result = await Promise.race([
       env.AI.run(MODEL, buildModelInput(input)),
-      new Promise((_, reject) => {timer = setTimeout(()=>reject(new Error()), 6500);})
+      new Promise((_, reject) => {timer = setTimeout(()=>reject(Object.assign(new Error(),{code:"local_timeout"})), 12_000);})
     ]);
     const translation = extractTranslation(result, input.text);
     if (!translation) throw new Error();
-    await budget.finish(key, lease, translation, providerActualNeurons(result));
+    // A verified translation is still usable if accounting settlement fails; the estimate remains charged.
+    try { await budget.finish(key, lease, translation, providerActualNeurons(result)); } catch (_) {}
     lease = null;
     return reply({...input, text: translation, translated:true});
   } catch (error) {
@@ -147,6 +150,7 @@ export async function handle(request, env) {
     // Do not leak provider text. Stop further inference until reset if the shared
     // account's Free allocation is exhausted; don't retry via another provider.
     const code = error?.code;
+    if (code === "local_timeout") return reply({error:"model_timeout"},504);
     const message = typeof error?.message === 'string' ? error.message : '';
     if (code === 3036 || code === '3036' || /\b3036\b/.test(message)) {
       try { await budget.stopUntilTomorrow(); } catch (_) {}

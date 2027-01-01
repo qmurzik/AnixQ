@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Пульт AnixQ</title>
+<meta name="theme-color" content="#141118">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' wss://public.cloud.shiftr.io; base-uri 'none'; form-action 'none'">
+<style>
+:root {
+    color-scheme: dark;
+    font: 16px/1.45 system-ui, -apple-system, sans-serif;
+    background: #141118;
+    color: #fff7f9;
+    --subtle: #c5b7c2;
+    --quiet: #a998a8;
+    --accent: #ff9fbb;
+    --stroke: #443543;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: calc(20px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+main { width: min(100%, 440px); margin-inline: auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 20px; }
+.brand { display: flex; align-items: center; gap: 9px; color: #fff7f9; font-size: 19px; font-weight: 760; letter-spacing: -.05em; }
+.brand > svg { width: 27px; height: 27px; color: var(--accent); flex: none; }
+.link-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #554134; border-radius: 999px; background: #2b221f; color: #ffd3a2; font-size: .73rem; font-weight: 650; }
+.link-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+:root[data-connection="connected"] .link-chip { background: #202b25; border-color: #3a5547; color: #b0f0c9; }
+:root[data-connection="offline"] .link-chip { background: #32212a; border-color: #643a4a; color: #ffc0cf; }
+.player {
+    position: relative; overflow: hidden;
+    display: grid; align-content: end; gap: 9px; min-height: 212px;
+    padding: 23px 20px 16px; border-radius: 24px; border: 1px solid #4d3647;
+    background: radial-gradient(ellipse at 108% -12%, #563143 0, transparent 62%), linear-gradient(145deg, #302335, #241d2a 76%);
+}
+.player::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .43;
+    background: repeating-radial-gradient(ellipse at calc(100% + 28px) -10px, transparent 0 23px, #a873861f 24px 25px, transparent 26px 37px);
+}
+.player > * { position: relative; }
+.eyebrow { margin: 0; color: #f2b1c6; font-size: .68rem; font-weight: 720; letter-spacing: .15em; text-transform: uppercase; }
+#title { margin: 0; font-size: clamp(1.35rem, 5.2vw, 1.8rem); font-weight: 760; line-height: 1.14; letter-spacing: -.036em; overflow-wrap: anywhere; }
+#title:empty::before { content: "Пульт AnixQ"; }
+#status, #clock { margin: 0; color: var(--subtle); font-size: .8rem; }
+#status { min-height: 2.4em; display: flex; align-items: start; }
+.timeline { display: grid; gap: 4px; }
+#clock { min-height: 1.15em; text-align: end; font-variant-numeric: tabular-nums; }
+#progress {
+    --progress-pct: 0%;
+    display: block; width: 100%; height: 33px; margin: -4px 0 -7px;
+    appearance: none; -webkit-appearance: none; border: 0; background: transparent;
+    accent-color: var(--accent); touch-action: manipulation;
+}
+#progress:enabled { cursor: pointer; }
+#progress:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+#progress::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 999px;
+    background: linear-gradient(90deg, #ffaac1 0 var(--progress-pct), #584151 var(--progress-pct) 100%);
+}
+#progress::-moz-range-track { height: 6px; border-radius: 999px; background: #584151; }
+#progress::-moz-range-progress { height: 6px; border-radius: 999px; background: #ffaac1; }
+#progress::-webkit-slider-thumb {
+    appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin-top: -4.5px;
+    border-radius: 50%; border: solid 2px #302335; background: #ffd5e1;
+}
+#progress::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; border: solid 2px #302335; background: #ffd5e1; }
+#progress:disabled { opacity: 1; }
+#progress:disabled::-webkit-slider-thumb { opacity: 0; }
+#progress:disabled::-moz-range-thumb { opacity: 0; }
+.controls { display: grid; gap: 14px; margin-top: 16px; }
+.transport { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr) minmax(0, .9fr); gap: 7px; align-items: stretch; }
+.control-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.control-row.tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.section-label { margin: 0 0 6px 2px; color: var(--quiet); font-size: .67rem; text-transform: uppercase; font-weight: 740; letter-spacing: .11em; }
+button {
+    appearance: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; min-width: 0; min-height: 58px; padding: 7px 4px;
+    border: 1px solid var(--stroke); border-radius: 13px;
+    background: #29212d; color: #fff7f9; font: 650 .71rem/1.2 system-ui, sans-serif;
+    text-align: center; overflow-wrap: anywhere;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+button[hidden] { display: none; }
+button svg { width: 19px; height: 19px; flex: none; color: #f2becd; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:enabled { cursor: pointer; }
+button:disabled { background: #271f2a; border-color: #40333f; color: #ac9cac; }
+button:disabled svg { color: #b6a4b3; }
+button:enabled:active { background: #473544; transform: scale(.98); }
+.transport button { min-height: 76px; }
+.transport button svg { width: 23px; height: 23px; }
+#toggle { background: var(--accent); border-color: var(--accent); color: #27131b; font-weight: 760; border-radius: 17px; }
+#toggle::before {
+    display: block; content: ""; width: 24px; height: 24px; background: currentColor;
+    clip-path: polygon(27% 13%, 88% 50%, 27% 87%);
+}
+:root[data-playback="playing"] #toggle::before {
+    clip-path: polygon(22% 14%, 42% 14%, 42% 86%, 22% 86%, 22% 14%, 58% 14%, 78% 14%, 78% 86%, 58% 86%, 58% 14%);
+}
+#toggle:enabled:active { background: #ffc0d2; }
+#toggle:disabled { background: #4a3041; border-color: #6b485d; color: #f0cddd; }
+@media (hover: hover) {
+    button:enabled:hover { border-color: #c2869d; }
+    #toggle:enabled:hover { background: #ffb1c8; }
+}
+@media (min-height: 740px) { body { padding-top: calc(32px + env(safe-area-inset-top)); } }
+@media (prefers-reduced-motion: reduce) { button:enabled:active { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand">
+    <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="8" fill="currentColor"/><path d="M7.5 19.5 13.7 8.5h2.2l5.1 11h-3l-1.1-2.7h-5.3l-1.5 2.7zm5.4-5h3.1l-1.4-3.4z" fill="#27131b"/></svg>
+    AnixQ
+</div>
+<div class="link-chip"><span id="connection" role="status">Подключение</span></div>
+</header>
+<section class="player" aria-label="Сейчас играет">
+    <p class="eyebrow">Сейчас играет</p>
+    <h1 id="title" aria-live="polite"></h1>
+    <p id="status" role="status">Подключение к компьютеру…</p>
+    <div class="timeline">
+        <input id="progress" type="range" min="0" max="1" step="1" value="0" aria-label="Позиция в серии" disabled>
+        <p id="clock"></p>
+    </div>
+</section>
+<div class="controls">
+    <div class="transport" role="group" aria-label="Воспроизведение">
+        <button data-command="back" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5A7.6 7.6 0 1 1 4.7 16M4.3 5.8v5.3h5.3"/></svg>Назад</button>
+        <button id="toggle" data-command="toggle" disabled>Воспроизвести</button>
+        <button data-command="forward" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 10.5A7.6 7.6 0 1 0 19.3 16m.4-10.2v5.3h-5.3"/></svg>Вперёд</button>
+    </div>
+    <div>
+        <p class="section-label" id="series-label">Серии</p>
+        <div class="control-row" role="group" aria-labelledby="series-label">
+            <button data-command="previous" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14m12-13L9 12l9 6z"/></svg>Предыдущая</button>
+            <button data-command="next" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>Следующая</button>
+        </div>
+    </div>
+    <div>
+        <p class="section-label" id="tools-label">Громкость и экран</p>
+        <div class="control-row tools" role="group" aria-labelledby="tools-label">
+            <button data-command="quieter" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l4-4v14l-4-4H3zm12 3h6"/></svg>Тише</button>
+            <button data-command="louder" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l4-4v14l-4-4H3zm12 3h6m-3-3v6"/></svg>Громче</button>
+            <button data-command="fullscreen" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>Полный экран</button>
+            <button data-command="mute" hidden disabled>Выключить звук</button>
+            <button data-command="skip" hidden disabled>Пропустить заставку</button>
+        </div>
+    </div>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const buttons = document.querySelectorAll('button[data-command]');
+const time = value => {
+    const seconds = Math.max(0, Math.floor(value || 0));
+    return Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2, '0');
+};
+const progress = byId('progress');
+let dragging = false;
+function drawProgress() {
+    const pct = Math.min(100, Math.max(0, 100 * Number(progress.value) / (Number(progress.max) || 1)));
+    progress.style.setProperty('--progress-pct', pct + '%');
+}
+function connection(mode, label) {
+    document.documentElement.dataset.connection = mode;
+    const badge = byId('connection');
+    if (badge) badge.textContent = label;
+}
+function render(state, options = {}) {
+    connection('connected', options.label || 'Компьютер на связи');
+    byId('title').textContent = state.title || '';
+    byId('status').textContent = state.active ? [state.episode ? 'Серия ' + state.episode : '', state.ready ? 'Громкость ' + state.volume + '%' : 'Загрузка…'].filter(Boolean).join(' · ') : 'Откройте видео на компьютере';
+    document.documentElement.dataset.playback = state.paused ? 'paused' : 'playing';
+    byId('toggle').textContent = state.paused ? 'Воспроизвести' : 'Пауза';
+    const duration = Number.isFinite(state.duration) ? Math.max(0, state.duration) : 0;
+    const position = Number.isFinite(state.position) ? Math.max(0, state.position) : 0;
+    if (!dragging) {
+        byId('clock').textContent = duration ? time(position) + ' / ' + time(duration) : '';
+        progress.max = duration || 1;
+        progress.value = position;
+        drawProgress();
+    }
+    const seekable = !!(state.ready && duration && options.seek);
+    progress.disabled = !seekable;
+    if (!seekable) dragging = false;
+    progress.setAttribute('aria-valuetext', duration ? time(Number(progress.value)) + ' из ' + time(duration) : 'Нет видео');
+    for (const button of buttons) {
+        const command = button.dataset.command;
+        if (command === 'skip') button.hidden = !state.skip;
+        if (command === 'mute') {
+            button.hidden = typeof state.full !== 'boolean';
+            button.textContent = state.volume > 0 ? 'Выключить звук' : 'Включить звук';
+        }
+        if (command === 'fullscreen' && typeof state.full === 'boolean') {
+            button.lastChild.textContent = state.full ? 'Выйти из полного экрана' : 'Полный экран';
+        }
+        button.disabled = !state.ready || (command === 'previous' && !state.previous) || (command === 'next' && !state.next);
+    }
+}
+function disconnected(message, mode = 'connecting', label = 'Подключение') {
+    connection(mode, label);
+    byId('status').textContent = message;
+    dragging = false;
+    progress.disabled = true;
+    for (const button of buttons) button.disabled = true;
+}
+function wireControls(send) {
+    for (const button of buttons) button.onclick = () => send(button.dataset.command);
+    progress.addEventListener('input', () => {
+        dragging = true;
+        drawProgress();
+        const value = time(Number(progress.value)) + ' / ' + time(Number(progress.max));
+        byId('clock').textContent = value;
+        progress.setAttribute('aria-valuetext', value);
+    });
+    progress.addEventListener('change', () => {
+        dragging = false;
+        if (!progress.disabled) send('seek:' + Math.round(Number(progress.value)));
+    });
+    progress.addEventListener('pointercancel', () => { dragging = false; });
+    progress.addEventListener('blur', () => { dragging = false; });
+}
+function startLocal() {
+    let timer, loading = false, latency = 0;
+    async function refresh() {
+        clearTimeout(timer);
+        if (loading) return;
+        loading = true;
+        const started = performance.now();
+        try {
+            const response = await fetch('state', { cache:'no-store', signal: AbortSignal.timeout(2500) });
+            if (!response.ok) throw new Error();
+            const state = await response.json();
+            latency = Math.round(performance.now() - started);
+            render(state, {seek: state.seek === true, label: 'Wi-Fi · ' + latency + ' мс'});
+        } catch {
+            disconnected('Проверьте Wi-Fi. Пульт попробует восстановить связь.', 'offline', 'Нет связи');
+        } finally {
+            loading = false;
+            timer = setTimeout(refresh, document.hidden ? 4000 : 650);
+        }
+    }
+    wireControls(async cmd => {
+        const started = performance.now();
+        try {
+            const response = await fetch('command/' + cmd, {method: 'POST', signal: AbortSignal.timeout(2500)});
+            if (!response.ok) throw new Error();
+            connection('connected', 'Wi-Fi · ' + Math.round(performance.now() - started) + ' мс');
+            void refresh();
+        } catch { byId('status').textContent = 'Команда не подтверждена'; }
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('online', refresh);
+    void refresh();
+}
+const encode = new TextEncoder();
+const decode = new TextDecoder();
+function hex(bytes) { return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''); }
+function from64(text) { return Uint8Array.from(atob(text), ch => ch.charCodeAt(0)); }
+function mqttString(value) {
+    const bytes = encode.encode(value);
+    return [bytes.length >>> 8, bytes.length & 255, ...bytes];
+}
+function packet(type, body) {
+    let length = body.length;
+    const prefix = [type];
+    do {
+        const next = length & 127;
+        length >>>= 7;
+        prefix.push(next | (length ? 128 : 0));
+    } while (length);
+    return Uint8Array.from([...prefix, ...body]);
+}
+function *unpack(bytes) {
+    let cursor = 0;
+    while (cursor < bytes.length) {
+        const type = bytes[cursor++];
+        let length = 0;
+        for (let shift = 0; ; shift += 7) {
+            if (cursor >= bytes.length || shift > 21) return;
+            const byte = bytes[cursor++];
+            length |= (byte & 127) << shift;
+            if (!(byte & 128)) break;
+        }
+        if (cursor + length > bytes.length) return;
+        yield [type, bytes.subarray(cursor, cursor + length)];
+        cursor += length;
+    }
+}
+async function startInternet(params) {
+    const channel = params.get('c') || '';
+    const secret = params.get('k') || '';
+    if (!/^[0-9a-f]{32}$/.test(channel) || !/^[A-Za-z0-9_-]{43}$/.test(secret) || !crypto.subtle) {
+        disconnected('Откройте ссылку из QR-кода в AnixQ на компьютере.');
+        return;
+    }
+    const key = await crypto.subtle.importKey('raw', from64(secret.replace(/-/g,'+').replace(/_/g,'/')), 'AES-GCM', false, ['encrypt','decrypt']);
+    const cmdTopic = 'anixq/windows-remote/' + channel + '/cmd';
+    const stateTopic = 'anixq/windows-remote/' + channel + '/state';
+    let socket, reconnectTimer, failures = 0, terminal = false, recoverTimer, lastPhase = 0;
+    let challenge = '', lastSeen = 0, seek = false;
+    const pending = new Map();
+    function sendPacket(ws, type, body) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(packet(type, body));
+    }
+    function forget() {
+        challenge = '';
+        lastSeen = 0;
+        seek = false;
+        pending.clear();
+    }
+    function scheduleReconnect() {
+        if (terminal || reconnectTimer) return;
+        if (navigator.onLine === false) {
+            disconnected('Подключите телефон к интернету.', 'offline', 'Нет интернета');
+            return;
+        }
+        const delay = Math.min(8000, 300 * 2 ** Math.min(failures++, 5));
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay + Math.random() * 200);
+    }
+    function connect() {
+        if (terminal || navigator.onLine === false) return;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        const previous = socket;
+        socket = null;
+        if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+        forget();
+        disconnected('Ждём ответ от AnixQ…');
+        let ws;
+        try { ws = new WebSocket('wss://public.cloud.shiftr.io/', 'mqtt'); }
+        catch { scheduleReconnect(); return; }
+        socket = ws;
+        ws.binaryType = 'arraybuffer';
+        let lastPacket = performance.now(), phase = 0, phaseAt = lastPacket, queue = Promise.resolve();
+        let sawState = false;
+        lastPhase = phaseAt;
+        const heartbeat = setInterval(() => {
+            const now = performance.now();
+            if ((!phase || phase < 3) && now - phaseAt > 8000 || now - lastPacket > 26000) ws.close();
+            else sendPacket(ws, 0xc0, []);
+        }, 4000);
+        ws.onopen = () => {
+            phase = 1;
+            phaseAt = performance.now();
+            sendPacket(ws, 0x10, [
+                ...mqttString('MQTT'), 4, 0xc2, 0, 30,
+                ...mqttString('anixq-web-' + hex(crypto.getRandomValues(new Uint8Array(10)))),
+                ...mqttString('public'), ...mqttString('public')
+            ]);
+        };
+        ws.onerror = () => { if (ws.readyState < WebSocket.CLOSING) ws.close(); };
+        ws.onclose = () => {
+            clearInterval(heartbeat);
+            if (socket !== ws) return;
+            socket = null;
+            forget();
+            if (terminal) return;
+            disconnected('Связь прервалась. Подключаемся снова…', 'connecting', 'Переподключение');
+            scheduleReconnect();
+        };
+        ws.onmessage = event => {
+            lastPacket = performance.now();
+            queue = queue.then(async () => {
+                if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+                for (const [type, body] of unpack(new Uint8Array(event.data))) {
+                    if (type === 0x20 && phase === 1) {
+                        if (body.length !== 2 || body[1] !== 0) { ws.close(); return; }
+                        phase = 2;
+                        phaseAt = performance.now();
+                        sendPacket(ws, 0x82, [0, 1, ...mqttString(stateTopic), 0]);
+                    } else if (type === 0x90 && phase === 2) {
+                        if (body.length !== 3 || body[0] !== 0 || body[1] !== 1 || body[2] !== 0) { ws.close(); return; }
+                        phase = 3;
+                        phaseAt = lastPhase = performance.now();
+                    } else if ((type & 0xf6) === 0x30 && phase === 3 && body.length >= 2 && body.length <= 8192) {
+                        const length = body[0] * 256 + body[1];
+                        if (length > body.length - 2 || decode.decode(body.subarray(2, 2 + length)) !== stateTopic) continue;
+                        let state;
+                        try {
+                            const bytes = from64(decode.decode(body.subarray(2 + length)));
+                            if (bytes.length < 29) continue;
+                            state = JSON.parse(decode.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12)}, key, bytes.subarray(12))));
+                        } catch { continue; }
+                        if (socket !== ws || ws.readyState !== WebSocket.OPEN || !/^[0-9a-f]{32}$/.test(state?.challenge || '')) continue;
+                        if (state.kind === 'closed') {
+                            if (state.challenge !== challenge) continue;
+                            terminal = state.reason === 'stopped';
+                            if (terminal) disconnected('Пульт отключён на компьютере. Отсканируйте новый QR-код.', 'offline', 'Сеанс завершён');
+                            else disconnected('Связь с компьютером прервана. Ждём восстановления…', 'connecting', 'Переподключение');
+                            ws.close();
+                            return;
+                        }
+                        if (state.kind === 'ack' && pending.has(state.id)) {
+                            const since = pending.get(state.id);
+                            pending.delete(state.id);
+                            if (state.challenge === challenge) connection('connected', 'Интернет · ' + Math.round(performance.now() - since) + ' мс');
+                        } else if (state.kind === 'state' && state.playback && typeof state.playback === 'object') {
+                            const showLatency = seek && state.playback.seek === true &&
+                                document.documentElement.dataset.connection === 'connected' &&
+                                byId('connection')?.textContent?.startsWith('Интернет ·');
+                            challenge = state.challenge;
+                            lastSeen = performance.now();
+                            sawState = true;
+                            failures = 0;
+                            seek = state.playback.seek === true;
+                            render(state.playback, {seek, label: showLatency ? byId('connection').textContent : 'Через интернет'});
+                        }
+                    }
+                }
+            }).catch(() => { /* Ignore malformed frames from the relay. */ });
+        };
+        recoverTimer = () => {
+            if (socket !== ws || phase !== 3) return;
+            const now = performance.now();
+            if (lastSeen && now - lastSeen > 6500) {
+                challenge = '';
+                disconnected('Ретранслятор на связи, но AnixQ не отвечает.', 'connecting', 'Ждём компьютер');
+            }
+            if (sawState && now - lastSeen > 12000 || !sawState && now - phaseAt > 18000) ws.close();
+        };
+    }
+    wireControls(async cmd => {
+        const ws = socket;
+        const activeChallenge = challenge;
+        if (!activeChallenge || ws?.readyState !== WebSocket.OPEN || performance.now() - lastSeen > 6500) return;
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+        try {
+            const command = {kind:'command', challenge:activeChallenge, id, cmd};
+            const data = await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},key,encode.encode(JSON.stringify(command)));
+            if (ws !== socket || !challenge || ws.readyState !== WebSocket.OPEN) return;
+            const sealed = btoa(String.fromCharCode(...nonce,...new Uint8Array(data)));
+            if (seek) pending.set(id, performance.now());
+            sendPacket(ws, 0x30, [...mqttString(cmdTopic), ...encode.encode(sealed)]);
+        } catch {
+            pending.delete(id);
+            if (ws === socket) byId('status').textContent = 'Команда не отправлена';
+        }
+    });
+    setInterval(() => {
+        recoverTimer?.();
+        const now = performance.now();
+        for (const [id, since] of pending) {
+            if (now - since > 3500) {
+                pending.delete(id);
+                const badge = byId('connection');
+                if (badge) badge.textContent = 'Нет ответа на команду';
+            }
+        }
+    }, 750);
+    function wake(force = false) {
+        if (terminal || document.hidden) return;
+        if (force || !socket || socket.readyState >= WebSocket.CLOSING ||
+            (lastSeen ? performance.now() - lastSeen > 6500 : performance.now() - lastPhase > 8000)) connect();
+    }
+    document.addEventListener('visibilitychange', () => wake());
+    window.addEventListener('pageshow', () => wake());
+    window.addEventListener('online', () => wake(true));
+    window.addEventListener('offline', () => {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        const previous = socket;
+        socket = null;
+        if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+        forget();
+        if (!terminal) disconnected('Подключите телефон к интернету.', 'offline', 'Нет интернета');
+    });
+    if (navigator.onLine === false) scheduleReconnect();
+    else connect();
+}
+if (location.protocol === 'http:' && !location.hash) startLocal();
+else startInternet(new URLSearchParams(location.hash.slice(1))).catch(() => disconnected('Не удалось открыть пульт. Отсканируйте новый QR-код.'));
+</script>
+</body>
+</html>
